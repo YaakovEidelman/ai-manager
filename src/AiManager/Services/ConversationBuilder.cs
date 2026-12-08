@@ -5,8 +5,14 @@ namespace AiManager.Services;
 
 public sealed class ConversationBuilder
 {
+    private readonly bool _acceptSubagentEvents;
     private readonly HashSet<string> _seenUuids = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ToolCallEntry> _toolEntriesById = new(StringComparer.Ordinal);
+
+    public ConversationBuilder(bool acceptSubagentEvents = false)
+    {
+        _acceptSubagentEvents = acceptSubagentEvents;
+    }
 
     public void Reset()
     {
@@ -24,7 +30,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
-                if (userEv.ParentToolUseId is not null)
+                if (!_acceptSubagentEvents && userEv.ParentToolUseId is not null)
                 {
                     return;
                 }
@@ -45,7 +51,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
-                if (textEv.ParentToolUseId is not null)
+                if (!_acceptSubagentEvents && textEv.ParentToolUseId is not null)
                 {
                     return;
                 }

@@ -31,7 +31,11 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         }
     }
 
-    public async Task StartAsync(string claudePath, string workingDirectory, string? resumeSessionId)
+    public async Task StartAsync(
+        string claudePath,
+        string workingDirectory,
+        string? resumeSessionId,
+        bool disableHooks = true)
     {
         if (IsRunning)
         {
@@ -64,6 +68,12 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         psi.ArgumentList.Add("--permission-mode");
         psi.ArgumentList.Add("manual");
         psi.ArgumentList.Add("--forward-subagent-text");
+
+        if (disableHooks)
+        {
+            psi.ArgumentList.Add("--settings");
+            psi.ArgumentList.Add("""{"disableAllHooks":true,"terminalProgressBarEnabled":false}""");
+        }
 
         if (!string.IsNullOrWhiteSpace(resumeSessionId))
         {

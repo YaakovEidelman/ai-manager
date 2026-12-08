@@ -95,9 +95,13 @@ public sealed partial class MainWindow : Window
             _scrollQueued = false;
             _forceScroll = false;
 
-            if (shouldForce || ConversationScroll.Offset.Y >= ConversationScroll.ScrollBarMaximum.Y - 80)
+            var scroll = ViewModel?.IsViewingSubagent == true
+                ? SubagentConversationScroll
+                : ConversationScroll;
+
+            if (shouldForce || scroll.Offset.Y >= scroll.ScrollBarMaximum.Y - 80)
             {
-                ConversationScroll.ScrollToEnd();
+                scroll.ScrollToEnd();
             }
         }, DispatcherPriority.Render);
     }
@@ -236,6 +240,31 @@ public sealed partial class MainWindow : Window
 
         if (!MessageInput.IsFocused)
         {
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                if (e.Key == Key.Right && vm.SelectedAgent is { HasSubagents: true })
+                {
+                    vm.SelectedAgent.IsSubagentsExpanded = true;
+                    e.Handled = true;
+                    return;
+                }
+
+                if (e.Key == Key.Left && vm.SelectedAgent is { HasSubagents: true })
+                {
+                    if (vm.SelectedSubagent is not null)
+                    {
+                        vm.ReturnToParentAgent();
+                    }
+                    else
+                    {
+                        vm.SelectedAgent.IsSubagentsExpanded = false;
+                    }
+
+                    e.Handled = true;
+                    return;
+                }
+            }
+
             if (vm.SelectedAgent?.PendingPermission is { IsResolved: false } &&
                 vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.PermissionPrompt, out var permAction))
             {
@@ -323,6 +352,12 @@ public sealed partial class MainWindow : Window
         if (MessageInput.IsFocused && vm.SelectedAgent is not { IsWorking: true })
         {
             Focus();
+            return true;
+        }
+
+        if (vm.IsViewingSubagent && vm.SelectedAgent is not { IsWorking: true })
+        {
+            vm.ReturnToParentAgent();
             return true;
         }
 
@@ -414,6 +449,10 @@ public sealed partial class MainWindow : Window
                     vm.OpenEditAgent();
                     Dispatcher.UIThread.Post(() => EditAgentNameInput.Focus(), DispatcherPriority.Background);
                 }
+                return true;
+
+            case AppAction.ToggleSubagents:
+                vm.ToggleSelectedSubagentsExpanded();
                 return true;
 
             default:
@@ -583,7 +622,7 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Border { DataContext: AgentViewModel agent } && ViewModel is not null)
         {
-            ViewModel.SelectedAgent = agent;
+            ViewModel.SelectAgent(agent);
             if (agent.PendingPermission is { IsResolved: false })
             {
                 Focus();
@@ -593,6 +632,21 @@ public sealed partial class MainWindow : Window
                 MessageInput.Focus();
             }
         }
+    }
+
+    private void SubagentRow_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is Border { DataContext: SubagentViewModel subagent } && ViewModel is not null)
+        {
+            e.Handled = true;
+            ViewModel.SelectSubagent(subagent);
+            Focus();
+        }
+    }
+
+    private void BackToParent_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ReturnToParentAgent();
     }
 
     private void PermissionCard_PointerPressed(object? sender, PointerPressedEventArgs e)

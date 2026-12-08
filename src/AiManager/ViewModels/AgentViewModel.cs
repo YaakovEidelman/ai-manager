@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using AiManager.Models;
 using AiManager.Services;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace AiManager.ViewModels;
 
@@ -37,6 +39,11 @@ public sealed partial class AgentViewModel : ObservableObject
     public string FolderShortName => GetFolderShortName(Record.WorkingDirectory);
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
+    public ObservableCollection<SubagentViewModel> Subagents { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExpandChevron))]
+    private bool _isSubagentsExpanded;
 
     [ObservableProperty]
     private string _name;
@@ -46,6 +53,21 @@ public sealed partial class AgentViewModel : ObservableObject
     private string? _description;
 
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+    public bool HasSubagents => Subagents.Count > 0;
+    public string ExpandChevron => IsSubagentsExpanded ? "\u25be" : "\u25b8";
+    public string SubagentCountText => Subagents.Count > 0 ? Subagents.Count.ToString() : string.Empty;
+
+    public event Action? ConversationUpdated;
+    public event Action<SubagentViewModel>? SubagentConversationUpdated;
+
+    [RelayCommand]
+    public void ToggleSubagentsExpanded()
+    {
+        if (Subagents.Count > 0)
+        {
+            IsSubagentsExpanded = !IsSubagentsExpanded;
+        }
+    }
 
     [ObservableProperty]
     private string? _sessionId;
@@ -80,26 +102,25 @@ public sealed partial class AgentViewModel : ObservableObject
     public bool IsWorking => Status == AgentStatus.Working;
     public bool IsDone => Status == AgentStatus.Done;
 
-    public event Action? ConversationUpdated;
-
-    public void LoadTranscriptFromDisk()
+    public void LoadTranscriptFromDisk(string? projectsDirOverride = null)
     {
         if (string.IsNullOrWhiteSpace(SessionId))
         {
             return;
         }
 
-        var path = PlatformPaths.FindTranscriptPath(WorkingDirectory, SessionId);
+        var path = PlatformPaths.FindTranscriptPath(WorkingDirectory, SessionId, projectsDirOverride);
         if (path is null)
         {
             return;
         }
 
         TranscriptLoader.LoadFromFile(path, Items, _builder);
+        LoadHistoricalSubagentsFromDisk(path);
         ConversationUpdated?.Invoke();
     }
 
-    public async Task EnsureProcessStartedAsync(string claudePath)
+    public async Task EnsureProcessStartedAsync(string claudePath, bool disableHooks = true)
     {
         if (_process is { IsRunning: true })
         {
@@ -117,10 +138,10 @@ public sealed partial class AgentViewModel : ObservableObject
         proc.Exited += HandleProcessExited;
         _process = proc;
 
-        await proc.StartAsync(claudePath, WorkingDirectory, SessionId);
+        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks);
     }
 
-    public async Task SendMessageAsync(string text, string? claudePath)
+    public async Task SendMessageAsync(string text, string? claudePath, bool disableHooks = true)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -155,7 +176,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         try
         {
-            await EnsureProcessStartedAsync(claudePath);
+            await EnsureProcessStartedAsync(claudePath, disableHooks);
             if (_process is not null)
             {
                 await _process.SendUserMessageAsync(trimmed);
@@ -182,6 +203,15 @@ public sealed partial class AgentViewModel : ObservableObject
         if (ReferenceEquals(PendingPermission, prompt))
         {
             PendingPermission = null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(prompt.ParentToolUseId))
+        {
+            var sub = FindSubagent(prompt.ParentToolUseId);
+            if (sub is not null && sub.Status == AgentStatus.NeedsYou)
+            {
+                sub.Status = AgentStatus.Working;
+            }
         }
 
         Status = AgentStatus.Working;
@@ -262,66 +292,347 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
+    public void ApplyStreamEventForTesting(ClaudeEvent ev)
+    {
+        ProcessClaudeEvent(ev);
+    }
+
     private void HandleClaudeEvent(ClaudeEvent ev)
     {
-        _dispatch(() =>
+        _dispatch(() => ProcessClaudeEvent(ev));
+    }
+
+    private void ProcessClaudeEvent(ClaudeEvent ev)
+    {
+        switch (ev)
         {
-            switch (ev)
-            {
-                case SessionInitEvent initEv:
-                    if (!string.IsNullOrWhiteSpace(initEv.SessionId) && SessionId != initEv.SessionId)
-                    {
-                        SessionId = initEv.SessionId;
-                        SyncRecord();
-                    }
-                    break;
+            case SessionInitEvent initEv:
+                if (!string.IsNullOrWhiteSpace(initEv.SessionId) && SessionId != initEv.SessionId)
+                {
+                    SessionId = initEv.SessionId;
+                    SyncRecord();
+                }
+                break;
 
-                case InitControlResponseEvent ctrlEv:
-                    if (ctrlEv.Commands.Count > 0)
-                    {
-                        _onSlashCommands(ctrlEv.Commands);
-                    }
-                    break;
+            case InitControlResponseEvent ctrlEv:
+                if (ctrlEv.Commands.Count > 0)
+                {
+                    _onSlashCommands(ctrlEv.Commands);
+                }
+                break;
 
-                case PermissionControlRequestEvent permEv:
-                    permEv.Prompt.RespondCallback = RespondPermissionAsync;
-                    _builder.Apply(Items, permEv);
-                    PendingPermission = permEv.Prompt;
+            case SubagentStartedEvent startedEv:
+                var startedSub = GetOrCreateSubagent(
+                    startedEv.ToolUseId,
+                    startedEv.TaskId,
+                    startedEv.Description,
+                    startedEv.SubagentType,
+                    startedEv.SpawnDepth,
+                    isLive: true);
+                startedSub.IsBackground = startedEv.IsBackground;
+                startedSub.Status = AgentStatus.Working;
+                break;
+
+            case SubagentUpdatedEvent updatedEv:
+                var updatedSub = FindSubagent(updatedEv.TaskId) ?? FindSubagent(updatedEv.ToolUseId);
+                if (updatedSub is not null)
+                {
+                    if (!string.IsNullOrWhiteSpace(updatedEv.Summary))
+                    {
+                        updatedSub.Summary = updatedEv.Summary;
+                    }
+
+                    if (updatedEv.Status is "completed" or "failed" or "stopped")
+                    {
+                        updatedSub.Status = AgentStatus.Done;
+                    }
+                }
+                break;
+
+            case PermissionControlRequestEvent permEv:
+                permEv.Prompt.RespondCallback = RespondPermissionAsync;
+                _builder.Apply(Items, permEv);
+                if (!string.IsNullOrWhiteSpace(permEv.Prompt.ParentToolUseId))
+                {
+                    var permSub = FindSubagent(permEv.Prompt.ParentToolUseId);
+                    if (permSub is not null)
+                    {
+                        permSub.Status = AgentStatus.NeedsYou;
+                        permSub.ApplyEvent(permEv);
+                        SubagentConversationUpdated?.Invoke(permSub);
+                    }
+                }
+
+                PendingPermission = permEv.Prompt;
+                Status = AgentStatus.NeedsYou;
+                SyncRecord();
+                ConversationUpdated?.Invoke();
+                break;
+
+            case TurnResultEvent resEv:
+                if (!string.IsNullOrWhiteSpace(resEv.SessionId) && SessionId != resEv.SessionId)
+                {
+                    SessionId = resEv.SessionId;
+                }
+
+                PendingPermission = null;
+                foreach (var sub in Subagents)
+                {
+                    if (!sub.IsBackground && sub.Status != AgentStatus.Done)
+                    {
+                        sub.Status = AgentStatus.Done;
+                    }
+                }
+
+                if (resEv.IsError && resEv.TerminalReason != "aborted_streaming")
+                {
+                    ErrorMessage = string.IsNullOrWhiteSpace(resEv.ResultText)
+                        ? "Turn ended with an error"
+                        : resEv.ResultText;
                     Status = AgentStatus.NeedsYou;
-                    SyncRecord();
-                    ConversationUpdated?.Invoke();
-                    break;
+                }
+                else
+                {
+                    ErrorMessage = null;
+                    Status = AgentStatus.Done;
+                }
 
-                case TurnResultEvent resEv:
-                    if (!string.IsNullOrWhiteSpace(resEv.SessionId) && SessionId != resEv.SessionId)
+                SyncRecord();
+                ConversationUpdated?.Invoke();
+                break;
+
+            case ToolUseEvent toolEv:
+                if (toolEv.Entry.Category == ToolCategory.Subagent && toolEv.Entry.ParentToolUseId is null)
+                {
+                    GetOrCreateSubagent(
+                        toolEv.Entry.ToolUseId,
+                        null,
+                        toolEv.Entry.Target,
+                        toolEv.Entry.ToolName,
+                        1,
+                        isLive: true);
+                }
+
+                if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(toolEv.Entry.ParentToolUseId);
+                    if (targetSub is not null)
                     {
-                        SessionId = resEv.SessionId;
+                        targetSub.ApplyEvent(toolEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
                     }
+                }
 
-                    PendingPermission = null;
-                    if (resEv.IsError && resEv.TerminalReason != "aborted_streaming")
+                _builder.Apply(Items, toolEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case ToolResultEvent toolResEv:
+                if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(toolResEv.ParentToolUseId);
+                    if (targetSub is not null)
                     {
-                        ErrorMessage = string.IsNullOrWhiteSpace(resEv.ResultText)
-                            ? "Turn ended with an error"
-                            : resEv.ResultText;
-                        Status = AgentStatus.NeedsYou;
+                        targetSub.ApplyEvent(toolResEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
                     }
-                    else
+                }
+                else
+                {
+                    var finishedSub = FindSubagent(toolResEv.ToolUseId);
+                    if (finishedSub is not null && !finishedSub.IsBackground)
                     {
-                        ErrorMessage = null;
-                        Status = AgentStatus.Done;
+                        finishedSub.Status = AgentStatus.Done;
                     }
+                }
 
-                    SyncRecord();
-                    ConversationUpdated?.Invoke();
-                    break;
+                _builder.Apply(Items, toolResEv);
+                ConversationUpdated?.Invoke();
+                break;
 
-                default:
-                    _builder.Apply(Items, ev);
-                    ConversationUpdated?.Invoke();
-                    break;
+            case UserTextEvent userEv:
+                if (!string.IsNullOrWhiteSpace(userEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(userEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(userEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, userEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case AssistantTextEvent textEv:
+                if (!string.IsNullOrWhiteSpace(textEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(textEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(textEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, textEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            default:
+                _builder.Apply(Items, ev);
+                ConversationUpdated?.Invoke();
+                break;
+        }
+    }
+
+    private SubagentViewModel? FindSubagent(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return Subagents.FirstOrDefault(s =>
+            string.Equals(s.ToolUseId, id, StringComparison.Ordinal) ||
+            string.Equals(s.TaskId, id, StringComparison.Ordinal));
+    }
+
+    private SubagentViewModel GetOrCreateSubagent(
+        string toolUseId,
+        string? taskId,
+        string? description,
+        string? subagentType,
+        int spawnDepth,
+        bool isLive)
+    {
+        var existing = (!string.IsNullOrWhiteSpace(toolUseId) ? FindSubagent(toolUseId) : null)
+            ?? (!string.IsNullOrWhiteSpace(taskId) ? FindSubagent(taskId) : null);
+
+        if (existing is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(toolUseId) && string.IsNullOrWhiteSpace(existing.ToolUseId))
+            {
+                existing.ToolUseId = toolUseId;
             }
-        });
+
+            if (!string.IsNullOrWhiteSpace(taskId) && string.IsNullOrWhiteSpace(existing.TaskId))
+            {
+                existing.TaskId = taskId;
+            }
+
+            if (!string.IsNullOrWhiteSpace(description) &&
+                (string.IsNullOrWhiteSpace(existing.Name) || existing.Name == existing.SubagentType))
+            {
+                existing.Name = description;
+            }
+
+            if (!string.IsNullOrWhiteSpace(subagentType))
+            {
+                existing.SubagentType = subagentType;
+            }
+
+            if (spawnDepth > existing.SpawnDepth)
+            {
+                existing.SpawnDepth = spawnDepth;
+            }
+
+            return existing;
+        }
+
+        var created = new SubagentViewModel(
+            this,
+            toolUseId,
+            taskId ?? string.Empty,
+            string.IsNullOrWhiteSpace(description) ? (subagentType ?? "Agent") : description,
+            subagentType ?? "Agent",
+            spawnDepth);
+
+        if (isLive)
+        {
+            created.Status = AgentStatus.Working;
+            IsSubagentsExpanded = true;
+        }
+
+        Subagents.Add(created);
+        OnPropertyChanged(nameof(HasSubagents));
+        OnPropertyChanged(nameof(SubagentCountText));
+        return created;
+    }
+
+    private void LoadHistoricalSubagentsFromDisk(string parentTranscriptPath)
+    {
+        var parentDir = Path.GetDirectoryName(parentTranscriptPath);
+        if (string.IsNullOrWhiteSpace(parentDir) || string.IsNullOrWhiteSpace(SessionId))
+        {
+            return;
+        }
+
+        var subDir = Path.Combine(parentDir, SessionId, "subagents");
+        if (!Directory.Exists(subDir))
+        {
+            return;
+        }
+
+        List<string> jsonlFiles;
+        try
+        {
+            jsonlFiles = Directory.EnumerateFiles(subDir, "agent-*.jsonl", SearchOption.TopDirectoryOnly)
+                .OrderBy(f => File.GetLastWriteTimeUtc(f))
+                .ToList();
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (var filePath in jsonlFiles)
+        {
+            var fileName = Path.GetFileNameWithoutExtension(filePath);
+            var taskId = fileName.StartsWith("agent-", StringComparison.Ordinal) ? fileName[6..] : fileName;
+            var metaPath = Path.Combine(subDir, $"{fileName}.meta.json");
+
+            var subagentType = "Agent";
+            var description = taskId;
+            var toolUseId = taskId;
+            var spawnDepth = 1;
+
+            if (File.Exists(metaPath))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("agentType", out var at) && at.ValueKind == JsonValueKind.String)
+                    {
+                        subagentType = at.GetString() ?? subagentType;
+                    }
+
+                    if (root.TryGetProperty("description", out var desc) && desc.ValueKind == JsonValueKind.String)
+                    {
+                        description = desc.GetString() ?? description;
+                    }
+
+                    if (root.TryGetProperty("toolUseId", out var tuid) && tuid.ValueKind == JsonValueKind.String)
+                    {
+                        toolUseId = tuid.GetString() ?? toolUseId;
+                    }
+
+                    if (root.TryGetProperty("spawnDepth", out var sd) && sd.ValueKind == JsonValueKind.Number && sd.TryGetInt32(out var depth))
+                    {
+                        spawnDepth = depth;
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            var sub = GetOrCreateSubagent(toolUseId, taskId, description, subagentType, spawnDepth, isLive: false);
+            sub.TranscriptFilePath = filePath;
+            sub.Status = AgentStatus.Done;
+        }
     }
 
     private void HandleProcessExited(int exitCode, string? stderr)

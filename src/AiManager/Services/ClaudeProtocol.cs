@@ -13,6 +13,8 @@ public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffs
 public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId) : ClaudeEvent;
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
+public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary) : ClaudeEvent;
 
 public static class ClaudeProtocol
 {
@@ -162,6 +164,9 @@ public static class ClaudeProtocol
 
             switch (type)
             {
+                case "system":
+                    ParseSystemMessage(root, events);
+                    break;
                 case "control_response":
                     ParseControlResponse(root, events);
                     break;
@@ -251,6 +256,7 @@ public static class ClaudeProtocol
 
         var toolName = GetString(req, "tool_name") ?? "Tool";
         var toolUseId = GetString(req, "tool_use_id");
+        var parentToolUseId = GetString(req, "parent_tool_use_id") ?? GetString(root, "parent_tool_use_id") ?? GetString(req, "agent_id") ?? GetString(root, "agent_id");
         var description = GetString(req, "description");
         var rawInput = req.TryGetProperty("input", out var inputEl) ? inputEl.Clone() : default;
         JsonElement? suggestions = req.TryGetProperty("permission_suggestions", out var sugEl) && sugEl.ValueKind == JsonValueKind.Array
@@ -262,11 +268,70 @@ public static class ClaudeProtocol
         {
             RequestId = requestId,
             ToolUseId = toolUseId,
+            ParentToolUseId = parentToolUseId,
             ToolName = toolName,
             PromptText = promptText,
             RawInput = rawInput,
             PermissionSuggestions = suggestions
         }));
+    }
+
+    private static void ParseSystemMessage(JsonElement root, List<ClaudeEvent> events)
+    {
+        var subtype = GetString(root, "subtype");
+        if (string.IsNullOrEmpty(subtype))
+        {
+            return;
+        }
+
+        if (subtype == "task_started")
+        {
+            var taskId = GetString(root, "task_id") ?? string.Empty;
+            var toolUseId = GetString(root, "tool_use_id") ?? string.Empty;
+            if (string.IsNullOrEmpty(taskId) && string.IsNullOrEmpty(toolUseId))
+            {
+                return;
+            }
+
+            var description = GetString(root, "description") ?? string.Empty;
+            var subagentType = GetString(root, "subagent_type") ?? "Agent";
+            var prompt = GetString(root, "prompt");
+            var spawnDepth = GetInt(root, "spawn_depth", 1);
+            var isBackground = GetBool(root, "is_backgrounded");
+            var timestamp = GetTimestamp(root);
+            events.Add(new SubagentStartedEvent(
+                taskId,
+                toolUseId,
+                string.IsNullOrWhiteSpace(description) ? subagentType : description,
+                subagentType,
+                prompt,
+                spawnDepth,
+                isBackground,
+                timestamp));
+        }
+        else if (subtype == "task_updated")
+        {
+            var taskId = GetString(root, "task_id") ?? string.Empty;
+            var toolUseId = GetString(root, "tool_use_id");
+            string? status = null;
+            if (root.TryGetProperty("patch", out var patch) && patch.ValueKind == JsonValueKind.Object)
+            {
+                status = GetString(patch, "status");
+            }
+
+            if (!string.IsNullOrEmpty(status))
+            {
+                events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, null));
+            }
+        }
+        else if (subtype == "task_notification")
+        {
+            var taskId = GetString(root, "task_id") ?? string.Empty;
+            var toolUseId = GetString(root, "tool_use_id");
+            var status = GetString(root, "status") ?? "completed";
+            var summary = GetString(root, "summary");
+            events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, summary));
+        }
     }
 
     private static void ParseAssistantMessage(JsonElement root, List<ClaudeEvent> events)
@@ -658,5 +723,12 @@ public static class ClaudeProtocol
     private static bool GetBool(JsonElement obj, string propertyName)
     {
         return obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.True;
+    }
+
+    private static int GetInt(JsonElement obj, string propertyName, int fallback)
+    {
+        return obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var val)
+            ? val
+            : fallback;
     }
 }

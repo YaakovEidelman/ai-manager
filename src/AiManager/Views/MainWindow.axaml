@@ -11,6 +11,107 @@
         MinWidth="760"
         MinHeight="500">
 
+  <Window.DataTemplates>
+    <DataTemplate x:DataType="m:UserMessageItem">
+      <Grid ColumnDefinitions="20,*" Margin="0,4,0,0">
+        <TextBlock Grid.Column="0"
+                   Text="&gt;"
+                   FontSize="{StaticResource FontSizeBody}"
+                   Foreground="{StaticResource TextDim}" />
+        <SelectableTextBlock Grid.Column="1"
+                             Text="{Binding Text}"
+                             FontSize="{StaticResource FontSizeBody}"
+                             Foreground="{StaticResource TextPrimary}"
+                             TextWrapping="Wrap"
+                             LineHeight="21" />
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:DataType="m:ToolActivityGroupItem">
+      <StackPanel Spacing="6">
+        <Button Classes="tool-group"
+                Command="{Binding ToggleExpandedCommand}">
+          <TextBlock Text="{Binding SummaryLine}"
+                     FontSize="12.5"
+                     Foreground="{StaticResource TextDim}" />
+        </Button>
+        <ItemsControl ItemsSource="{Binding Entries}"
+                      IsVisible="{Binding IsExpanded}"
+                      Margin="16,0,0,4">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Spacing="3" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="m:ToolCallEntry">
+              <Grid ColumnDefinitions="16,*">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding StatusGlyph}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextMuted}" />
+                <SelectableTextBlock Grid.Column="1"
+                                     Text="{Binding DisplayLine}"
+                                     FontSize="{StaticResource FontSizeSm}"
+                                     Foreground="{StaticResource TextDim}"
+                                     TextWrapping="Wrap" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate x:DataType="m:AssistantMessageItem">
+      <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}" />
+    </DataTemplate>
+
+    <DataTemplate x:DataType="m:PermissionPromptItem">
+      <Border x:Name="PermissionCard"
+              Focusable="True"
+              Classes="permission-card"
+              Classes.resolved="{Binding IsResolved}"
+              PointerPressed="PermissionCard_PointerPressed">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto">
+          <TextBlock Grid.Column="0"
+                     Text="{Binding PromptText}"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Foreground="{StaticResource TextPrimary}"
+                     VerticalAlignment="Center"
+                     TextWrapping="Wrap"
+                     Margin="0,0,16,0" />
+          <StackPanel Grid.Column="1"
+                      Orientation="Horizontal"
+                      Spacing="6"
+                      IsVisible="{Binding !IsResolved}"
+                      VerticalAlignment="Center">
+            <Button Classes="flat-action"
+                    Command="{Binding AllowCommand}">
+              <TextBlock Text="[y] allow"
+                         Foreground="{StaticResource AccentNeedsYou}" />
+            </Button>
+            <Button Classes="flat-action"
+                    Command="{Binding AlwaysCommand}">
+              <TextBlock Text="[a] always"
+                         Foreground="{StaticResource TextPrimary}" />
+            </Button>
+            <Button Classes="flat-action"
+                    Command="{Binding DenyCommand}">
+              <TextBlock Text="[n] no"
+                         Foreground="{StaticResource TextDim}" />
+            </Button>
+          </StackPanel>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding ResolutionText}"
+                     IsVisible="{Binding IsResolved}"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Foreground="{StaticResource TextDim}"
+                     VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+  </Window.DataTemplates>
+
   <Grid>
     <Grid ColumnDefinitions="248,*">
       <Border Grid.Column="0" Classes="sidebar">
@@ -22,28 +123,80 @@
               <ItemsControl ItemsSource="{Binding NeedsYouAgents}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:AgentViewModel">
-                    <Border Classes="agent-row"
-                            Classes.selected="{Binding IsSelected}"
-                            PointerPressed="AgentRow_PointerPressed">
-                      <Grid ColumnDefinitions="18,*">
-                        <TextBlock Grid.Column="0"
-                                   Text="{Binding StatusSymbol}"
-                                   FontSize="{StaticResource FontSizeSm}"
-                                   Foreground="{StaticResource AccentNeedsYou}"
-                                   VerticalAlignment="Top"
-                                   Margin="0,1,0,0" />
-                        <StackPanel Grid.Column="1" Spacing="2">
-                          <TextBlock Text="{Binding Name}"
-                                     FontSize="{StaticResource FontSizeBase}"
-                                     Foreground="{StaticResource TextPrimary}"
-                                     TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="{Binding FolderShortName}"
-                                     FontSize="11"
-                                     Foreground="{StaticResource TextDim}"
-                                     TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                      </Grid>
-                    </Border>
+                    <StackPanel>
+                      <Border Classes="agent-row"
+                              Classes.selected="{Binding IsSelected}"
+                              PointerPressed="AgentRow_PointerPressed">
+                        <Grid ColumnDefinitions="18,*,Auto">
+                          <TextBlock Grid.Column="0"
+                                     Text="{Binding StatusSymbol}"
+                                     FontSize="{StaticResource FontSizeSm}"
+                                     Foreground="{StaticResource AccentNeedsYou}"
+                                     VerticalAlignment="Top"
+                                     Margin="0,1,0,0" />
+                          <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Text="{Binding Name}"
+                                       FontSize="{StaticResource FontSizeBase}"
+                                       Foreground="{StaticResource TextPrimary}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding FolderShortName}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextDim}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <Button Grid.Column="2"
+                                  Classes="subagent-toggle"
+                                  IsVisible="{Binding HasSubagents}"
+                                  Command="{Binding ToggleSubagentsExpandedCommand}"
+                                  VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="3">
+                              <TextBlock Text="{Binding ExpandChevron}" />
+                              <TextBlock Text="{Binding SubagentCountText}" />
+                            </StackPanel>
+                          </Button>
+                        </Grid>
+                      </Border>
+                      <Border Classes="subagent-tree"
+                              IsVisible="{Binding IsSubagentsExpanded}">
+                        <ItemsControl ItemsSource="{Binding Subagents}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SubagentViewModel">
+                              <Border Classes="subagent-row"
+                                      Classes.selected="{Binding IsSelected}"
+                                      Margin="{Binding IndentMargin}"
+                                      PointerPressed="SubagentRow_PointerPressed">
+                                <Grid ColumnDefinitions="16,*">
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding StatusSymbol}"
+                                             FontSize="11"
+                                             Foreground="{StaticResource AccentNeedsYou}"
+                                             IsVisible="{Binding IsNeedsYou}"
+                                             VerticalAlignment="Top"
+                                             Margin="0,1,0,0" />
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding StatusSymbol}"
+                                             FontSize="11"
+                                             Foreground="{StaticResource TextDim}"
+                                             IsVisible="{Binding !IsNeedsYou}"
+                                             VerticalAlignment="Top"
+                                             Margin="0,1,0,0" />
+                                  <StackPanel Grid.Column="1" Spacing="1">
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="{StaticResource FontSizeSm}"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SubagentType}"
+                                               FontSize="10.5"
+                                               Foreground="{StaticResource TextMuted}"
+                                               TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Border>
+                    </StackPanel>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
@@ -54,28 +207,80 @@
               <ItemsControl ItemsSource="{Binding WorkingAgents}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:AgentViewModel">
-                    <Border Classes="agent-row"
-                            Classes.selected="{Binding IsSelected}"
-                            PointerPressed="AgentRow_PointerPressed">
-                      <Grid ColumnDefinitions="18,*">
-                        <TextBlock Grid.Column="0"
-                                   Text="{Binding StatusSymbol}"
-                                   FontSize="{StaticResource FontSizeSm}"
-                                   Foreground="{StaticResource TextDim}"
-                                   VerticalAlignment="Top"
-                                   Margin="0,1,0,0" />
-                        <StackPanel Grid.Column="1" Spacing="2">
-                          <TextBlock Text="{Binding Name}"
-                                     FontSize="{StaticResource FontSizeBase}"
+                    <StackPanel>
+                      <Border Classes="agent-row"
+                              Classes.selected="{Binding IsSelected}"
+                              PointerPressed="AgentRow_PointerPressed">
+                        <Grid ColumnDefinitions="18,*,Auto">
+                          <TextBlock Grid.Column="0"
+                                     Text="{Binding StatusSymbol}"
+                                     FontSize="{StaticResource FontSizeSm}"
                                      Foreground="{StaticResource TextDim}"
-                                     TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="{Binding FolderShortName}"
-                                     FontSize="11"
-                                     Foreground="{StaticResource TextMuted}"
-                                     TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                      </Grid>
-                    </Border>
+                                     VerticalAlignment="Top"
+                                     Margin="0,1,0,0" />
+                          <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Text="{Binding Name}"
+                                       FontSize="{StaticResource FontSizeBase}"
+                                       Foreground="{StaticResource TextDim}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding FolderShortName}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <Button Grid.Column="2"
+                                  Classes="subagent-toggle"
+                                  IsVisible="{Binding HasSubagents}"
+                                  Command="{Binding ToggleSubagentsExpandedCommand}"
+                                  VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="3">
+                              <TextBlock Text="{Binding ExpandChevron}" />
+                              <TextBlock Text="{Binding SubagentCountText}" />
+                            </StackPanel>
+                          </Button>
+                        </Grid>
+                      </Border>
+                      <Border Classes="subagent-tree"
+                              IsVisible="{Binding IsSubagentsExpanded}">
+                        <ItemsControl ItemsSource="{Binding Subagents}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SubagentViewModel">
+                              <Border Classes="subagent-row"
+                                      Classes.selected="{Binding IsSelected}"
+                                      Margin="{Binding IndentMargin}"
+                                      PointerPressed="SubagentRow_PointerPressed">
+                                <Grid ColumnDefinitions="16,*">
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding StatusSymbol}"
+                                             FontSize="11"
+                                             Foreground="{StaticResource AccentNeedsYou}"
+                                             IsVisible="{Binding IsNeedsYou}"
+                                             VerticalAlignment="Top"
+                                             Margin="0,1,0,0" />
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding StatusSymbol}"
+                                             FontSize="11"
+                                             Foreground="{StaticResource TextDim}"
+                                             IsVisible="{Binding !IsNeedsYou}"
+                                             VerticalAlignment="Top"
+                                             Margin="0,1,0,0" />
+                                  <StackPanel Grid.Column="1" Spacing="1">
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="{StaticResource FontSizeSm}"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SubagentType}"
+                                               FontSize="10.5"
+                                               Foreground="{StaticResource TextMuted}"
+                                               TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Border>
+                    </StackPanel>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
@@ -86,28 +291,80 @@
               <ItemsControl ItemsSource="{Binding DoneAgents}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:AgentViewModel">
-                    <Border Classes="agent-row"
-                            Classes.selected="{Binding IsSelected}"
-                            PointerPressed="AgentRow_PointerPressed">
-                      <Grid ColumnDefinitions="18,*">
-                        <TextBlock Grid.Column="0"
-                                   Text="{Binding StatusSymbol}"
-                                   FontSize="{StaticResource FontSizeSm}"
-                                   Foreground="{StaticResource TextDim}"
-                                   VerticalAlignment="Top"
-                                   Margin="0,1,0,0" />
-                        <StackPanel Grid.Column="1" Spacing="2">
-                          <TextBlock Text="{Binding Name}"
-                                     FontSize="{StaticResource FontSizeBase}"
-                                     Foreground="{StaticResource TextPrimary}"
-                                     TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="{Binding FolderShortName}"
-                                     FontSize="11"
+                    <StackPanel>
+                      <Border Classes="agent-row"
+                              Classes.selected="{Binding IsSelected}"
+                              PointerPressed="AgentRow_PointerPressed">
+                        <Grid ColumnDefinitions="18,*,Auto">
+                          <TextBlock Grid.Column="0"
+                                     Text="{Binding StatusSymbol}"
+                                     FontSize="{StaticResource FontSizeSm}"
                                      Foreground="{StaticResource TextDim}"
-                                     TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                      </Grid>
-                    </Border>
+                                     VerticalAlignment="Top"
+                                     Margin="0,1,0,0" />
+                          <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Text="{Binding Name}"
+                                       FontSize="{StaticResource FontSizeBase}"
+                                       Foreground="{StaticResource TextPrimary}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding FolderShortName}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextDim}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <Button Grid.Column="2"
+                                  Classes="subagent-toggle"
+                                  IsVisible="{Binding HasSubagents}"
+                                  Command="{Binding ToggleSubagentsExpandedCommand}"
+                                  VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="3">
+                              <TextBlock Text="{Binding ExpandChevron}" />
+                              <TextBlock Text="{Binding SubagentCountText}" />
+                            </StackPanel>
+                          </Button>
+                        </Grid>
+                      </Border>
+                      <Border Classes="subagent-tree"
+                              IsVisible="{Binding IsSubagentsExpanded}">
+                        <ItemsControl ItemsSource="{Binding Subagents}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SubagentViewModel">
+                              <Border Classes="subagent-row"
+                                      Classes.selected="{Binding IsSelected}"
+                                      Margin="{Binding IndentMargin}"
+                                      PointerPressed="SubagentRow_PointerPressed">
+                                <Grid ColumnDefinitions="16,*">
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding StatusSymbol}"
+                                             FontSize="11"
+                                             Foreground="{StaticResource AccentNeedsYou}"
+                                             IsVisible="{Binding IsNeedsYou}"
+                                             VerticalAlignment="Top"
+                                             Margin="0,1,0,0" />
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding StatusSymbol}"
+                                             FontSize="11"
+                                             Foreground="{StaticResource TextDim}"
+                                             IsVisible="{Binding !IsNeedsYou}"
+                                             VerticalAlignment="Top"
+                                             Margin="0,1,0,0" />
+                                  <StackPanel Grid.Column="1" Spacing="1">
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="{StaticResource FontSizeSm}"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SubagentType}"
+                                               FontSize="10.5"
+                                               Foreground="{StaticResource TextMuted}"
+                                               TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Border>
+                    </StackPanel>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
@@ -132,7 +389,7 @@
       </Border>
 
       <Grid Grid.Column="1" Background="{StaticResource BgMain}">
-        <Grid IsVisible="{Binding SelectedAgent, Converter={x:Static ObjectConverters.IsNull}}">
+        <Grid IsVisible="{Binding !HasActiveSelection}">
           <StackPanel HorizontalAlignment="Center"
                       VerticalAlignment="Center"
                       Spacing="10">
@@ -148,177 +405,142 @@
           </StackPanel>
         </Grid>
 
-        <Grid RowDefinitions="Auto,*,Auto,Auto"
-              IsVisible="{Binding SelectedAgent, Converter={x:Static ObjectConverters.IsNotNull}}">
-          <Border Grid.Row="0"
-                  DataContext="{Binding SelectedAgent}"
-                  Classes="chat-header">
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
-                <TextBlock Text="{Binding StatusSymbol}"
-                           FontSize="{StaticResource FontSizeBase}"
-                           Foreground="{StaticResource TextDim}"
-                           IsVisible="{Binding !IsNeedsYou}"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="{Binding StatusSymbol}"
-                           FontSize="{StaticResource FontSizeBase}"
+        <Grid RowDefinitions="*,Auto"
+              IsVisible="{Binding HasActiveSelection}">
+          <Grid Grid.Row="0"
+                RowDefinitions="Auto,*,Auto"
+                IsVisible="{Binding IsViewingParentAgent}">
+            <Border Grid.Row="0"
+                    DataContext="{Binding SelectedAgent}"
+                    Classes="chat-header">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+                  <TextBlock Text="{Binding StatusSymbol}"
+                             FontSize="{StaticResource FontSizeBase}"
+                             Foreground="{StaticResource TextDim}"
+                             IsVisible="{Binding !IsNeedsYou}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding StatusSymbol}"
+                             FontSize="{StaticResource FontSizeBase}"
+                             Foreground="{StaticResource AccentNeedsYou}"
+                             IsVisible="{Binding IsNeedsYou}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding Name}"
+                             FontSize="{StaticResource FontSizeMd}"
+                             FontWeight="Medium"
+                             Foreground="{StaticResource TextPrimary}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding Description}"
+                             IsVisible="{Binding HasDescription}"
+                             FontSize="{StaticResource FontSizeSm}"
+                             Foreground="{StaticResource TextDim}"
+                             VerticalAlignment="Center"
+                             MaxWidth="280"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding WorkingDirectory}"
+                             FontSize="{StaticResource FontSizeSm}"
+                             Foreground="{StaticResource TextMuted}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ErrorMessage}"
+                           IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                           FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource AccentNeedsYou}"
-                           IsVisible="{Binding IsNeedsYou}"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="{Binding Name}"
-                           FontSize="{StaticResource FontSizeMd}"
-                           FontWeight="Medium"
-                           Foreground="{StaticResource TextPrimary}"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="{Binding Description}"
-                           IsVisible="{Binding HasDescription}"
+                           VerticalAlignment="Center"
+                           MaxWidth="360"
+                           TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </Border>
+
+            <ScrollViewer Grid.Row="1"
+                          x:Name="ConversationScroll"
+                          DataContext="{Binding SelectedAgent}"
+                          VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Items}"
+                            Margin="28,22,28,22">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="18" MaxWidth="820" HorizontalAlignment="Stretch" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+              </ItemsControl>
+            </ScrollViewer>
+
+            <Border Grid.Row="2"
+                    DataContext="{Binding SelectedAgent}"
+                    IsVisible="{Binding IsInExternalTerminal}"
+                    Classes="status-banner"
+                    Margin="28,0,28,10">
+              <TextBlock Text="open in external terminal — press enter or ctrl+t to reload &amp; resume"
+                         FontSize="12.5"
+                         Foreground="{StaticResource TextDim}" />
+            </Border>
+          </Grid>
+
+          <Grid Grid.Row="0"
+                RowDefinitions="Auto,*"
+                IsVisible="{Binding IsViewingSubagent}">
+            <Border Grid.Row="0"
+                    DataContext="{Binding SelectedSubagent}"
+                    Classes="chat-header">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button Grid.Column="0"
+                        Classes="flat-action"
+                        Margin="0,0,12,0"
+                        Click="BackToParent_Click">
+                  <TextBlock Text="&#8592; parent" Foreground="{StaticResource TextDim}" />
+                </Button>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                  <TextBlock Text="{Binding StatusSymbol}"
+                             FontSize="{StaticResource FontSizeBase}"
+                             Foreground="{StaticResource TextDim}"
+                             IsVisible="{Binding !IsNeedsYou}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding StatusSymbol}"
+                             FontSize="{StaticResource FontSizeBase}"
+                             Foreground="{StaticResource AccentNeedsYou}"
+                             IsVisible="{Binding IsNeedsYou}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding Name}"
+                             FontSize="{StaticResource FontSizeMd}"
+                             FontWeight="Medium"
+                             Foreground="{StaticResource TextPrimary}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding HeaderSubtitle}"
+                             FontSize="{StaticResource FontSizeSm}"
+                             Foreground="{StaticResource TextMuted}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="2"
+                           Text="{Binding Summary}"
+                           IsVisible="{Binding HasSummary}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextDim}"
                            VerticalAlignment="Center"
-                           MaxWidth="280"
+                           MaxWidth="260"
                            TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{Binding WorkingDirectory}"
-                           FontSize="{StaticResource FontSizeSm}"
-                           Foreground="{StaticResource TextMuted}"
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
-              </StackPanel>
-              <TextBlock Grid.Column="1"
-                         Text="{Binding ErrorMessage}"
-                         IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                         FontSize="{StaticResource FontSizeSm}"
-                         Foreground="{StaticResource AccentNeedsYou}"
-                         VerticalAlignment="Center"
-                         MaxWidth="360"
-                         TextTrimming="CharacterEllipsis" />
-            </Grid>
-          </Border>
+              </Grid>
+            </Border>
 
-          <ScrollViewer Grid.Row="1"
-                        x:Name="ConversationScroll"
-                        DataContext="{Binding SelectedAgent}"
-                        VerticalScrollBarVisibility="Auto">
-            <ItemsControl ItemsSource="{Binding Items}"
-                          Margin="28,22,28,22">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <StackPanel Spacing="18" MaxWidth="820" HorizontalAlignment="Stretch" />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.DataTemplates>
-                <DataTemplate x:DataType="m:UserMessageItem">
-                  <Grid ColumnDefinitions="20,*" Margin="0,4,0,0">
-                    <TextBlock Grid.Column="0"
-                               Text="&gt;"
-                               FontSize="{StaticResource FontSizeBody}"
-                               Foreground="{StaticResource TextDim}" />
-                    <SelectableTextBlock Grid.Column="1"
-                                         Text="{Binding Text}"
-                                         FontSize="{StaticResource FontSizeBody}"
-                                         Foreground="{StaticResource TextPrimary}"
-                                         TextWrapping="Wrap"
-                                         LineHeight="21" />
-                  </Grid>
-                </DataTemplate>
+            <ScrollViewer Grid.Row="1"
+                          x:Name="SubagentConversationScroll"
+                          DataContext="{Binding SelectedSubagent}"
+                          VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Items}"
+                            Margin="28,22,28,22">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="18" MaxWidth="820" HorizontalAlignment="Stretch" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
 
-                <DataTemplate x:DataType="m:ToolActivityGroupItem">
-                  <StackPanel Spacing="6">
-                    <Button Classes="tool-group"
-                            Command="{Binding ToggleExpandedCommand}">
-                      <TextBlock Text="{Binding SummaryLine}"
-                                 FontSize="12.5"
-                                 Foreground="{StaticResource TextDim}" />
-                    </Button>
-                    <ItemsControl ItemsSource="{Binding Entries}"
-                                  IsVisible="{Binding IsExpanded}"
-                                  Margin="16,0,0,4">
-                      <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                          <StackPanel Spacing="3" />
-                        </ItemsPanelTemplate>
-                      </ItemsControl.ItemsPanel>
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="m:ToolCallEntry">
-                          <Grid ColumnDefinitions="16,*">
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding StatusGlyph}"
-                                       FontSize="11.5"
-                                       Foreground="{StaticResource TextMuted}" />
-                            <SelectableTextBlock Grid.Column="1"
-                                                 Text="{Binding DisplayLine}"
-                                                 FontSize="{StaticResource FontSizeSm}"
-                                                 Foreground="{StaticResource TextDim}"
-                                                 TextWrapping="Wrap" />
-                          </Grid>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                </DataTemplate>
-
-                <DataTemplate x:DataType="m:AssistantMessageItem">
-                  <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}" />
-                </DataTemplate>
-
-                <DataTemplate x:DataType="m:PermissionPromptItem">
-                  <Border x:Name="PermissionCard"
-                          Focusable="True"
-                          Classes="permission-card"
-                          Classes.resolved="{Binding IsResolved}"
-                          PointerPressed="PermissionCard_PointerPressed">
-                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto">
-                      <TextBlock Grid.Column="0"
-                                 Text="{Binding PromptText}"
-                                 FontSize="{StaticResource FontSizeBase}"
-                                 Foreground="{StaticResource TextPrimary}"
-                                 VerticalAlignment="Center"
-                                 TextWrapping="Wrap"
-                                 Margin="0,0,16,0" />
-                      <StackPanel Grid.Column="1"
-                                  Orientation="Horizontal"
-                                  Spacing="6"
-                                  IsVisible="{Binding !IsResolved}"
-                                  VerticalAlignment="Center">
-                        <Button Classes="flat-action"
-                                Command="{Binding AllowCommand}">
-                          <TextBlock Text="[y] allow"
-                                     Foreground="{StaticResource AccentNeedsYou}" />
-                        </Button>
-                        <Button Classes="flat-action"
-                                Command="{Binding AlwaysCommand}">
-                          <TextBlock Text="[a] always"
-                                     Foreground="{StaticResource TextPrimary}" />
-                        </Button>
-                        <Button Classes="flat-action"
-                                Command="{Binding DenyCommand}">
-                          <TextBlock Text="[n] no"
-                                     Foreground="{StaticResource TextDim}" />
-                        </Button>
-                      </StackPanel>
-                      <TextBlock Grid.Column="1"
-                                 Text="{Binding ResolutionText}"
-                                 IsVisible="{Binding IsResolved}"
-                                 FontSize="{StaticResource FontSizeSm}"
-                                 Foreground="{StaticResource TextDim}"
-                                 VerticalAlignment="Center" />
-                    </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.DataTemplates>
-            </ItemsControl>
-          </ScrollViewer>
-
-          <Border Grid.Row="2"
-                  DataContext="{Binding SelectedAgent}"
-                  IsVisible="{Binding IsInExternalTerminal}"
-                  Classes="status-banner"
-                  Margin="28,0,28,10">
-            <TextBlock Text="open in external terminal — press enter or ctrl+t to reload &amp; resume"
-                       FontSize="12.5"
-                       Foreground="{StaticResource TextDim}" />
-          </Border>
-
-          <Grid Grid.Row="3"
+          <Grid Grid.Row="1"
                 Margin="28,0,28,22">
             <StackPanel Spacing="8" MaxWidth="820" HorizontalAlignment="Stretch">
               <Border IsVisible="{Binding IsSlashPopupOpen}"

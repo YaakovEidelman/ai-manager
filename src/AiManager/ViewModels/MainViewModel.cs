@@ -51,7 +51,16 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<CommandPaletteItem> FilteredPaletteItems { get; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
+    [NotifyPropertyChangedFor(nameof(IsViewingParentAgent))]
+    [NotifyPropertyChangedFor(nameof(IsViewingSubagent))]
     private AgentViewModel? _selectedAgent;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
+    [NotifyPropertyChangedFor(nameof(IsViewingParentAgent))]
+    [NotifyPropertyChangedFor(nameof(IsViewingSubagent))]
+    private SubagentViewModel? _selectedSubagent;
 
     [ObservableProperty]
     private string _inputText = string.Empty;
@@ -105,6 +114,10 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasWorking => WorkingAgents.Count > 0;
     public bool HasDone => DoneAgents.Count > 0;
     public bool HasAnyAgents => _allAgents.Count > 0;
+    public bool HasActiveSelection => SelectedAgent is not null || SelectedSubagent is not null;
+    public bool IsViewingSubagent => SelectedSubagent is not null;
+    public bool IsViewingParentAgent => SelectedAgent is not null && SelectedSubagent is null;
+    private bool DisableHooks => _config.DisableHooks ?? true;
 
     public string EmptyHintNewAgent => FormatHint(AppAction.NewAgent, "new agent");
     public string EmptyHintSessions => FormatHint(AppAction.OpenSessionsManager, "all sessions");
@@ -135,17 +148,75 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (newValue is not null)
         {
-            newValue.IsSelected = true;
+            newValue.IsSelected = SelectedSubagent is null;
             newValue.ConversationUpdated += HandleActiveConversationUpdated;
         }
 
         ScrollToBottomRequested?.Invoke(true);
     }
 
+    partial void OnSelectedSubagentChanged(SubagentViewModel? oldValue, SubagentViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.IsSelected = false;
+            oldValue.ConversationUpdated -= HandleActiveSubagentConversationUpdated;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.EnsureTranscriptLoaded();
+            newValue.IsSelected = true;
+            newValue.ConversationUpdated += HandleActiveSubagentConversationUpdated;
+            if (SelectedAgent is not null)
+            {
+                SelectedAgent.IsSelected = false;
+            }
+        }
+        else if (SelectedAgent is not null)
+        {
+            SelectedAgent.IsSelected = true;
+        }
+
+        ScrollToBottomRequested?.Invoke(true);
+    }
+
+    public void SelectAgent(AgentViewModel agent)
+    {
+        SelectedSubagent = null;
+        SelectedAgent = agent;
+    }
+
+    public void SelectSubagent(SubagentViewModel subagent)
+    {
+        subagent.EnsureTranscriptLoaded();
+        SelectedAgent = subagent.Parent;
+        SelectedSubagent = subagent;
+        ScrollToBottomRequested?.Invoke(true);
+    }
+
+    [RelayCommand]
+    public void ReturnToParentAgent()
+    {
+        if (SelectedSubagent is not null)
+        {
+            var parent = SelectedSubagent.Parent;
+            SelectedSubagent = null;
+            SelectedAgent = parent;
+        }
+    }
+
+    public void ToggleSelectedSubagentsExpanded()
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        target?.ToggleSubagentsExpanded();
+    }
+
     [RelayCommand]
     public async Task SendInputAsync()
     {
-        if (SelectedAgent is null)
+        var targetAgent = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (targetAgent is null)
         {
             return;
         }
@@ -156,10 +227,20 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        var outgoing = SelectedSubagent is not null
+            ? $"[Regarding subagent \"{SelectedSubagent.Name}\" ({SelectedSubagent.SubagentType})]: {text}"
+            : text;
+
+        if (SelectedSubagent is not null)
+        {
+            SelectedSubagent = null;
+            SelectedAgent = targetAgent;
+        }
+
         InputText = string.Empty;
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await SelectedAgent.SendMessageAsync(text, _claudePath);
+        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks);
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -238,7 +319,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(firstMessage))
         {
             _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-            await vm.SendMessageAsync(firstMessage, _claudePath);
+            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks);
         }
 
         FocusInputRequested?.Invoke();
@@ -437,9 +518,9 @@ public sealed partial class MainViewModel : ObservableObject
 
         var currentIdx = SelectedAgent is not null ? NeedsYouAgents.IndexOf(SelectedAgent) : -1;
         var nextIdx = currentIdx >= 0 ? (currentIdx + 1) % NeedsYouAgents.Count : 0;
-        SelectedAgent = NeedsYouAgents[nextIdx];
+        SelectAgent(NeedsYouAgents[nextIdx]);
 
-        if (SelectedAgent.PendingPermission is { IsResolved: false })
+        if (SelectedAgent?.PendingPermission is { IsResolved: false })
         {
             FocusPermissionRequested?.Invoke();
         }
@@ -451,27 +532,58 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SelectAdjacentAgent(int delta)
     {
-        var flat = GetFlatAgents();
-        if (flat.Count == 0)
+        var nodes = GetVisibleSidebarNodes();
+        if (nodes.Count == 0)
         {
             return;
         }
 
-        if (SelectedAgent is null)
+        var current = (object?)SelectedSubagent ?? SelectedAgent;
+        if (current is null)
         {
-            SelectedAgent = flat[0];
+            SelectNode(nodes[0]);
             return;
         }
 
-        var idx = flat.IndexOf(SelectedAgent);
+        var idx = nodes.IndexOf(current);
         if (idx < 0)
         {
-            SelectedAgent = flat[0];
+            SelectNode(nodes[0]);
             return;
         }
 
-        var nextIdx = Math.Clamp(idx + delta, 0, flat.Count - 1);
-        SelectedAgent = flat[nextIdx];
+        var nextIdx = Math.Clamp(idx + delta, 0, nodes.Count - 1);
+        SelectNode(nodes[nextIdx]);
+    }
+
+    private void SelectNode(object node)
+    {
+        if (node is SubagentViewModel sub)
+        {
+            SelectSubagent(sub);
+        }
+        else if (node is AgentViewModel agent)
+        {
+            SelectAgent(agent);
+        }
+    }
+
+    private List<object> GetVisibleSidebarNodes()
+    {
+        var nodes = new List<object>();
+        foreach (var agent in GetFlatAgents())
+        {
+            nodes.Add(agent);
+            if (agent.IsSubagentsExpanded)
+            {
+                foreach (var sub in agent.Subagents)
+                {
+                    nodes.Add(sub);
+                }
+            }
+        }
+
+        return nodes;
     }
 
     public void AcceptSelectedSlashCommand()
@@ -588,7 +700,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             try
             {
-                await agent.EnsureProcessStartedAsync(_claudePath);
+                await agent.EnsureProcessStartedAsync(_claudePath, DisableHooks);
             }
             catch (Exception ex)
             {
@@ -745,7 +857,18 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void HandleActiveConversationUpdated()
     {
-        ScrollToBottomRequested?.Invoke(false);
+        if (SelectedSubagent is null)
+        {
+            ScrollToBottomRequested?.Invoke(false);
+        }
+    }
+
+    private void HandleActiveSubagentConversationUpdated(SubagentViewModel sub)
+    {
+        if (ReferenceEquals(SelectedSubagent, sub))
+        {
+            ScrollToBottomRequested?.Invoke(false);
+        }
     }
 
     private void MergeSlashCommands(List<SlashCommandInfo> commands)
@@ -810,6 +933,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Focus Message Input", Keybinds.GetDisplayShortcut(AppAction.FocusInput), "input type message", () => FocusInputRequested?.Invoke()),
             new("Expand All Tool Groups", Keybinds.GetDisplayShortcut(AppAction.ExpandAllTools), "tools unfold open", () => SelectedAgent?.SetAllToolGroupsExpanded(true)),
             new("Collapse All Tool Groups", Keybinds.GetDisplayShortcut(AppAction.CollapseAllTools), "tools fold close", () => SelectedAgent?.SetAllToolGroupsExpanded(false)),
+            new("Toggle Subagents Tree", Keybinds.GetDisplayShortcut(AppAction.ToggleSubagents), "subagent children expand collapse", ToggleSelectedSubagentsExpanded),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())
         };
 
