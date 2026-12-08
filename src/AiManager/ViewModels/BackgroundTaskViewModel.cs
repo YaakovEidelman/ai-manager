@@ -1,0 +1,158 @@
+using System.Text;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AiManager.ViewModels;
+
+public sealed partial class BackgroundTaskViewModel : ObservableObject
+{
+    private readonly Func<string, Task>? _onStop;
+
+    public BackgroundTaskViewModel(
+        string taskId,
+        string? toolUseId,
+        string taskType,
+        string description,
+        string? command,
+        string? outputFile,
+        DateTimeOffset startedAtUtc,
+        Func<string, Task>? onStop)
+    {
+        TaskId = taskId;
+        ToolUseId = toolUseId;
+        TaskType = taskType;
+        _description = description;
+        _command = command;
+        _outputFile = outputFile;
+        StartedAtUtc = startedAtUtc;
+        _onStop = onStop;
+    }
+
+    public string TaskId { get; }
+    public string? ToolUseId { get; set; }
+    public string TaskType { get; set; }
+    public DateTimeOffset StartedAtUtc { get; }
+
+    [ObservableProperty]
+    private string _description;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCommand))]
+    private string? _command;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunning))]
+    [NotifyPropertyChangedFor(nameof(StatusSymbol))]
+    private string _status = "running";
+
+    [ObservableProperty]
+    private string? _summary;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOutputFile))]
+    private string? _outputFile;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExpandGlyph))]
+    private bool _isExpanded;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOutputPreview))]
+    private string? _outputPreview;
+
+    public string KindLabel => TaskType.Contains("monitor", StringComparison.OrdinalIgnoreCase)
+        ? "monitor"
+        : "shell";
+
+    public bool IsRunning => string.Equals(Status, "running", StringComparison.OrdinalIgnoreCase);
+
+    public string StatusSymbol => Status.ToLowerInvariant() switch
+    {
+        "running" => "\u25d0",
+        "completed" => "\u2713",
+        "failed" => "\u00d7",
+        "stopped" => "\u25a0",
+        _ => "\u25d0"
+    };
+
+    public string ExpandGlyph => IsExpanded ? "\u25be" : "\u25b8";
+    public bool HasCommand => !string.IsNullOrWhiteSpace(Command);
+    public bool HasOutputFile => !string.IsNullOrWhiteSpace(OutputFile);
+    public bool HasOutputPreview => !string.IsNullOrWhiteSpace(OutputPreview);
+
+    [RelayCommand]
+    public void ToggleExpanded()
+    {
+        IsExpanded = !IsExpanded;
+        if (IsExpanded)
+        {
+            RefreshOutput();
+        }
+    }
+
+    [RelayCommand]
+    public void RefreshOutput()
+    {
+        if (!string.IsNullOrWhiteSpace(OutputFile) && File.Exists(OutputFile))
+        {
+            OutputPreview = ReadTail(OutputFile, 16 * 1024);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(Summary))
+        {
+            OutputPreview = Summary;
+        }
+    }
+
+    [RelayCommand]
+    private Task StopAsync()
+    {
+        return _onStop?.Invoke(TaskId) ?? Task.CompletedTask;
+    }
+
+    private static string? ReadTail(string path, int maxBytes)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var len = stream.Length;
+            if (len == 0)
+            {
+                return "(no output yet)";
+            }
+
+            var seekPos = Math.Max(0, len - maxBytes);
+            stream.Seek(seekPos, SeekOrigin.Begin);
+            var count = (int)(len - seekPos);
+            var buf = new byte[count];
+            var total = 0;
+            while (total < count)
+            {
+                var r = stream.Read(buf, total, count - total);
+                if (r == 0)
+                {
+                    break;
+                }
+
+                total += r;
+            }
+
+            var text = Encoding.UTF8.GetString(buf, 0, total);
+            if (seekPos > 0)
+            {
+                var nl = text.IndexOf('\n');
+                if (nl >= 0 && nl + 1 < text.Length)
+                {
+                    text = text[(nl + 1)..];
+                }
+            }
+
+            return text.TrimEnd();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}

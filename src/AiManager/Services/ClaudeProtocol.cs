@@ -14,7 +14,11 @@ public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Pre
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
 public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp) : ClaudeEvent;
-public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary) : ClaudeEvent;
+public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null) : ClaudeEvent;
+public sealed record BackgroundTaskSnapshot(string TaskId, string TaskType, string Description, DateTimeOffset? StartedAtUtc);
+public sealed record BackgroundTaskStartedEvent(string TaskId, string? ToolUseId, string TaskType, string Description, string? Command, string? OutputFile, DateTimeOffset StartedAtUtc) : ClaudeEvent;
+public sealed record BackgroundTasksChangedEvent(List<BackgroundTaskSnapshot> Tasks) : ClaudeEvent;
+public sealed record UsageUpdateEvent(int? InputTokens, int? CacheCreationTokens, int? CacheReadTokens, int? OutputTokens, int? ContextWindow, string? Model, double? TotalCostUsd) : ClaudeEvent;
 
 public static class ClaudeProtocol
 {
@@ -50,6 +54,17 @@ public static class ClaudeProtocol
             type = "control_request",
             request_id = requestId,
             request = new { subtype = "interrupt" }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildStopTaskRequest(string requestId, string taskId)
+    {
+        var payload = new
+        {
+            type = "control_request",
+            request_id = requestId,
+            request = new { subtype = "stop_task", task_id = taskId }
         };
         return JsonSerializer.Serialize(payload);
     }
@@ -180,6 +195,7 @@ public static class ClaudeProtocol
                     ParseUserMessage(root, events);
                     break;
                 case "result":
+                    ParseResultUsage(root, events);
                     events.Add(new TurnResultEvent(
                         sessionId,
                         GetBool(root, "is_error"),
@@ -293,35 +309,60 @@ public static class ClaudeProtocol
                 return;
             }
 
+            var taskType = GetString(root, "task_type") ?? string.Empty;
+            var subagentType = GetString(root, "subagent_type");
             var description = GetString(root, "description") ?? string.Empty;
-            var subagentType = GetString(root, "subagent_type") ?? "Agent";
-            var prompt = GetString(root, "prompt");
-            var spawnDepth = GetInt(root, "spawn_depth", 1);
-            var isBackground = GetBool(root, "is_backgrounded");
             var timestamp = GetTimestamp(root);
-            events.Add(new SubagentStartedEvent(
-                taskId,
-                toolUseId,
-                string.IsNullOrWhiteSpace(description) ? subagentType : description,
-                subagentType,
-                prompt,
-                spawnDepth,
-                isBackground,
-                timestamp));
+
+            var isAgentTask = taskType is "local_agent" or "remote_agent"
+                || (string.IsNullOrEmpty(taskType) && !string.IsNullOrEmpty(subagentType));
+
+            if (isAgentTask)
+            {
+                var agentType = subagentType ?? "Agent";
+                var prompt = GetString(root, "prompt");
+                var spawnDepth = GetInt(root, "spawn_depth", 1);
+                var isBackground = GetBool(root, "is_backgrounded");
+                events.Add(new SubagentStartedEvent(
+                    taskId,
+                    toolUseId,
+                    string.IsNullOrWhiteSpace(description) ? agentType : description,
+                    agentType,
+                    prompt,
+                    spawnDepth,
+                    isBackground,
+                    timestamp));
+            }
+            else
+            {
+                var command = GetString(root, "command");
+                var outputFile = GetString(root, "output_file");
+                var effectiveType = string.IsNullOrWhiteSpace(taskType) ? "local_bash" : taskType;
+                events.Add(new BackgroundTaskStartedEvent(
+                    taskId,
+                    string.IsNullOrEmpty(toolUseId) ? null : toolUseId,
+                    effectiveType,
+                    string.IsNullOrWhiteSpace(description) ? effectiveType : description,
+                    command,
+                    outputFile,
+                    timestamp));
+            }
         }
         else if (subtype == "task_updated")
         {
             var taskId = GetString(root, "task_id") ?? string.Empty;
             var toolUseId = GetString(root, "tool_use_id");
             string? status = null;
+            string? outputFile = null;
             if (root.TryGetProperty("patch", out var patch) && patch.ValueKind == JsonValueKind.Object)
             {
                 status = GetString(patch, "status");
+                outputFile = GetString(patch, "output_file");
             }
 
             if (!string.IsNullOrEmpty(status))
             {
-                events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, null));
+                events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, null, outputFile));
             }
         }
         else if (subtype == "task_notification")
@@ -330,8 +371,89 @@ public static class ClaudeProtocol
             var toolUseId = GetString(root, "tool_use_id");
             var status = GetString(root, "status") ?? "completed";
             var summary = GetString(root, "summary");
-            events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, summary));
+            var outputFile = GetString(root, "output_file");
+            events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, summary, outputFile));
         }
+        else if (subtype == "background_tasks_changed")
+        {
+            var snapshots = new List<BackgroundTaskSnapshot>();
+            if (root.TryGetProperty("tasks", out var tasksEl) && tasksEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var t in tasksEl.EnumerateArray())
+                {
+                    if (t.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var tid = GetString(t, "task_id");
+                    if (string.IsNullOrEmpty(tid))
+                    {
+                        continue;
+                    }
+
+                    var ttype = GetString(t, "task_type") ?? "local_bash";
+                    var tdesc = GetString(t, "description") ?? ttype;
+                    DateTimeOffset? started = null;
+                    if (t.TryGetProperty("start_time", out var st) && st.ValueKind == JsonValueKind.Number && st.TryGetInt64(out var ms))
+                    {
+                        started = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+                    }
+
+                    snapshots.Add(new BackgroundTaskSnapshot(tid, ttype, tdesc, started));
+                }
+            }
+
+            events.Add(new BackgroundTasksChangedEvent(snapshots));
+        }
+    }
+
+    private static void ParseResultUsage(JsonElement root, List<ClaudeEvent> events)
+    {
+        var cost = GetDouble(root, "total_cost_usd");
+        string? model = null;
+        int? contextWindow = null;
+
+        if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in mu.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Object &&
+                    prop.Value.TryGetProperty("contextWindow", out var cw) &&
+                    cw.ValueKind == JsonValueKind.Number &&
+                    cw.TryGetInt32(out var cwVal) &&
+                    cwVal > 0)
+                {
+                    model = prop.Name;
+                    contextWindow = cwVal;
+                    break;
+                }
+            }
+        }
+
+        if (cost.HasValue || contextWindow.HasValue)
+        {
+            events.Add(new UsageUpdateEvent(null, null, null, null, contextWindow, model, cost));
+        }
+    }
+
+    public static int InferContextWindowFromModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return 200_000;
+        }
+
+        var m = model.ToLowerInvariant();
+        if (m.Contains("opus-5", StringComparison.Ordinal) ||
+            m.Contains("sonnet-5", StringComparison.Ordinal) ||
+            m.Contains("fable-5", StringComparison.Ordinal) ||
+            m.Contains("[1m]", StringComparison.Ordinal))
+        {
+            return 1_000_000;
+        }
+
+        return 200_000;
     }
 
     private static void ParseAssistantMessage(JsonElement root, List<ClaudeEvent> events)
@@ -349,6 +471,27 @@ public static class ClaudeProtocol
         var uuid = GetString(root, "uuid") ?? Guid.NewGuid().ToString("N");
         var parentToolUseId = GetString(root, "parent_tool_use_id");
         var timestamp = GetTimestamp(root);
+        var model = GetString(msg, "model");
+
+        if (parentToolUseId is null && msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+        {
+            var inputTokens = GetInt(usage, "input_tokens", 0);
+            var cacheCreate = GetInt(usage, "cache_creation_input_tokens", 0);
+            var cacheRead = GetInt(usage, "cache_read_input_tokens", 0);
+            var outputTokens = GetInt(usage, "output_tokens", 0);
+            if (inputTokens > 0 || cacheCreate > 0 || cacheRead > 0 || outputTokens > 0)
+            {
+                events.Add(new UsageUpdateEvent(
+                    inputTokens,
+                    cacheCreate,
+                    cacheRead,
+                    outputTokens,
+                    null,
+                    model,
+                    null));
+            }
+        }
+
         var index = 0;
 
         foreach (var block in content.EnumerateArray())
@@ -491,7 +634,7 @@ public static class ClaudeProtocol
         {
             "Read" or "NotebookRead" or "ListMcpResources" or "ReadMcpResource" => ToolCategory.Read,
             "Glob" or "Grep" or "WebSearch" or "WebFetch" or "ToolSearch" => ToolCategory.Search,
-            "Bash" or "PowerShell" => ToolCategory.Command,
+            "Bash" or "PowerShell" or "Monitor" => ToolCategory.Command,
             "Edit" or "MultiEdit" or "Write" or "NotebookEdit" => ToolCategory.Edit,
             "Agent" or "Task" => ToolCategory.Subagent,
             _ => ToolCategory.Other
@@ -524,7 +667,7 @@ public static class ClaudeProtocol
     {
         if (input.ValueKind == JsonValueKind.Object)
         {
-            if (toolName is "Bash" or "PowerShell")
+            if (toolName is "Bash" or "PowerShell" or "Monitor")
             {
                 var cmd = GetString(input, "command");
                 if (!string.IsNullOrWhiteSpace(cmd))
@@ -730,5 +873,12 @@ public static class ClaudeProtocol
         return obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var val)
             ? val
             : fallback;
+    }
+
+    private static double? GetDouble(JsonElement obj, string propertyName)
+    {
+        return obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out var val)
+            ? val
+            : null;
     }
 }

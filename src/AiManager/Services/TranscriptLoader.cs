@@ -8,7 +8,8 @@ public static class TranscriptLoader
     public static void LoadFromFile(
         string transcriptPath,
         ObservableCollection<ConversationItem> targetItems,
-        ConversationBuilder builder)
+        ConversationBuilder builder,
+        Action<ClaudeEvent>? onMetadataEvent = null)
     {
         builder.Reset();
         targetItems.Clear();
@@ -32,6 +33,7 @@ public static class TranscriptLoader
             foreach (var ev in events)
             {
                 builder.Apply(targetItems, ev);
+                onMetadataEvent?.Invoke(ev);
             }
         }
     }

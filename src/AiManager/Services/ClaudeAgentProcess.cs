@@ -116,6 +116,12 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         return SendLineAsync(ClaudeProtocol.BuildInterruptRequest(reqId));
     }
 
+    public Task SendStopTaskAsync(string taskId)
+    {
+        var reqId = $"stop_{Guid.NewGuid():N}";
+        return SendLineAsync(ClaudeProtocol.BuildStopTaskRequest(reqId, taskId));
+    }
+
     public Task SendPermissionAllowAsync(PermissionPromptItem prompt, bool always)
     {
         var payload = ClaudeProtocol.BuildPermissionAllowResponse(

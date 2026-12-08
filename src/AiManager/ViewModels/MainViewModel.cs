@@ -144,12 +144,14 @@ public sealed partial class MainViewModel : ObservableObject
         {
             oldValue.IsSelected = false;
             oldValue.ConversationUpdated -= HandleActiveConversationUpdated;
+            oldValue.CompactRequested -= HandleCompactRequested;
         }
 
         if (newValue is not null)
         {
             newValue.IsSelected = SelectedSubagent is null;
             newValue.ConversationUpdated += HandleActiveConversationUpdated;
+            newValue.CompactRequested += HandleCompactRequested;
         }
 
         ScrollToBottomRequested?.Invoke(true);
@@ -210,6 +212,29 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var target = SelectedSubagent?.Parent ?? SelectedAgent;
         target?.ToggleSubagentsExpanded();
+    }
+
+    public void ToggleSelectedTasksDrawer()
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        target?.ToggleTasksDrawer();
+    }
+
+    private void HandleCompactRequested()
+    {
+        _ = CompactSelectedAsync();
+    }
+
+    public async Task CompactSelectedAsync()
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        await target.SendMessageAsync("/compact", _claudePath, DisableHooks);
     }
 
     [RelayCommand]
@@ -934,6 +959,8 @@ public sealed partial class MainViewModel : ObservableObject
             new("Expand All Tool Groups", Keybinds.GetDisplayShortcut(AppAction.ExpandAllTools), "tools unfold open", () => SelectedAgent?.SetAllToolGroupsExpanded(true)),
             new("Collapse All Tool Groups", Keybinds.GetDisplayShortcut(AppAction.CollapseAllTools), "tools fold close", () => SelectedAgent?.SetAllToolGroupsExpanded(false)),
             new("Toggle Subagents Tree", Keybinds.GetDisplayShortcut(AppAction.ToggleSubagents), "subagent children expand collapse", ToggleSelectedSubagentsExpanded),
+            new("Toggle Shells & Monitors", Keybinds.GetDisplayShortcut(AppAction.ToggleTasks), "background shell bash powershell monitor tasks", ToggleSelectedTasksDrawer),
+            new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())
         };
 

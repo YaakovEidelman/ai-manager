@@ -1,6 +1,7 @@
 using AiManager.Models;
 using AiManager.Services;
 using AiManager.ViewModels;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -455,6 +456,10 @@ public sealed partial class MainWindow : Window
                 vm.ToggleSelectedSubagentsExpanded();
                 return true;
 
+            case AppAction.ToggleTasks:
+                vm.ToggleSelectedTasksDrawer();
+                return true;
+
             default:
                 return false;
         }
@@ -647,6 +652,92 @@ public sealed partial class MainWindow : Window
     private void BackToParent_Click(object? sender, RoutedEventArgs e)
     {
         ViewModel?.ReturnToParentAgent();
+    }
+
+    private void MessageDot_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: UserMessageDotViewModel dot } || ViewModel is null)
+        {
+            return;
+        }
+
+        var isSub = ViewModel.IsViewingSubagent;
+        var scroll = isSub ? SubagentConversationScroll : ConversationScroll;
+        var itemsControl = isSub ? SubagentConversationItems : ConversationItems;
+
+        var container = itemsControl.ContainerFromItem(dot.Message)
+            ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, dot.Message));
+
+        if (container is not null && scroll.Content is Visual contentVisual)
+        {
+            var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
+            if (pt.HasValue)
+            {
+                scroll.Offset = new Vector(scroll.Offset.X, Math.Max(0, pt.Value.Y - 16));
+            }
+        }
+
+        if (isSub)
+        {
+            ViewModel.SelectedSubagent?.SetActiveUserMessageIndex(dot.Index);
+        }
+        else
+        {
+            ViewModel.SelectedAgent?.SetActiveUserMessageIndex(dot.Index);
+        }
+    }
+
+    private void ConversationScroll_ScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (ViewModel?.SelectedAgent is not { HasUserMessageDots: true } agent)
+        {
+            return;
+        }
+
+        UpdateActiveDotFromScroll(ConversationScroll, ConversationItems, agent.UserMessageDots, agent.SetActiveUserMessageIndex);
+    }
+
+    private void SubagentConversationScroll_ScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (ViewModel?.SelectedSubagent is not { HasUserMessageDots: true } sub)
+        {
+            return;
+        }
+
+        UpdateActiveDotFromScroll(SubagentConversationScroll, SubagentConversationItems, sub.UserMessageDots, sub.SetActiveUserMessageIndex);
+    }
+
+    private static void UpdateActiveDotFromScroll(
+        ScrollViewer scroll,
+        ItemsControl itemsControl,
+        IReadOnlyList<UserMessageDotViewModel> dots,
+        Action<int> setActive)
+    {
+        if (scroll.Content is not Visual contentVisual || dots.Count == 0)
+        {
+            return;
+        }
+
+        var threshold = scroll.Offset.Y + 48;
+        var activeIndex = dots[0].Index;
+
+        foreach (var dot in dots)
+        {
+            var container = itemsControl.ContainerFromItem(dot.Message)
+                ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, dot.Message));
+            if (container is null)
+            {
+                continue;
+            }
+
+            var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
+            if (pt.HasValue && pt.Value.Y <= threshold)
+            {
+                activeIndex = dot.Index;
+            }
+        }
+
+        setActive(activeIndex);
     }
 
     private void PermissionCard_PointerPressed(object? sender, PointerPressedEventArgs e)

@@ -26,7 +26,8 @@ public enum AppAction
     RemoveAgent,
     OpenSessionsManager,
     EditAgentDetails,
-    ToggleSubagents
+    ToggleSubagents,
+    ToggleTasks
 }
 
 public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
@@ -219,7 +220,8 @@ public sealed class KeybindRegistry
         new(AppAction.RemoveAgent, "remove_agent", KeybindScope.Global, string.Empty),
         new(AppAction.OpenSessionsManager, "open_sessions", KeybindScope.Global, "Ctrl+O"),
         new(AppAction.EditAgentDetails, "edit_agent", KeybindScope.Global, string.Empty),
-        new(AppAction.ToggleSubagents, "toggle_subagents", KeybindScope.Global, string.Empty)
+        new(AppAction.ToggleSubagents, "toggle_subagents", KeybindScope.Global, string.Empty),
+        new(AppAction.ToggleTasks, "toggle_tasks", KeybindScope.Global, string.Empty)
     ];
 
     private readonly Dictionary<AppAction, (KeybindScope Scope, KeyChord? Chord)> _bindings = [];

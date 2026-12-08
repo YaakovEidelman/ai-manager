@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using AiManager.Models;
 using AiManager.Services;
 using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace AiManager.ViewModels;
 
@@ -27,6 +29,7 @@ public sealed partial class SubagentViewModel : ObservableObject
         _subagentType = string.IsNullOrWhiteSpace(subagentType) ? "Agent" : subagentType;
         SpawnDepth = Math.Max(1, spawnDepth);
         TranscriptFilePath = transcriptFilePath;
+        Items.CollectionChanged += OnItemsCollectionChanged;
     }
 
     public AgentViewModel Parent { get; }
@@ -37,6 +40,8 @@ public sealed partial class SubagentViewModel : ObservableObject
     public bool IsBackground { get; set; }
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
+    public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
+    public bool HasUserMessageDots => UserMessageDots.Count > 0;
 
     [ObservableProperty]
     private string _name;
@@ -98,5 +103,44 @@ public sealed partial class SubagentViewModel : ObservableObject
         _transcriptLoaded = true;
         TranscriptLoader.LoadFromFile(TranscriptFilePath, Items, _builder);
         ConversationUpdated?.Invoke(this);
+    }
+
+    [RelayCommand]
+    private Task StopAsync()
+    {
+        if (string.IsNullOrWhiteSpace(TaskId))
+        {
+            return Task.CompletedTask;
+        }
+
+        return Parent.StopTaskAsync(TaskId);
+    }
+
+    public void SetActiveUserMessageIndex(int index)
+    {
+        foreach (var dot in UserMessageDots)
+        {
+            dot.IsActive = dot.Index == index;
+        }
+    }
+
+    private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        UserMessageDots.Clear();
+        var idx = 1;
+        foreach (var item in Items)
+        {
+            if (item is UserMessageItem userMsg && !userMsg.IsSystemNotice)
+            {
+                UserMessageDots.Add(new UserMessageDotViewModel(idx++, userMsg));
+            }
+        }
+
+        if (UserMessageDots.Count > 0)
+        {
+            UserMessageDots[^1].IsActive = true;
+        }
+
+        OnPropertyChanged(nameof(HasUserMessageDots));
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Text.Json;
 using AiManager.Models;
 using AiManager.Services;
@@ -14,8 +15,10 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Action<Action> _dispatch;
     private readonly Action<AgentViewModel> _onChanged;
     private readonly Action<List<SlashCommandInfo>> _onSlashCommands;
+    private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private ClaudeAgentProcess? _process;
     private bool _stoppingIntentional;
+    private bool _hasExactContextWindow;
 
     public AgentViewModel(
         AgentRecord record,
@@ -31,6 +34,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _description = record.Description;
         _sessionId = record.SessionId;
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
+        Items.CollectionChanged += OnItemsCollectionChanged;
     }
 
     public AgentRecord Record { get; }
@@ -40,10 +44,44 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<SubagentViewModel> Subagents { get; } = [];
+    public ObservableCollection<BackgroundTaskViewModel> BackgroundTasks { get; } = [];
+    public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ExpandChevron))]
     private bool _isSubagentsExpanded;
+
+    [ObservableProperty]
+    private bool _isTasksDrawerOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingTokens))]
+    [NotifyPropertyChangedFor(nameof(ContextUsedPercent))]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingPercent))]
+    [NotifyPropertyChangedFor(nameof(IsContextHigh))]
+    [NotifyPropertyChangedFor(nameof(ContextBarWidth))]
+    [NotifyPropertyChangedFor(nameof(ContextShortText))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _contextUsedTokens;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingTokens))]
+    [NotifyPropertyChangedFor(nameof(ContextUsedPercent))]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingPercent))]
+    [NotifyPropertyChangedFor(nameof(IsContextHigh))]
+    [NotifyPropertyChangedFor(nameof(ContextBarWidth))]
+    [NotifyPropertyChangedFor(nameof(ContextShortText))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _contextWindowTokens = 200_000;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShortModelLabel))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private string? _modelName;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private double _totalCostUsd;
 
     [ObservableProperty]
     private string _name;
@@ -54,11 +92,57 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasSubagents => Subagents.Count > 0;
+    public bool HasBackgroundTasks => BackgroundTasks.Count > 0;
+    public bool HasUserMessageDots => UserMessageDots.Count > 0;
+    public int RunningTasksCount => BackgroundTasks.Count(t => t.IsRunning);
+    public bool HasRunningTasks => RunningTasksCount > 0;
+    public string TasksBadgeText => RunningTasksCount > 0
+        ? $"\u25d0 {RunningTasksCount} running"
+        : BackgroundTasks.Count == 1
+            ? "1 task"
+            : $"{BackgroundTasks.Count} tasks";
     public string ExpandChevron => IsSubagentsExpanded ? "\u25be" : "\u25b8";
     public string SubagentCountText => Subagents.Count > 0 ? Subagents.Count.ToString() : string.Empty;
 
+    public int ContextRemainingTokens => Math.Max(0, ContextWindowTokens - ContextUsedTokens);
+    public int ContextUsedPercent => ContextWindowTokens > 0
+        ? (int)Math.Clamp(Math.Round(ContextUsedTokens * 100.0 / ContextWindowTokens), 0, 100)
+        : 0;
+    public int ContextRemainingPercent => Math.Max(0, 100 - ContextUsedPercent);
+    public bool IsContextHigh => ContextUsedPercent >= 75;
+    public double ContextBarWidth => ContextWindowTokens > 0
+        ? Math.Clamp(ContextUsedTokens / (double)ContextWindowTokens, 0.0, 1.0) * 56.0
+        : 0.0;
+    public string ContextShortText =>
+        $"{FormatTokens(ContextUsedTokens)} / {FormatTokens(ContextWindowTokens)} \u00b7 {FormatTokens(ContextRemainingTokens)} left ({ContextRemainingPercent}%)";
+    public string ShortModelLabel => FormatShortModel(ModelName);
+    public string ContextTooltip
+    {
+        get
+        {
+            var lines = new List<string>
+            {
+                $"used: {ContextUsedTokens:N0} tokens ({ContextUsedPercent}%)",
+                $"left: {ContextRemainingTokens:N0} tokens ({ContextRemainingPercent}%)",
+                $"window: {ContextWindowTokens:N0} tokens"
+            };
+            if (!string.IsNullOrWhiteSpace(ModelName))
+            {
+                lines.Add($"model: {ModelName}");
+            }
+
+            if (TotalCostUsd > 0)
+            {
+                lines.Add($"cost: ${TotalCostUsd:0.0000}");
+            }
+
+            return string.Join(Environment.NewLine, lines);
+        }
+    }
+
     public event Action? ConversationUpdated;
     public event Action<SubagentViewModel>? SubagentConversationUpdated;
+    public event Action? CompactRequested;
 
     [RelayCommand]
     public void ToggleSubagentsExpanded()
@@ -67,6 +151,21 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             IsSubagentsExpanded = !IsSubagentsExpanded;
         }
+    }
+
+    [RelayCommand]
+    public void ToggleTasksDrawer()
+    {
+        if (BackgroundTasks.Count > 0)
+        {
+            IsTasksDrawerOpen = !IsTasksDrawerOpen;
+        }
+    }
+
+    [RelayCommand]
+    private void RequestCompact()
+    {
+        CompactRequested?.Invoke();
     }
 
     [ObservableProperty]
@@ -115,9 +214,17 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
-        TranscriptLoader.LoadFromFile(path, Items, _builder);
+        TranscriptLoader.LoadFromFile(path, Items, _builder, ApplyMetadataEvent);
         LoadHistoricalSubagentsFromDisk(path);
         ConversationUpdated?.Invoke();
+    }
+
+    private void ApplyMetadataEvent(ClaudeEvent ev)
+    {
+        if (ev is UsageUpdateEvent usageEv)
+        {
+            ApplyUsageUpdate(usageEv);
+        }
     }
 
     public async Task EnsureProcessStartedAsync(string claudePath, bool disableHooks = true)
@@ -254,6 +361,47 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
+    public async Task StopTaskAsync(string taskId)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            return;
+        }
+
+        if (_process is { IsRunning: true })
+        {
+            try
+            {
+                await _process.SendStopTaskAsync(taskId);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+            }
+        }
+
+        var task = FindBackgroundTask(taskId);
+        if (task is not null && task.IsRunning)
+        {
+            task.Status = "stopped";
+            NotifyTasksChanged();
+        }
+
+        var sub = FindSubagent(taskId);
+        if (sub is not null && sub.IsWorking)
+        {
+            sub.Status = AgentStatus.Done;
+        }
+    }
+
+    public void SetActiveUserMessageIndex(int index)
+    {
+        foreach (var dot in UserMessageDots)
+        {
+            dot.IsActive = dot.Index == index;
+        }
+    }
+
     public async Task StopProcessAsync()
     {
         var proc = _process;
@@ -346,7 +494,77 @@ public sealed partial class AgentViewModel : ObservableObject
                     {
                         updatedSub.Status = AgentStatus.Done;
                     }
+
+                    break;
                 }
+
+                var updatedTask = FindBackgroundTask(updatedEv.TaskId) ?? FindBackgroundTask(updatedEv.ToolUseId);
+                if (updatedTask is not null)
+                {
+                    updatedTask.Status = updatedEv.Status;
+                    if (!string.IsNullOrWhiteSpace(updatedEv.Summary))
+                    {
+                        updatedTask.Summary = updatedEv.Summary;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(updatedEv.OutputFile))
+                    {
+                        updatedTask.OutputFile = updatedEv.OutputFile;
+                    }
+
+                    if (updatedTask.IsExpanded)
+                    {
+                        updatedTask.RefreshOutput();
+                    }
+
+                    NotifyTasksChanged();
+                }
+                break;
+
+            case BackgroundTaskStartedEvent bgEv:
+                var taskVm = GetOrCreateBackgroundTask(
+                    bgEv.TaskId,
+                    bgEv.ToolUseId,
+                    bgEv.TaskType,
+                    bgEv.Description,
+                    bgEv.Command,
+                    bgEv.OutputFile,
+                    bgEv.StartedAtUtc,
+                    autoOpenDrawer: true);
+                taskVm.Status = "running";
+                NotifyTasksChanged();
+                break;
+
+            case BackgroundTasksChangedEvent changedEv:
+                var activeIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var snap in changedEv.Tasks)
+                {
+                    activeIds.Add(snap.TaskId);
+                    var existingTask = GetOrCreateBackgroundTask(
+                        snap.TaskId,
+                        null,
+                        snap.TaskType,
+                        snap.Description,
+                        null,
+                        null,
+                        snap.StartedAtUtc ?? DateTimeOffset.UtcNow,
+                        autoOpenDrawer: false);
+                    existingTask.Status = "running";
+                }
+
+                foreach (var existing in BackgroundTasks)
+                {
+                    if (existing.IsRunning && !activeIds.Contains(existing.TaskId))
+                    {
+                        existing.Status = "completed";
+                    }
+                }
+
+                NotifyTasksChanged();
+                break;
+
+            case UsageUpdateEvent usageEv:
+                ApplyUsageUpdate(usageEv);
                 break;
 
             case PermissionControlRequestEvent permEv:
@@ -402,6 +620,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case ToolUseEvent toolEv:
+                if (toolEv.Entry.ToolName is "Bash" or "PowerShell" or "Monitor")
+                {
+                    _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
+                }
+
                 if (toolEv.Entry.Category == ToolCategory.Subagent && toolEv.Entry.ParentToolUseId is null)
                 {
                     GetOrCreateSubagent(
@@ -654,6 +877,177 @@ public sealed partial class AgentViewModel : ObservableObject
                 SyncRecord();
             }
         });
+    }
+
+    private BackgroundTaskViewModel? FindBackgroundTask(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return BackgroundTasks.FirstOrDefault(t =>
+            string.Equals(t.TaskId, id, StringComparison.Ordinal) ||
+            string.Equals(t.ToolUseId, id, StringComparison.Ordinal));
+    }
+
+    private BackgroundTaskViewModel GetOrCreateBackgroundTask(
+        string taskId,
+        string? toolUseId,
+        string taskType,
+        string description,
+        string? command,
+        string? outputFile,
+        DateTimeOffset startedAtUtc,
+        bool autoOpenDrawer)
+    {
+        var existing = (!string.IsNullOrWhiteSpace(taskId) ? FindBackgroundTask(taskId) : null)
+            ?? (!string.IsNullOrWhiteSpace(toolUseId) ? FindBackgroundTask(toolUseId) : null);
+
+        string? resolvedCommand = command;
+        string effectiveType = taskType;
+        if (!string.IsNullOrWhiteSpace(toolUseId) && _toolMetaById.TryGetValue(toolUseId, out var meta))
+        {
+            if (string.Equals(meta.ToolName, "Monitor", StringComparison.OrdinalIgnoreCase) &&
+                !effectiveType.Contains("monitor", StringComparison.OrdinalIgnoreCase))
+            {
+                effectiveType = "monitor";
+            }
+
+            if (string.IsNullOrWhiteSpace(resolvedCommand) && !string.IsNullOrWhiteSpace(meta.Target))
+            {
+                resolvedCommand = meta.Target;
+            }
+        }
+
+        if (existing is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(toolUseId) && string.IsNullOrWhiteSpace(existing.ToolUseId))
+            {
+                existing.ToolUseId = toolUseId;
+            }
+
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                existing.Description = description;
+            }
+
+            if (!string.IsNullOrWhiteSpace(resolvedCommand) && string.IsNullOrWhiteSpace(existing.Command))
+            {
+                existing.Command = resolvedCommand;
+            }
+
+            if (!string.IsNullOrWhiteSpace(outputFile) && string.IsNullOrWhiteSpace(existing.OutputFile))
+            {
+                existing.OutputFile = outputFile;
+            }
+
+            return existing;
+        }
+
+        var created = new BackgroundTaskViewModel(
+            taskId,
+            toolUseId,
+            effectiveType,
+            description,
+            resolvedCommand,
+            outputFile,
+            startedAtUtc,
+            StopTaskAsync);
+
+        BackgroundTasks.Insert(0, created);
+        if (autoOpenDrawer)
+        {
+            IsTasksDrawerOpen = true;
+        }
+
+        return created;
+    }
+
+    private void NotifyTasksChanged()
+    {
+        OnPropertyChanged(nameof(HasBackgroundTasks));
+        OnPropertyChanged(nameof(RunningTasksCount));
+        OnPropertyChanged(nameof(HasRunningTasks));
+        OnPropertyChanged(nameof(TasksBadgeText));
+    }
+
+    private void ApplyUsageUpdate(UsageUpdateEvent u)
+    {
+        if (!string.IsNullOrWhiteSpace(u.Model))
+        {
+            ModelName = u.Model;
+            if (!_hasExactContextWindow && !u.ContextWindow.HasValue)
+            {
+                ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(u.Model);
+            }
+        }
+
+        if (u.ContextWindow is > 0)
+        {
+            _hasExactContextWindow = true;
+            ContextWindowTokens = u.ContextWindow.Value;
+        }
+
+        if (u.TotalCostUsd.HasValue)
+        {
+            TotalCostUsd = u.TotalCostUsd.Value;
+        }
+
+        if (u.InputTokens.HasValue || u.CacheCreationTokens.HasValue || u.CacheReadTokens.HasValue)
+        {
+            ContextUsedTokens = (u.InputTokens ?? 0)
+                + (u.CacheCreationTokens ?? 0)
+                + (u.CacheReadTokens ?? 0)
+                + (u.OutputTokens ?? 0);
+        }
+    }
+
+    private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        UserMessageDots.Clear();
+        var idx = 1;
+        foreach (var item in Items)
+        {
+            if (item is UserMessageItem userMsg && !userMsg.IsSystemNotice)
+            {
+                UserMessageDots.Add(new UserMessageDotViewModel(idx++, userMsg));
+            }
+        }
+
+        if (UserMessageDots.Count > 0)
+        {
+            UserMessageDots[^1].IsActive = true;
+        }
+
+        OnPropertyChanged(nameof(HasUserMessageDots));
+    }
+
+    private static string FormatTokens(int tokens)
+    {
+        if (tokens >= 1_000_000)
+        {
+            return $"{tokens / 1_000_000.0:0.#}M";
+        }
+
+        if (tokens >= 1_000)
+        {
+            return $"{tokens / 1_000.0:0.#}k";
+        }
+
+        return tokens.ToString();
+    }
+
+    private static string FormatShortModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return string.Empty;
+        }
+
+        return model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
+            ? model[7..]
+            : model;
     }
 
     private void SyncRecord()
