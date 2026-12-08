@@ -120,10 +120,10 @@
           <StackPanel HorizontalAlignment="Center"
                       VerticalAlignment="Center"
                       Spacing="10">
-            <TextBlock Text="ctrl+n   new agent"
+            <TextBlock Text="{Binding EmptyHintNewAgent}"
                        FontSize="{StaticResource FontSizeBase}"
                        Foreground="{StaticResource TextDim}" />
-            <TextBlock Text="ctrl+k   commands"
+            <TextBlock Text="{Binding EmptyHintCommands}"
                        FontSize="{StaticResource FontSizeBase}"
                        Foreground="{StaticResource TextMuted}" />
           </StackPanel>

@@ -31,7 +31,12 @@ public sealed class AgentStoreTests
             };
 
             store.SaveAgents(records);
-            store.SaveConfig(new AppConfig { Terminal = "kitty", LastFolder = "/home/alice/app" });
+            store.SaveConfig(new AppConfig
+            {
+                Terminal = "kitty",
+                LastFolder = "/home/alice/app",
+                Keybindings = new Dictionary<string, string> { ["expand_all_tools"] = "Ctrl+E" }
+            });
 
             var loadedAgents = store.LoadAgents();
             var loadedConfig = store.LoadConfig();
@@ -41,6 +46,8 @@ public sealed class AgentStoreTests
             Assert.Equal(AgentStatus.NeedsYou, loadedAgents[0].Status);
             Assert.Equal("p1", loadedAgents[0].ParentToolUseId);
             Assert.Equal("kitty", loadedConfig.Terminal);
+            Assert.NotNull(loadedConfig.Keybindings);
+            Assert.Equal("Ctrl+E", loadedConfig.Keybindings!["expand_all_tools"]);
         }
         finally
         {

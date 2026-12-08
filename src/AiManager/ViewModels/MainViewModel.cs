@@ -24,6 +24,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _store = store;
         _config = _store.LoadConfig();
+        Keybinds = new KeybindRegistry(_config.Keybindings);
         _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         _allSlashCommands = CreateDefaultSlashCommands();
         _newAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
@@ -32,6 +33,8 @@ public sealed partial class MainViewModel : ObservableObject
 
         LoadPersistedAgents();
     }
+
+    public KeybindRegistry Keybinds { get; }
 
     public ObservableCollection<AgentViewModel> NeedsYouAgents { get; } = [];
     public ObservableCollection<AgentViewModel> WorkingAgents { get; } = [];
@@ -79,6 +82,9 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasWorking => WorkingAgents.Count > 0;
     public bool HasDone => DoneAgents.Count > 0;
     public bool HasAnyAgents => _allAgents.Count > 0;
+
+    public string EmptyHintNewAgent => FormatHint(AppAction.NewAgent, "new agent");
+    public string EmptyHintCommands => FormatHint(AppAction.CommandPalette, "commands");
 
     public event Action? FocusPermissionRequested;
     public event Action? FocusInputRequested;
@@ -604,18 +610,19 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var all = new List<CommandPaletteItem>
         {
-            new("New Agent", "Ctrl+N", "create spawn start", OpenNewAgent),
-            new("Jump to Next Needs You", "Ctrl+J", "next attention permission", JumpToNextNeedsYou),
-            new("Previous Agent", "Ctrl+Up", "navigate up", () => SelectAdjacentAgent(-1)),
-            new("Next Agent", "Ctrl+Down", "navigate down", () => SelectAdjacentAgent(1)),
-            new("Open Agent in Terminal", "Ctrl+T", "escape hatch resume cli", () => _ = OpenInTerminalAsync()),
-            new("Interrupt Running Agent", "Esc", "stop cancel abort", () => _ = InterruptSelectedAsync()),
-            new("Allow Permission (Once)", "y", "approve yes", () => _ = HandlePermissionShortcutAsync(true, false)),
-            new("Always Allow Permission", "a", "approve always session", () => _ = HandlePermissionShortcutAsync(true, true)),
-            new("Deny Permission", "n", "reject no", () => _ = HandlePermissionShortcutAsync(false, false)),
-            new("Expand All Tool Groups", string.Empty, "tools unfold open", () => SelectedAgent?.SetAllToolGroupsExpanded(true)),
-            new("Collapse All Tool Groups", string.Empty, "tools fold close", () => SelectedAgent?.SetAllToolGroupsExpanded(false)),
-            new("Remove Selected Agent", string.Empty, "delete close remove", () => _ = DeleteSelectedAgentAsync())
+            new("New Agent", Keybinds.GetDisplayShortcut(AppAction.NewAgent), "create spawn start", OpenNewAgent),
+            new("Jump to Next Needs You", Keybinds.GetDisplayShortcut(AppAction.JumpNextNeedsYou), "next attention permission", JumpToNextNeedsYou),
+            new("Previous Agent", Keybinds.GetDisplayShortcut(AppAction.PreviousAgent), "navigate up", () => SelectAdjacentAgent(-1)),
+            new("Next Agent", Keybinds.GetDisplayShortcut(AppAction.NextAgent), "navigate down", () => SelectAdjacentAgent(1)),
+            new("Open Agent in Terminal", Keybinds.GetDisplayShortcut(AppAction.OpenInTerminal), "escape hatch resume cli", () => _ = OpenInTerminalAsync()),
+            new("Interrupt Running Agent", Keybinds.GetDisplayShortcut(AppAction.InterruptOrCancel), "stop cancel abort", () => _ = InterruptSelectedAsync()),
+            new("Allow Permission (Once)", Keybinds.GetDisplayShortcut(AppAction.AllowPermission), "approve yes", () => _ = HandlePermissionShortcutAsync(true, false)),
+            new("Always Allow Permission", Keybinds.GetDisplayShortcut(AppAction.AlwaysAllowPermission), "approve always session", () => _ = HandlePermissionShortcutAsync(true, true)),
+            new("Deny Permission", Keybinds.GetDisplayShortcut(AppAction.DenyPermission), "reject no", () => _ = HandlePermissionShortcutAsync(false, false)),
+            new("Focus Message Input", Keybinds.GetDisplayShortcut(AppAction.FocusInput), "input type message", () => FocusInputRequested?.Invoke()),
+            new("Expand All Tool Groups", Keybinds.GetDisplayShortcut(AppAction.ExpandAllTools), "tools unfold open", () => SelectedAgent?.SetAllToolGroupsExpanded(true)),
+            new("Collapse All Tool Groups", Keybinds.GetDisplayShortcut(AppAction.CollapseAllTools), "tools fold close", () => SelectedAgent?.SetAllToolGroupsExpanded(false)),
+            new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())
         };
 
         foreach (var agent in GetFlatAgents())
@@ -672,6 +679,12 @@ public sealed partial class MainViewModel : ObservableObject
                 target.Move(currentIndex, i);
             }
         }
+    }
+
+    private string FormatHint(AppAction action, string label)
+    {
+        var shortcut = Keybinds.GetDisplayShortcut(action).ToLowerInvariant();
+        return string.IsNullOrEmpty(shortcut) ? label : $"{shortcut}   {label}";
     }
 
     private static List<SlashCommandInfo> CreateDefaultSlashCommands() =>

@@ -5,4 +5,5 @@ public sealed class AppConfig
     public string? Terminal { get; set; }
     public string? ClaudePath { get; set; }
     public string? LastFolder { get; set; }
+    public Dictionary<string, string>? Keybindings { get; set; }
 }

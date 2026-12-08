@@ -1,4 +1,5 @@
 using AiManager.Models;
+using AiManager.Services;
 using AiManager.ViewModels;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -109,77 +110,34 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
 
-        if (ctrl && e.Key == Key.N)
+        if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Global, out var globalAction))
         {
-            if (vm.IsNewAgentOpen)
+            if (globalAction == AppAction.InterruptOrCancel)
             {
-                vm.CloseNewAgent();
+                if (HandleCancelOrInterrupt(vm))
+                {
+                    e.Handled = true;
+                    return;
+                }
             }
-            else
+            else if (TryExecuteGlobalAction(vm, globalAction))
             {
-                vm.OpenNewAgent();
-                Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
+                e.Handled = true;
+                return;
             }
-
-            e.Handled = true;
-            return;
         }
 
-        if (ctrl && e.Key == Key.K)
+        if (e.Key == Key.Escape && HandleEscapeFallback(vm))
         {
-            if (vm.IsPaletteOpen)
-            {
-                vm.ClosePalette();
-            }
-            else
-            {
-                vm.OpenPalette();
-                Dispatcher.UIThread.Post(() => PaletteSearchInput.Focus(), DispatcherPriority.Background);
-            }
-
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.J)
-        {
-            vm.JumpToNextNeedsYou();
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.Up)
-        {
-            vm.SelectAdjacentAgent(-1);
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.Down)
-        {
-            vm.SelectAdjacentAgent(1);
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.T)
-        {
-            _ = vm.OpenInTerminalAsync();
             e.Handled = true;
             return;
         }
 
         if (vm.IsPaletteOpen)
         {
-            if (e.Key == Key.Escape)
-            {
-                vm.ClosePalette();
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Up)
+            if (e.Key == Key.Up)
             {
                 vm.MovePaletteSelection(-1);
                 e.Handled = true;
@@ -200,12 +158,7 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsNewAgentOpen)
         {
-            if (e.Key == Key.Escape)
-            {
-                vm.CloseNewAgent();
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Enter && !shift)
+            if (e.Key == Key.Enter && !shift)
             {
                 _ = vm.CreateAgentAsync();
                 e.Handled = true;
@@ -217,30 +170,6 @@ public sealed partial class MainWindow : Window
             }
 
             return;
-        }
-
-        if (e.Key == Key.Escape)
-        {
-            if (vm.IsSlashPopupOpen)
-            {
-                vm.IsSlashPopupOpen = false;
-                e.Handled = true;
-                return;
-            }
-
-            if (vm.SelectedAgent is { IsWorking: true })
-            {
-                _ = vm.InterruptSelectedAsync();
-                e.Handled = true;
-                return;
-            }
-
-            if (MessageInput.IsFocused)
-            {
-                Focus();
-                e.Handled = true;
-                return;
-            }
         }
 
         if (MessageInput.IsFocused && vm.IsSlashPopupOpen)
@@ -285,25 +214,11 @@ public sealed partial class MainWindow : Window
 
         if (!MessageInput.IsFocused)
         {
-            if (e.KeyModifiers == KeyModifiers.None && vm.SelectedAgent?.PendingPermission is { IsResolved: false })
+            if (vm.SelectedAgent?.PendingPermission is { IsResolved: false } &&
+                vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.PermissionPrompt, out var permAction))
             {
-                if (e.Key == Key.Y)
+                if (ExecutePermissionAction(vm, permAction))
                 {
-                    _ = vm.HandlePermissionShortcutAsync(true, false);
-                    e.Handled = true;
-                    return;
-                }
-
-                if (e.Key == Key.A)
-                {
-                    _ = vm.HandlePermissionShortcutAsync(true, true);
-                    e.Handled = true;
-                    return;
-                }
-
-                if (e.Key == Key.N)
-                {
-                    _ = vm.HandlePermissionShortcutAsync(false, false);
                     e.Handled = true;
                     return;
                 }
@@ -314,6 +229,137 @@ public sealed partial class MainWindow : Window
                 _ = vm.ReloadAndResumeAgentAsync(vm.SelectedAgent);
                 e.Handled = true;
             }
+        }
+    }
+
+    private bool HandleCancelOrInterrupt(MainViewModel vm)
+    {
+        if (HandleEscapeFallback(vm))
+        {
+            return true;
+        }
+
+        if (vm.SelectedAgent is { IsWorking: true })
+        {
+            _ = vm.InterruptSelectedAsync();
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool HandleEscapeFallback(MainViewModel vm)
+    {
+        if (vm.IsPaletteOpen)
+        {
+            vm.ClosePalette();
+            return true;
+        }
+
+        if (vm.IsNewAgentOpen)
+        {
+            vm.CloseNewAgent();
+            return true;
+        }
+
+        if (vm.IsSlashPopupOpen)
+        {
+            vm.IsSlashPopupOpen = false;
+            return true;
+        }
+
+        if (MessageInput.IsFocused && vm.SelectedAgent is not { IsWorking: true })
+        {
+            Focus();
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool TryExecuteGlobalAction(MainViewModel vm, AppAction action)
+    {
+        switch (action)
+        {
+            case AppAction.NewAgent:
+                if (vm.IsNewAgentOpen)
+                {
+                    vm.CloseNewAgent();
+                }
+                else
+                {
+                    vm.OpenNewAgent();
+                    Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
+                }
+                return true;
+
+            case AppAction.CommandPalette:
+                if (vm.IsPaletteOpen)
+                {
+                    vm.ClosePalette();
+                }
+                else
+                {
+                    vm.OpenPalette();
+                    Dispatcher.UIThread.Post(() => PaletteSearchInput.Focus(), DispatcherPriority.Background);
+                }
+                return true;
+
+            case AppAction.JumpNextNeedsYou:
+                vm.JumpToNextNeedsYou();
+                return true;
+
+            case AppAction.PreviousAgent:
+                vm.SelectAdjacentAgent(-1);
+                return true;
+
+            case AppAction.NextAgent:
+                vm.SelectAdjacentAgent(1);
+                return true;
+
+            case AppAction.OpenInTerminal:
+                _ = vm.OpenInTerminalAsync();
+                return true;
+
+            case AppAction.FocusInput:
+                if (vm.SelectedAgent is not null)
+                {
+                    MessageInput.Focus();
+                }
+                return true;
+
+            case AppAction.ExpandAllTools:
+                vm.SelectedAgent?.SetAllToolGroupsExpanded(true);
+                return true;
+
+            case AppAction.CollapseAllTools:
+                vm.SelectedAgent?.SetAllToolGroupsExpanded(false);
+                return true;
+
+            case AppAction.RemoveAgent:
+                _ = vm.DeleteSelectedAgentAsync();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool ExecutePermissionAction(MainViewModel vm, AppAction action)
+    {
+        switch (action)
+        {
+            case AppAction.AllowPermission:
+                _ = vm.HandlePermissionShortcutAsync(true, false);
+                return true;
+            case AppAction.AlwaysAllowPermission:
+                _ = vm.HandlePermissionShortcutAsync(true, true);
+                return true;
+            case AppAction.DenyPermission:
+                _ = vm.HandlePermissionShortcutAsync(false, false);
+                return true;
+            default:
+                return false;
         }
     }
 
