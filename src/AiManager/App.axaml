@@ -1,0 +1,50 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AiManager.App"
+             RequestedThemeVariant="Dark">
+
+  <Application.Resources>
+    <FontFamily x:Key="AppMonoFont">avares://ai-manager/Assets/Fonts#JetBrains Mono</FontFamily>
+    <SolidColorBrush x:Key="BgMain">#0E1013</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSidebar">#0B0D10</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSurface">#14171C</SolidColorBrush>
+    <SolidColorBrush x:Key="BgHover">#191D24</SolidColorBrush>
+    <SolidColorBrush x:Key="BorderSubtle">#1C2026</SolidColorBrush>
+    <SolidColorBrush x:Key="TextPrimary">#E2E6EC</SolidColorBrush>
+    <SolidColorBrush x:Key="TextDim">#6E7681</SolidColorBrush>
+    <SolidColorBrush x:Key="TextMuted">#4B525C</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentNeedsYou">#E5A54B</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentNeedsYouBg">#1D1710</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentNeedsYouBorder">#4A381C</SolidColorBrush>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+      <Setter Property="Background" Value="{StaticResource BgMain}" />
+      <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    </Style>
+    <Style Selector="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    </Style>
+    <Style Selector="SelectableTextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+      <Setter Property="Background" Value="{StaticResource BgSurface}" />
+      <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+      <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+      <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}" />
+    </Style>
+    <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+      <Setter Property="BorderBrush" Value="#30363D" />
+      <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    </Style>
+    <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="BorderBrush" Value="#2A3038" />
+      <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    </Style>
+  </Application.Styles>
+</Application>

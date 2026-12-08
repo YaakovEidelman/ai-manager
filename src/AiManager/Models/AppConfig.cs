@@ -1,0 +1,8 @@
+namespace AiManager.Models;
+
+public sealed class AppConfig
+{
+    public string? Terminal { get; set; }
+    public string? ClaudePath { get; set; }
+    public string? LastFolder { get; set; }
+}

@@ -1,0 +1,662 @@
+using System.Text.Json;
+using AiManager.Models;
+
+namespace AiManager.Services;
+
+public abstract record ClaudeEvent;
+
+public sealed record SessionInitEvent(string SessionId, string? Model, string? Cwd) : ClaudeEvent;
+public sealed record InitControlResponseEvent(string RequestId, List<SlashCommandInfo> Commands) : ClaudeEvent;
+public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId) : ClaudeEvent;
+public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
+public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
+
+public static class ClaudeProtocol
+{
+    public static string BuildInitializeRequest(string requestId)
+    {
+        var payload = new
+        {
+            type = "control_request",
+            request_id = requestId,
+            request = new { subtype = "initialize" }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildUserMessage(string text)
+    {
+        var payload = new
+        {
+            type = "user",
+            message = new
+            {
+                role = "user",
+                content = text
+            }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildInterruptRequest(string requestId)
+    {
+        var payload = new
+        {
+            type = "control_request",
+            request_id = requestId,
+            request = new { subtype = "interrupt" }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildPermissionAllowResponse(
+        string requestId,
+        string toolName,
+        JsonElement originalInput,
+        bool always,
+        JsonElement? permissionSuggestions)
+    {
+        JsonElement? updatedPermissions = null;
+        if (always)
+        {
+            if (permissionSuggestions is { ValueKind: JsonValueKind.Array } suggestions && suggestions.GetArrayLength() > 0)
+            {
+                updatedPermissions = suggestions;
+            }
+            else
+            {
+                var fallback = JsonSerializer.SerializeToElement(new[]
+                {
+                    new
+                    {
+                        type = "addRules",
+                        rules = new[] { new { toolName } },
+                        behavior = "allow",
+                        destination = "session"
+                    }
+                });
+                updatedPermissions = fallback;
+            }
+        }
+
+        object innerResponse = updatedPermissions.HasValue
+            ? new
+            {
+                behavior = "allow",
+                updatedInput = originalInput.ValueKind == JsonValueKind.Undefined
+                    ? JsonSerializer.SerializeToElement(new { })
+                    : originalInput,
+                updatedPermissions = updatedPermissions.Value
+            }
+            : new
+            {
+                behavior = "allow",
+                updatedInput = originalInput.ValueKind == JsonValueKind.Undefined
+                    ? JsonSerializer.SerializeToElement(new { })
+                    : originalInput
+            };
+
+        var payload = new
+        {
+            type = "control_response",
+            response = new
+            {
+                subtype = "success",
+                request_id = requestId,
+                response = innerResponse
+            }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildPermissionDenyResponse(string requestId, string reason = "User denied permission")
+    {
+        var payload = new
+        {
+            type = "control_response",
+            response = new
+            {
+                subtype = "success",
+                request_id = requestId,
+                response = new
+                {
+                    behavior = "deny",
+                    message = reason
+                }
+            }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static IReadOnlyList<ClaudeEvent> ParseStreamLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return [];
+            }
+
+            var type = GetString(root, "type");
+            if (string.IsNullOrEmpty(type))
+            {
+                return [];
+            }
+
+            var events = new List<ClaudeEvent>();
+            var sessionId = GetString(root, "session_id") ?? GetString(root, "sessionId");
+            if (!string.IsNullOrEmpty(sessionId) && type == "system")
+            {
+                events.Add(new SessionInitEvent(sessionId, GetString(root, "model"), GetString(root, "cwd")));
+            }
+
+            switch (type)
+            {
+                case "control_response":
+                    ParseControlResponse(root, events);
+                    break;
+                case "control_request":
+                    ParseControlRequest(root, events);
+                    break;
+                case "assistant":
+                    ParseAssistantMessage(root, events);
+                    break;
+                case "user":
+                    ParseUserMessage(root, events);
+                    break;
+                case "result":
+                    events.Add(new TurnResultEvent(
+                        sessionId,
+                        GetBool(root, "is_error"),
+                        GetString(root, "subtype"),
+                        GetString(root, "terminal_reason"),
+                        GetString(root, "result")));
+                    break;
+            }
+
+            return events;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static void ParseControlResponse(JsonElement root, List<ClaudeEvent> events)
+    {
+        if (!root.TryGetProperty("response", out var respEnvelope) || respEnvelope.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var requestId = GetString(respEnvelope, "request_id") ?? string.Empty;
+        if (!respEnvelope.TryGetProperty("response", out var inner) || inner.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (inner.TryGetProperty("commands", out var cmds) && cmds.ValueKind == JsonValueKind.Array)
+        {
+            var list = new List<SlashCommandInfo>();
+            foreach (var item in cmds.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var name = GetString(item, "name");
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                var desc = GetString(item, "menuDescription") ?? GetString(item, "description") ?? string.Empty;
+                var hint = GetString(item, "argumentHint") ?? string.Empty;
+                list.Add(new SlashCommandInfo(name, Truncate(desc, 72), hint));
+            }
+
+            events.Add(new InitControlResponseEvent(requestId, list));
+        }
+    }
+
+    private static void ParseControlRequest(JsonElement root, List<ClaudeEvent> events)
+    {
+        var requestId = GetString(root, "request_id");
+        if (string.IsNullOrEmpty(requestId))
+        {
+            return;
+        }
+
+        if (!root.TryGetProperty("request", out var req) || req.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var subtype = GetString(req, "subtype");
+        if (subtype != "can_use_tool")
+        {
+            return;
+        }
+
+        var toolName = GetString(req, "tool_name") ?? "Tool";
+        var toolUseId = GetString(req, "tool_use_id");
+        var description = GetString(req, "description");
+        var rawInput = req.TryGetProperty("input", out var inputEl) ? inputEl.Clone() : default;
+        JsonElement? suggestions = req.TryGetProperty("permission_suggestions", out var sugEl) && sugEl.ValueKind == JsonValueKind.Array
+            ? sugEl.Clone()
+            : null;
+
+        var promptText = BuildPermissionPromptText(toolName, rawInput, description);
+        events.Add(new PermissionControlRequestEvent(new PermissionPromptItem
+        {
+            RequestId = requestId,
+            ToolUseId = toolUseId,
+            ToolName = toolName,
+            PromptText = promptText,
+            RawInput = rawInput,
+            PermissionSuggestions = suggestions
+        }));
+    }
+
+    private static void ParseAssistantMessage(JsonElement root, List<ClaudeEvent> events)
+    {
+        if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (!msg.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var uuid = GetString(root, "uuid") ?? Guid.NewGuid().ToString("N");
+        var parentToolUseId = GetString(root, "parent_tool_use_id");
+        var timestamp = GetTimestamp(root);
+        var index = 0;
+
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object)
+            {
+                index++;
+                continue;
+            }
+
+            var blockType = GetString(block, "type");
+            if (blockType == "text")
+            {
+                var text = GetString(block, "text");
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    events.Add(new AssistantTextEvent($"{uuid}:text:{index}", text, parentToolUseId, timestamp));
+                }
+            }
+            else if (blockType == "tool_use")
+            {
+                var toolUseId = GetString(block, "id") ?? $"{uuid}:tool:{index}";
+                var toolName = GetString(block, "name") ?? "Tool";
+                var input = block.TryGetProperty("input", out var inp) ? inp : default;
+                var entry = CreateToolCallEntry(toolUseId, parentToolUseId, toolName, input);
+                events.Add(new ToolUseEvent($"{uuid}:tool:{toolUseId}", entry, timestamp));
+            }
+
+            index++;
+        }
+    }
+
+    private static void ParseUserMessage(JsonElement root, List<ClaudeEvent> events)
+    {
+        if (GetBool(root, "isMeta"))
+        {
+            return;
+        }
+
+        if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (!msg.TryGetProperty("content", out var content))
+        {
+            return;
+        }
+
+        var uuid = GetString(root, "uuid") ?? Guid.NewGuid().ToString("N");
+        var parentToolUseId = GetString(root, "parent_tool_use_id");
+        var timestamp = GetTimestamp(root);
+
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            var text = content.GetString();
+            if (!IsIgnoredUserText(text))
+            {
+                events.Add(new UserTextEvent($"{uuid}:user", text!, parentToolUseId, timestamp));
+            }
+
+            return;
+        }
+
+        if (content.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var index = 0;
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object)
+            {
+                index++;
+                continue;
+            }
+
+            var blockType = GetString(block, "type");
+            if (blockType == "tool_result")
+            {
+                var toolUseId = GetString(block, "tool_use_id");
+                if (!string.IsNullOrEmpty(toolUseId))
+                {
+                    var isError = GetBool(block, "is_error");
+                    var preview = ExtractToolResultPreview(block);
+                    events.Add(new ToolResultEvent(toolUseId, isError, preview, parentToolUseId));
+                }
+            }
+            else if (blockType == "text")
+            {
+                var text = GetString(block, "text");
+                if (!IsIgnoredUserText(text))
+                {
+                    events.Add(new UserTextEvent($"{uuid}:user:{index}", text!, parentToolUseId, timestamp));
+                }
+            }
+
+            index++;
+        }
+    }
+
+    private static ToolCallEntry CreateToolCallEntry(string toolUseId, string? parentToolUseId, string toolName, JsonElement input)
+    {
+        var category = ClassifyTool(toolName);
+        var target = ExtractToolTarget(toolName, category, input);
+        var added = 0;
+        var removed = 0;
+
+        if (category == ToolCategory.Edit && input.ValueKind == JsonValueKind.Object)
+        {
+            if (toolName.Equals("Write", StringComparison.OrdinalIgnoreCase))
+            {
+                var content = GetString(input, "content") ?? string.Empty;
+                added = CountLines(content);
+            }
+            else
+            {
+                var oldText = GetString(input, "old_string") ?? GetString(input, "old_str");
+                var newText = GetString(input, "new_string") ?? GetString(input, "new_str");
+                (added, removed) = CountLineDiff(oldText, newText);
+            }
+        }
+
+        return new ToolCallEntry
+        {
+            ToolUseId = toolUseId,
+            ParentToolUseId = parentToolUseId,
+            ToolName = toolName,
+            Category = category,
+            Target = target,
+            AddedLines = added,
+            RemovedLines = removed
+        };
+    }
+
+    public static ToolCategory ClassifyTool(string toolName)
+    {
+        return toolName switch
+        {
+            "Read" or "NotebookRead" or "ListMcpResources" or "ReadMcpResource" => ToolCategory.Read,
+            "Glob" or "Grep" or "WebSearch" or "WebFetch" or "ToolSearch" => ToolCategory.Search,
+            "Bash" or "PowerShell" => ToolCategory.Command,
+            "Edit" or "MultiEdit" or "Write" or "NotebookEdit" => ToolCategory.Edit,
+            "Agent" or "Task" => ToolCategory.Subagent,
+            _ => ToolCategory.Other
+        };
+    }
+
+    private static string ExtractToolTarget(string toolName, ToolCategory category, JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object)
+        {
+            return string.Empty;
+        }
+
+        return category switch
+        {
+            ToolCategory.Read or ToolCategory.Edit =>
+                ShortenPath(GetString(input, "file_path") ?? GetString(input, "notebook_path") ?? string.Empty),
+            ToolCategory.Command =>
+                Truncate(FirstLine(GetString(input, "command") ?? GetString(input, "description") ?? string.Empty), 80),
+            ToolCategory.Search =>
+                Truncate(GetString(input, "pattern") ?? GetString(input, "query") ?? GetString(input, "url") ?? string.Empty, 60),
+            ToolCategory.Subagent =>
+                Truncate(GetString(input, "description") ?? GetString(input, "subagent_type") ?? string.Empty, 60),
+            _ =>
+                Truncate(GetString(input, "description") ?? GetString(input, "file_path") ?? string.Empty, 60)
+        };
+    }
+
+    public static string BuildPermissionPromptText(string toolName, JsonElement input, string? description)
+    {
+        if (input.ValueKind == JsonValueKind.Object)
+        {
+            if (toolName is "Bash" or "PowerShell")
+            {
+                var cmd = GetString(input, "command");
+                if (!string.IsNullOrWhiteSpace(cmd))
+                {
+                    return $"wants to run: {Truncate(FirstLine(cmd), 100)}";
+                }
+            }
+
+            if (toolName is "Edit" or "MultiEdit" or "Write" or "NotebookEdit")
+            {
+                var path = GetString(input, "file_path") ?? GetString(input, "notebook_path");
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    return $"wants to edit: {ShortenPath(path)}";
+                }
+            }
+
+            if (toolName is "Read")
+            {
+                var path = GetString(input, "file_path");
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    return $"wants to read: {ShortenPath(path)}";
+                }
+            }
+
+            if (toolName is "WebFetch")
+            {
+                var url = GetString(input, "url");
+                if (!string.IsNullOrWhiteSpace(url))
+                {
+                    return $"wants to fetch: {Truncate(url, 90)}";
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            return $"wants to use {toolName}: {Truncate(FirstLine(description), 80)}";
+        }
+
+        return $"wants to use: {toolName}";
+    }
+
+    public static (int Added, int Removed) CountLineDiff(string? oldText, string? newText)
+    {
+        var oldLines = SplitNormalizedLines(oldText);
+        var newLines = SplitNormalizedLines(newText);
+
+        var prefix = 0;
+        while (prefix < oldLines.Length && prefix < newLines.Length && oldLines[prefix] == newLines[prefix])
+        {
+            prefix++;
+        }
+
+        var oldEnd = oldLines.Length - 1;
+        var newEnd = newLines.Length - 1;
+        while (oldEnd >= prefix && newEnd >= prefix && oldLines[oldEnd] == newLines[newEnd])
+        {
+            oldEnd--;
+            newEnd--;
+        }
+
+        var oldSpan = oldEnd - prefix + 1;
+        var newSpan = newEnd - prefix + 1;
+
+        if (oldSpan <= 0 && newSpan <= 0)
+        {
+            return (0, 0);
+        }
+
+        if (oldSpan <= 0)
+        {
+            return (newSpan, 0);
+        }
+
+        if (newSpan <= 0)
+        {
+            return (0, oldSpan);
+        }
+
+        if (oldSpan > 300 || newSpan > 300)
+        {
+            return (newSpan, oldSpan);
+        }
+
+        var dp = new int[oldSpan + 1, newSpan + 1];
+        for (var i = oldSpan - 1; i >= 0; i--)
+        {
+            for (var j = newSpan - 1; j >= 0; j--)
+            {
+                dp[i, j] = oldLines[prefix + i] == newLines[prefix + j]
+                    ? dp[i + 1, j + 1] + 1
+                    : Math.Max(dp[i + 1, j], dp[i, j + 1]);
+            }
+        }
+
+        var lcs = dp[0, 0];
+        return (newSpan - lcs, oldSpan - lcs);
+    }
+
+    private static string[] SplitNormalizedLines(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return [];
+        }
+
+        return text.Replace("\r\n", "\n").Split('\n');
+    }
+
+    private static int CountLines(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0;
+        }
+
+        return text.Replace("\r\n", "\n").Split('\n').Length;
+    }
+
+    private static bool IsIgnoredUserText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+
+        var trimmed = text.Trim();
+        return trimmed.StartsWith("<system-reminder>", StringComparison.Ordinal)
+            || trimmed.StartsWith("<local-command-", StringComparison.Ordinal);
+    }
+
+    private static string? ExtractToolResultPreview(JsonElement block)
+    {
+        if (!block.TryGetProperty("content", out var content))
+        {
+            return null;
+        }
+
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            return Truncate(FirstLine(content.GetString() ?? string.Empty), 120);
+        }
+
+        return null;
+    }
+
+    private static string ShortenPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        var normalized = path.Replace('\\', '/');
+        var parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length <= 3)
+        {
+            return normalized;
+        }
+
+        return string.Join('/', parts[^3..]);
+    }
+
+    private static string FirstLine(string text)
+    {
+        var idx = text.IndexOfAny(['\r', '\n']);
+        return idx >= 0 ? text[..idx] : text;
+    }
+
+    private static string Truncate(string text, int maxLen)
+    {
+        var clean = text.Trim();
+        if (clean.Length <= maxLen)
+        {
+            return clean;
+        }
+
+        return clean[..(maxLen - 1)] + "…";
+    }
+
+    private static DateTimeOffset GetTimestamp(JsonElement root)
+    {
+        var ts = GetString(root, "timestamp");
+        return DateTimeOffset.TryParse(ts, out var parsed) ? parsed : DateTimeOffset.UtcNow;
+    }
+
+    private static string? GetString(JsonElement obj, string propertyName)
+    {
+        return obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+    }
+
+    private static bool GetBool(JsonElement obj, string propertyName)
+    {
+        return obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.True;
+    }
+}

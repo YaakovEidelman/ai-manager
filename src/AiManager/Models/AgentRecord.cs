@@ -1,0 +1,15 @@
+namespace AiManager.Models;
+
+public sealed class AgentRecord
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string WorkingDirectory { get; set; } = string.Empty;
+    public string? SessionId { get; set; }
+    public AgentStatus Status { get; set; } = AgentStatus.Done;
+    public string? ParentAgentId { get; set; }
+    public string? ParentToolUseId { get; set; }
+    public string? WorktreePath { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}

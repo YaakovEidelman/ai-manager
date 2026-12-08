@@ -1,0 +1,624 @@
+using System.Collections.ObjectModel;
+using AiManager.Models;
+using AiManager.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AiManager.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    private readonly AgentStore _store;
+    private readonly AppConfig _config;
+    private readonly List<AgentViewModel> _allAgents = [];
+    private List<SlashCommandInfo> _allSlashCommands;
+    private string? _claudePath;
+
+    public MainViewModel() : this(new AgentStore())
+    {
+    }
+
+    public MainViewModel(AgentStore store)
+    {
+        _store = store;
+        _config = _store.LoadConfig();
+        _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        _allSlashCommands = CreateDefaultSlashCommands();
+        _newAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
+            ? _config.LastFolder
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        LoadPersistedAgents();
+    }
+
+    public ObservableCollection<AgentViewModel> NeedsYouAgents { get; } = [];
+    public ObservableCollection<AgentViewModel> WorkingAgents { get; } = [];
+    public ObservableCollection<AgentViewModel> DoneAgents { get; } = [];
+    public ObservableCollection<SlashCommandInfo> FilteredSlashCommands { get; } = [];
+    public ObservableCollection<CommandPaletteItem> FilteredPaletteItems { get; } = [];
+
+    [ObservableProperty]
+    private AgentViewModel? _selectedAgent;
+
+    [ObservableProperty]
+    private string _inputText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isSlashPopupOpen;
+
+    [ObservableProperty]
+    private int _selectedSlashIndex;
+
+    [ObservableProperty]
+    private bool _isNewAgentOpen;
+
+    [ObservableProperty]
+    private string _newAgentFolder;
+
+    [ObservableProperty]
+    private string _newAgentName = string.Empty;
+
+    [ObservableProperty]
+    private string _newAgentMessage = string.Empty;
+
+    [ObservableProperty]
+    private string? _newAgentError;
+
+    [ObservableProperty]
+    private bool _isPaletteOpen;
+
+    [ObservableProperty]
+    private string _paletteQuery = string.Empty;
+
+    [ObservableProperty]
+    private int _selectedPaletteIndex;
+
+    public bool HasNeedsYou => NeedsYouAgents.Count > 0;
+    public bool HasWorking => WorkingAgents.Count > 0;
+    public bool HasDone => DoneAgents.Count > 0;
+    public bool HasAnyAgents => _allAgents.Count > 0;
+
+    public event Action? FocusPermissionRequested;
+    public event Action? FocusInputRequested;
+    public event Action? ScrollToBottomRequested;
+
+    partial void OnInputTextChanged(string value)
+    {
+        UpdateSlashPopup(value);
+    }
+
+    partial void OnPaletteQueryChanged(string value)
+    {
+        RebuildPaletteItems();
+    }
+
+    partial void OnSelectedAgentChanged(AgentViewModel? oldValue, AgentViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.IsSelected = false;
+            oldValue.ConversationUpdated -= HandleActiveConversationUpdated;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.IsSelected = true;
+            newValue.ConversationUpdated += HandleActiveConversationUpdated;
+        }
+
+        ScrollToBottomRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    public async Task SendInputAsync()
+    {
+        if (SelectedAgent is null)
+        {
+            return;
+        }
+
+        var text = InputText.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        InputText = string.Empty;
+        IsSlashPopupOpen = false;
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        await SelectedAgent.SendMessageAsync(text, _claudePath);
+        ScrollToBottomRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    public void OpenNewAgent()
+    {
+        IsPaletteOpen = false;
+        NewAgentError = null;
+        NewAgentName = string.Empty;
+        NewAgentMessage = string.Empty;
+        if (string.IsNullOrWhiteSpace(NewAgentFolder))
+        {
+            NewAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
+                ? _config.LastFolder
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        }
+
+        IsNewAgentOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseNewAgent()
+    {
+        IsNewAgentOpen = false;
+        NewAgentError = null;
+    }
+
+    [RelayCommand]
+    public async Task CreateAgentAsync()
+    {
+        var folder = PlatformPaths.ExpandHome(NewAgentFolder);
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        {
+            NewAgentError = "Folder does not exist.";
+            return;
+        }
+
+        var name = NewAgentName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                name = "agent";
+            }
+        }
+
+        var firstMessage = NewAgentMessage.Trim();
+        var record = new AgentRecord
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = name,
+            WorkingDirectory = folder,
+            Status = AgentStatus.Done,
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+        _allAgents.Add(vm);
+
+        _config.LastFolder = folder;
+        _store.SaveConfig(_config);
+
+        RefreshGroups();
+        SelectedAgent = vm;
+        SaveAgents();
+        IsNewAgentOpen = false;
+        NewAgentError = null;
+
+        if (!string.IsNullOrWhiteSpace(firstMessage))
+        {
+            _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+            await vm.SendMessageAsync(firstMessage, _claudePath);
+        }
+
+        FocusInputRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    public void OpenPalette()
+    {
+        IsNewAgentOpen = false;
+        PaletteQuery = string.Empty;
+        RebuildPaletteItems();
+        IsPaletteOpen = true;
+    }
+
+    [RelayCommand]
+    public void ClosePalette()
+    {
+        IsPaletteOpen = false;
+    }
+
+    public void ExecuteSelectedPaletteItem()
+    {
+        if (FilteredPaletteItems.Count == 0)
+        {
+            return;
+        }
+
+        var idx = Math.Clamp(SelectedPaletteIndex, 0, FilteredPaletteItems.Count - 1);
+        var item = FilteredPaletteItems[idx];
+        IsPaletteOpen = false;
+        item.Execute();
+    }
+
+    [RelayCommand]
+    public void JumpToNextNeedsYou()
+    {
+        if (NeedsYouAgents.Count == 0)
+        {
+            return;
+        }
+
+        var currentIdx = SelectedAgent is not null ? NeedsYouAgents.IndexOf(SelectedAgent) : -1;
+        var nextIdx = currentIdx >= 0 ? (currentIdx + 1) % NeedsYouAgents.Count : 0;
+        SelectedAgent = NeedsYouAgents[nextIdx];
+
+        if (SelectedAgent.PendingPermission is { IsResolved: false })
+        {
+            FocusPermissionRequested?.Invoke();
+        }
+        else
+        {
+            FocusInputRequested?.Invoke();
+        }
+    }
+
+    public void SelectAdjacentAgent(int delta)
+    {
+        var flat = GetFlatAgents();
+        if (flat.Count == 0)
+        {
+            return;
+        }
+
+        if (SelectedAgent is null)
+        {
+            SelectedAgent = flat[0];
+            return;
+        }
+
+        var idx = flat.IndexOf(SelectedAgent);
+        if (idx < 0)
+        {
+            SelectedAgent = flat[0];
+            return;
+        }
+
+        var nextIdx = Math.Clamp(idx + delta, 0, flat.Count - 1);
+        SelectedAgent = flat[nextIdx];
+    }
+
+    public void AcceptSelectedSlashCommand()
+    {
+        if (!IsSlashPopupOpen || FilteredSlashCommands.Count == 0)
+        {
+            return;
+        }
+
+        var idx = Math.Clamp(SelectedSlashIndex, 0, FilteredSlashCommands.Count - 1);
+        var cmd = FilteredSlashCommands[idx];
+        InputText = $"/{cmd.Name} ";
+        IsSlashPopupOpen = false;
+    }
+
+    public void MoveSlashSelection(int delta)
+    {
+        if (FilteredSlashCommands.Count == 0)
+        {
+            return;
+        }
+
+        SelectedSlashIndex = (SelectedSlashIndex + delta + FilteredSlashCommands.Count) % FilteredSlashCommands.Count;
+    }
+
+    public void MovePaletteSelection(int delta)
+    {
+        if (FilteredPaletteItems.Count == 0)
+        {
+            return;
+        }
+
+        SelectedPaletteIndex = (SelectedPaletteIndex + delta + FilteredPaletteItems.Count) % FilteredPaletteItems.Count;
+    }
+
+    [RelayCommand]
+    public async Task OpenInTerminalAsync()
+    {
+        var agent = SelectedAgent;
+        if (agent is null)
+        {
+            return;
+        }
+
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        if (string.IsNullOrWhiteSpace(_claudePath))
+        {
+            agent.ErrorMessage = "claude CLI not found on PATH";
+            agent.Status = AgentStatus.NeedsYou;
+            RefreshGroups();
+            return;
+        }
+
+        if (agent.IsInExternalTerminal)
+        {
+            await ReloadAndResumeAgentAsync(agent);
+            return;
+        }
+
+        await agent.StopProcessAsync();
+
+        var spec = TerminalLauncher.BuildLaunchSpec(
+            agent.WorkingDirectory,
+            agent.SessionId,
+            _claudePath,
+            _config.Terminal);
+
+        if (spec is null)
+        {
+            agent.ErrorMessage = "No supported terminal emulator found";
+            agent.Status = AgentStatus.NeedsYou;
+            RefreshGroups();
+            return;
+        }
+
+        agent.IsInExternalTerminal = true;
+        agent.ErrorMessage = null;
+
+        try
+        {
+            var launchedAt = DateTimeOffset.UtcNow;
+            var proc = TerminalLauncher.Start(spec);
+            if (proc is null)
+            {
+                agent.IsInExternalTerminal = false;
+                agent.ErrorMessage = "Failed to start terminal";
+                return;
+            }
+
+            await proc.WaitForExitAsync();
+            var elapsed = DateTimeOffset.UtcNow - launchedAt;
+            proc.Dispose();
+
+            if (OperatingSystem.IsWindows() && elapsed < TimeSpan.FromMilliseconds(1500))
+            {
+                return;
+            }
+
+            await ReloadAndResumeAgentAsync(agent);
+        }
+        catch (Exception ex)
+        {
+            agent.IsInExternalTerminal = false;
+            agent.ErrorMessage = ex.Message;
+        }
+    }
+
+    public async Task ReloadAndResumeAgentAsync(AgentViewModel agent)
+    {
+        agent.IsInExternalTerminal = false;
+        agent.LoadTranscriptFromDisk();
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        if (!string.IsNullOrWhiteSpace(_claudePath) && !string.IsNullOrWhiteSpace(agent.SessionId))
+        {
+            try
+            {
+                await agent.EnsureProcessStartedAsync(_claudePath);
+            }
+            catch (Exception ex)
+            {
+                agent.ErrorMessage = ex.Message;
+            }
+        }
+    }
+
+    public async Task InterruptSelectedAsync()
+    {
+        if (SelectedAgent is not null)
+        {
+            await SelectedAgent.InterruptAsync();
+        }
+    }
+
+    public async Task<bool> HandlePermissionShortcutAsync(bool allow, bool always)
+    {
+        var prompt = SelectedAgent?.PendingPermission;
+        if (SelectedAgent is null || prompt is null || prompt.IsResolved)
+        {
+            return false;
+        }
+
+        await SelectedAgent.RespondPermissionAsync(prompt, allow, always);
+        FocusInputRequested?.Invoke();
+        return true;
+    }
+
+    public async Task DeleteSelectedAgentAsync()
+    {
+        var agent = SelectedAgent;
+        if (agent is null)
+        {
+            return;
+        }
+
+        await agent.StopProcessAsync();
+        _allAgents.Remove(agent);
+        RefreshGroups();
+        SaveAgents();
+
+        var flat = GetFlatAgents();
+        SelectedAgent = flat.FirstOrDefault();
+    }
+
+    public async Task ShutdownAllAsync()
+    {
+        SaveAgents();
+        var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();
+        await Task.WhenAll(tasks);
+    }
+
+    private void LoadPersistedAgents()
+    {
+        var records = _store.LoadAgents();
+        foreach (var record in records)
+        {
+            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+            vm.LoadTranscriptFromDisk();
+            _allAgents.Add(vm);
+        }
+
+        RefreshGroups();
+        SelectedAgent = GetFlatAgents().FirstOrDefault();
+    }
+
+    private void OnAgentChanged(AgentViewModel _)
+    {
+        RefreshGroups();
+        SaveAgents();
+    }
+
+    private void SaveAgents()
+    {
+        _store.SaveAgents(_allAgents.Select(a => a.Record).ToList());
+    }
+
+    private void RefreshGroups()
+    {
+        SyncCollection(
+            NeedsYouAgents,
+            _allAgents.Where(a => a.Status == AgentStatus.NeedsYou).OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
+        SyncCollection(
+            WorkingAgents,
+            _allAgents.Where(a => a.Status == AgentStatus.Working).OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
+        SyncCollection(
+            DoneAgents,
+            _allAgents.Where(a => a.Status == AgentStatus.Done).OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
+
+        OnPropertyChanged(nameof(HasNeedsYou));
+        OnPropertyChanged(nameof(HasWorking));
+        OnPropertyChanged(nameof(HasDone));
+        OnPropertyChanged(nameof(HasAnyAgents));
+    }
+
+    private List<AgentViewModel> GetFlatAgents()
+    {
+        var flat = new List<AgentViewModel>(_allAgents.Count);
+        flat.AddRange(NeedsYouAgents);
+        flat.AddRange(WorkingAgents);
+        flat.AddRange(DoneAgents);
+        return flat;
+    }
+
+    private void HandleActiveConversationUpdated()
+    {
+        ScrollToBottomRequested?.Invoke();
+    }
+
+    private void MergeSlashCommands(List<SlashCommandInfo> commands)
+    {
+        var merged = new Dictionary<string, SlashCommandInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cmd in CreateDefaultSlashCommands())
+        {
+            merged[cmd.Name] = cmd;
+        }
+
+        foreach (var cmd in commands)
+        {
+            merged[cmd.Name] = cmd;
+        }
+
+        _allSlashCommands = merged.Values.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (IsSlashPopupOpen)
+        {
+            UpdateSlashPopup(InputText);
+        }
+    }
+
+    private void UpdateSlashPopup(string text)
+    {
+        if (!text.StartsWith('/') || text.Contains(' ') || text.Contains('\n') || text.Contains('\r'))
+        {
+            IsSlashPopupOpen = false;
+            return;
+        }
+
+        var query = text[1..];
+        var matches = _allSlashCommands
+            .Where(c => string.IsNullOrEmpty(query) || c.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Take(8)
+            .ToList();
+
+        FilteredSlashCommands.Clear();
+        foreach (var match in matches)
+        {
+            FilteredSlashCommands.Add(match);
+        }
+
+        SelectedSlashIndex = 0;
+        IsSlashPopupOpen = FilteredSlashCommands.Count > 0;
+    }
+
+    private void RebuildPaletteItems()
+    {
+        var all = new List<CommandPaletteItem>
+        {
+            new("New Agent", "Ctrl+N", "create spawn start", OpenNewAgent),
+            new("Jump to Next Needs You", "Ctrl+J", "next attention permission", JumpToNextNeedsYou),
+            new("Previous Agent", "Ctrl+Up", "navigate up", () => SelectAdjacentAgent(-1)),
+            new("Next Agent", "Ctrl+Down", "navigate down", () => SelectAdjacentAgent(1)),
+            new("Open Agent in Terminal", "Ctrl+T", "escape hatch resume cli", () => _ = OpenInTerminalAsync()),
+            new("Interrupt Running Agent", "Esc", "stop cancel abort", () => _ = InterruptSelectedAsync()),
+            new("Allow Permission (Once)", "y", "approve yes", () => _ = HandlePermissionShortcutAsync(true, false)),
+            new("Always Allow Permission", "a", "approve always session", () => _ = HandlePermissionShortcutAsync(true, true)),
+            new("Deny Permission", "n", "reject no", () => _ = HandlePermissionShortcutAsync(false, false)),
+            new("Expand All Tool Groups", string.Empty, "tools unfold open", () => SelectedAgent?.SetAllToolGroupsExpanded(true)),
+            new("Collapse All Tool Groups", string.Empty, "tools fold close", () => SelectedAgent?.SetAllToolGroupsExpanded(false)),
+            new("Remove Selected Agent", string.Empty, "delete close remove", () => _ = DeleteSelectedAgentAsync())
+        };
+
+        foreach (var agent in GetFlatAgents())
+        {
+            var captured = agent;
+            all.Add(new CommandPaletteItem(
+                $"Switch to {captured.Name}",
+                captured.StatusSymbol,
+                $"{captured.Name} {captured.FolderShortName} {captured.WorkingDirectory}",
+                () => SelectedAgent = captured));
+        }
+
+        var q = PaletteQuery.Trim();
+        var filtered = string.IsNullOrEmpty(q)
+            ? all
+            : all.Where(i =>
+                i.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                i.Keywords.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        FilteredPaletteItems.Clear();
+        foreach (var item in filtered)
+        {
+            FilteredPaletteItems.Add(item);
+        }
+
+        SelectedPaletteIndex = 0;
+    }
+
+    private static void SyncCollection(ObservableCollection<AgentViewModel> target, List<AgentViewModel> desired)
+    {
+        if (target.Count == desired.Count && target.SequenceEqual(desired))
+        {
+            return;
+        }
+
+        target.Clear();
+        foreach (var item in desired)
+        {
+            target.Add(item);
+        }
+    }
+
+    private static List<SlashCommandInfo> CreateDefaultSlashCommands() =>
+    [
+        new("clear", "Start a new session with empty context", "[name]"),
+        new("compact", "Summarize conversation to free context", "[instructions]"),
+        new("context", "Show current context usage", string.Empty),
+        new("cost", "Show session cost and usage", string.Empty),
+        new("effort", "Set model effort level", "<low|medium|high|max>"),
+        new("init", "Initialize CLAUDE.md for this codebase", string.Empty),
+        new("model", "Switch Claude model", "<model>"),
+        new("rename", "Rename current session", "[name]"),
+        new("review", "Review current diff or PR", string.Empty),
+        new("simplify", "Review changed code for simplification", string.Empty)
+    ];
+}

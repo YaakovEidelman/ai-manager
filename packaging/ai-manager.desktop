@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ai-manager
+Comment=Minimal keyboard-first manager for Claude Code agents
+Exec=ai-manager
+Terminal=false
+Categories=Development;Utility;
+StartupWMClass=ai-manager

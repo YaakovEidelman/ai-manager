@@ -1,0 +1,309 @@
+using System.Diagnostics;
+using System.Text;
+using AiManager.Models;
+
+namespace AiManager.Services;
+
+public sealed class ClaudeAgentProcess : IAsyncDisposable
+{
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly object _stderrLock = new();
+    private readonly List<string> _recentStderr = [];
+    private Process? _process;
+    private CancellationTokenSource? _cts;
+    private Task? _stdoutTask;
+    private Task? _stderrTask;
+    private int _disposed;
+
+    public bool IsRunning => _process is { HasExited: false };
+
+    public event Action<ClaudeEvent>? EventReceived;
+    public event Action<int, string?>? Exited;
+
+    public string? RecentStderrText
+    {
+        get
+        {
+            lock (_stderrLock)
+            {
+                return _recentStderr.Count == 0 ? null : string.Join(Environment.NewLine, _recentStderr);
+            }
+        }
+    }
+
+    public async Task StartAsync(string claudePath, string workingDirectory, string? resumeSessionId)
+    {
+        if (IsRunning)
+        {
+            return;
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = claudePath,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        psi.ArgumentList.Add("-p");
+        psi.ArgumentList.Add("--input-format");
+        psi.ArgumentList.Add("stream-json");
+        psi.ArgumentList.Add("--output-format");
+        psi.ArgumentList.Add("stream-json");
+        psi.ArgumentList.Add("--verbose");
+        psi.ArgumentList.Add("--permission-prompt-tool");
+        psi.ArgumentList.Add("stdio");
+        psi.ArgumentList.Add("--permission-mode");
+        psi.ArgumentList.Add("manual");
+        psi.ArgumentList.Add("--forward-subagent-text");
+
+        if (!string.IsNullOrWhiteSpace(resumeSessionId))
+        {
+            psi.ArgumentList.Add("--resume");
+            psi.ArgumentList.Add(resumeSessionId);
+        }
+
+        RemoveApiKeyEnvironment(psi);
+
+        var process = new Process
+        {
+            StartInfo = psi,
+            EnableRaisingEvents = true
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start claude process.");
+        }
+
+        _process = process;
+        _cts = new CancellationTokenSource();
+
+        _stdoutTask = Task.Run(() => ReadStdoutLoopAsync(process, _cts.Token));
+        _stderrTask = Task.Run(() => ReadStderrLoopAsync(process, _cts.Token));
+
+        var initRequestId = $"init_{Guid.NewGuid():N}";
+        await SendLineAsync(ClaudeProtocol.BuildInitializeRequest(initRequestId)).ConfigureAwait(false);
+    }
+
+    public Task SendUserMessageAsync(string text)
+    {
+        return SendLineAsync(ClaudeProtocol.BuildUserMessage(text));
+    }
+
+    public Task SendInterruptAsync()
+    {
+        var reqId = $"int_{Guid.NewGuid():N}";
+        return SendLineAsync(ClaudeProtocol.BuildInterruptRequest(reqId));
+    }
+
+    public Task SendPermissionAllowAsync(PermissionPromptItem prompt, bool always)
+    {
+        var payload = ClaudeProtocol.BuildPermissionAllowResponse(
+            prompt.RequestId,
+            prompt.ToolName,
+            prompt.RawInput,
+            always,
+            prompt.PermissionSuggestions);
+        return SendLineAsync(payload);
+    }
+
+    public Task SendPermissionDenyAsync(PermissionPromptItem prompt, string reason = "User denied permission")
+    {
+        var payload = ClaudeProtocol.BuildPermissionDenyResponse(prompt.RequestId, reason);
+        return SendLineAsync(payload);
+    }
+
+    public async Task StopAsync()
+    {
+        var process = _process;
+        if (process is null)
+        {
+            return;
+        }
+
+        _process = null;
+
+        try
+        {
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.StandardInput.Close();
+                }
+                catch
+                {
+                }
+
+                using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                try
+                {
+                    await process.WaitForExitAsync(exitCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                if (!process.HasExited)
+                {
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                        using var killCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        await process.WaitForExitAsync(killCts.Token).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                _cts?.Cancel();
+            }
+            catch
+            {
+            }
+
+            if (_stdoutTask is not null)
+            {
+                try { await _stdoutTask.ConfigureAwait(false); } catch { }
+            }
+
+            if (_stderrTask is not null)
+            {
+                try { await _stderrTask.ConfigureAwait(false); } catch { }
+            }
+
+            _cts?.Dispose();
+            _cts = null;
+            process.Dispose();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        await StopAsync().ConfigureAwait(false);
+        _writeLock.Dispose();
+    }
+
+    private async Task SendLineAsync(string json)
+    {
+        var process = _process;
+        if (process is null || process.HasExited)
+        {
+            throw new InvalidOperationException("Claude process is not running.");
+        }
+
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await process.StandardInput.WriteLineAsync(json).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private async Task ReadStdoutLoopAsync(Process process, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var line = await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false);
+                if (line is null)
+                {
+                    break;
+                }
+
+                var events = ClaudeProtocol.ParseStreamLine(line);
+                foreach (var ev in events)
+                {
+                    EventReceived?.Invoke(ev);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+        }
+
+        if (_process == process && !ct.IsCancellationRequested)
+        {
+            try
+            {
+                await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
+            var code = process.HasExited ? process.ExitCode : -1;
+            Exited?.Invoke(code, RecentStderrText);
+        }
+    }
+
+    private async Task ReadStderrLoopAsync(Process process, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var line = await process.StandardError.ReadLineAsync(ct).ConfigureAwait(false);
+                if (line is null)
+                {
+                    break;
+                }
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                lock (_stderrLock)
+                {
+                    _recentStderr.Add(line);
+                    if (_recentStderr.Count > 20)
+                    {
+                        _recentStderr.RemoveAt(0);
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static void RemoveApiKeyEnvironment(ProcessStartInfo psi)
+    {
+        var toRemove = psi.Environment.Keys
+            .Where(k => string.Equals(k, "ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        foreach (var key in toRemove)
+        {
+            psi.Environment.Remove(key);
+        }
+    }
+}
