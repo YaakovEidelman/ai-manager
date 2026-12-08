@@ -62,10 +62,21 @@ public static class PlatformPaths
 
     public static string GetConfigFilePath() => Path.Combine(GetConfigDirectory(), "config.json");
 
-    public static string GetClaudeProjectsDirectory(string? userProfile = null)
+    public static string GetSessionsMetaFilePath() => Path.Combine(GetConfigDirectory(), "sessions-meta.json");
+
+    public static string GetSessionCacheFilePath() => Path.Combine(GetDataDirectory(), "session-index-cache.json");
+
+    public static string GetArchiveDirectory() => Path.Combine(GetDataDirectory(), "archive");
+
+    public static string GetClaudeRootDirectory(string? userProfile = null)
     {
         var home = userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return Path.Combine(home, ".claude", "projects");
+        return Path.Combine(home, ".claude");
+    }
+
+    public static string GetClaudeProjectsDirectory(string? userProfile = null)
+    {
+        return Path.Combine(GetClaudeRootDirectory(userProfile), "projects");
     }
 
     public static string EncodeClaudeProjectPath(string workingDirectory)

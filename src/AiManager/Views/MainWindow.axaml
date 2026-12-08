@@ -14,8 +14,9 @@
   <Grid>
     <Grid ColumnDefinitions="248,*">
       <Border Grid.Column="0" Classes="sidebar">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="0,14,0,14" Spacing="16">
+        <Grid RowDefinitions="*,Auto">
+          <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,14,0,14" Spacing="16">
             <StackPanel IsVisible="{Binding HasNeedsYou}" Spacing="2">
               <TextBlock Text="NEEDS YOU" Classes="group-header-accent" />
               <ItemsControl ItemsSource="{Binding NeedsYouAgents}">
@@ -112,7 +113,22 @@
               </ItemsControl>
             </StackPanel>
           </StackPanel>
-        </ScrollViewer>
+          </ScrollViewer>
+          <Border Grid.Row="1"
+                  Classes="sidebar-footer"
+                  PointerPressed="SidebarSessions_PointerPressed">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="all sessions"
+                         FontSize="{StaticResource FontSizeSm}"
+                         Foreground="{StaticResource TextDim}" />
+              <TextBlock Grid.Column="1"
+                         Text="{Binding SidebarSessionsShortcut}"
+                         FontSize="11"
+                         Foreground="{StaticResource TextMuted}" />
+            </Grid>
+          </Border>
+        </Grid>
       </Border>
 
       <Grid Grid.Column="1" Background="{StaticResource BgMain}">
@@ -121,6 +137,9 @@
                       VerticalAlignment="Center"
                       Spacing="10">
             <TextBlock Text="{Binding EmptyHintNewAgent}"
+                       FontSize="{StaticResource FontSizeBase}"
+                       Foreground="{StaticResource TextDim}" />
+            <TextBlock Text="{Binding EmptyHintSessions}"
                        FontSize="{StaticResource FontSizeBase}"
                        Foreground="{StaticResource TextDim}" />
             <TextBlock Text="{Binding EmptyHintCommands}"
@@ -151,6 +170,13 @@
                            FontWeight="Medium"
                            Foreground="{StaticResource TextPrimary}"
                            VerticalAlignment="Center" />
+                <TextBlock Text="{Binding Description}"
+                           IsVisible="{Binding HasDescription}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextDim}"
+                           VerticalAlignment="Center"
+                           MaxWidth="280"
+                           TextTrimming="CharacterEllipsis" />
                 <TextBlock Text="{Binding WorkingDirectory}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextMuted}"
@@ -340,6 +366,244 @@
       </Grid>
     </Grid>
 
+    <Border IsVisible="{Binding IsSessionsManagerOpen}"
+            Classes="manager-shell">
+      <Grid RowDefinitions="Auto,*">
+        <Border Grid.Row="0" Classes="manager-topbar">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+              <TextBlock Text="sessions"
+                         FontSize="{StaticResource FontSizeMd}"
+                         FontWeight="Medium"
+                         Foreground="{StaticResource TextPrimary}"
+                         VerticalAlignment="Center" />
+              <TextBlock Text="{Binding SessionsManager.CountSummary}"
+                         FontSize="{StaticResource FontSizeSm}"
+                         Foreground="{StaticResource TextDim}"
+                         VerticalAlignment="Center" />
+              <TextBlock Text="scanning..."
+                         IsVisible="{Binding SessionsManager.IsLoading}"
+                         FontSize="{StaticResource FontSizeSm}"
+                         Foreground="{StaticResource TextMuted}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+
+            <TextBox Grid.Column="1"
+                     x:Name="SessionsSearchInput"
+                     Text="{Binding SessionsManager.SearchQuery, Mode=TwoWay}"
+                     PlaceholderText="search name, description, folder, branch, or prompt... (/)"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,7"
+                     Margin="24,0,18,0" />
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding SessionsManager.IsFilterAll}"
+                      Command="{Binding SessionsManager.SetFilterCommand}"
+                      CommandParameter="All"
+                      Content="all" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding SessionsManager.IsFilterActive}"
+                      Command="{Binding SessionsManager.SetFilterCommand}"
+                      CommandParameter="Active"
+                      Content="active" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding SessionsManager.IsFilterArchived}"
+                      Command="{Binding SessionsManager.SetFilterCommand}"
+                      CommandParameter="Archived"
+                      Content="archived" />
+              <Button Classes="flat-action"
+                      Margin="8,0,0,0"
+                      Click="RefreshSessions_Click">
+                <TextBlock Text="[r] refresh" Foreground="{StaticResource TextDim}" />
+              </Button>
+              <Button Classes="flat-action"
+                      Command="{Binding CloseSessionsManagerCommand}">
+                <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" ColumnDefinitions="*,380">
+          <ListBox Grid.Column="0"
+                   x:Name="SessionsList"
+                   Classes="minimal-list"
+                   Margin="16,12"
+                   ItemsSource="{Binding SessionsManager.FilteredSessions}"
+                   SelectedItem="{Binding SessionsManager.SelectedSession, Mode=TwoWay}"
+                   DoubleTapped="SessionsList_DoubleTapped">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:SessionItemViewModel">
+                <Grid RowDefinitions="Auto,Auto,Auto" Margin="4,3">
+                  <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding DisplayTitle}"
+                               FontSize="{StaticResource FontSizeBase}"
+                               FontWeight="Medium"
+                               Foreground="{StaticResource TextPrimary}"
+                               TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0">
+                      <Border Classes="tag-pill-accent"
+                              IsVisible="{Binding HasStatusBadge}">
+                        <TextBlock Text="{Binding StatusBadge}"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource AccentNeedsYou}" />
+                      </Border>
+                      <Border Classes="tag-pill"
+                              IsVisible="{Binding HasRemoteCopy}">
+                        <TextBlock Text="remote"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource TextDim}" />
+                      </Border>
+                    </StackPanel>
+                  </Grid>
+                  <TextBlock Grid.Row="1"
+                             Text="{Binding PreviewText}"
+                             IsVisible="{Binding HasPreview}"
+                             FontSize="{StaticResource FontSizeSm}"
+                             Foreground="{StaticResource TextDim}"
+                             TextTrimming="CharacterEllipsis"
+                             Margin="0,3,0,0" />
+                  <TextBlock Grid.Row="2"
+                             Text="{Binding MetaLine}"
+                             FontSize="11"
+                             Foreground="{StaticResource TextMuted}"
+                             TextTrimming="CharacterEllipsis"
+                             Margin="0,4,0,0" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <Border Grid.Column="1" Classes="manager-detail">
+            <Grid>
+              <TextBlock Text="select a session"
+                         IsVisible="{Binding SessionsManager.SelectedSession, Converter={x:Static ObjectConverters.IsNull}}"
+                         FontSize="{StaticResource FontSizeBase}"
+                         Foreground="{StaticResource TextMuted}"
+                         VerticalAlignment="Center"
+                         HorizontalAlignment="Center" />
+
+              <Grid RowDefinitions="*,Auto"
+                    IsVisible="{Binding SessionsManager.SelectedSession, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                  <StackPanel Spacing="14">
+                    <StackPanel DataContext="{Binding SessionsManager.SelectedSession}" Spacing="6">
+                      <TextBlock Text="{Binding DisplayTitle}"
+                                 FontSize="{StaticResource FontSizeMd}"
+                                 FontWeight="Medium"
+                                 Foreground="{StaticResource TextPrimary}"
+                                 TextWrapping="Wrap" />
+                      <SelectableTextBlock Text="{Binding WorkingDirectory}"
+                                           FontSize="{StaticResource FontSizeSm}"
+                                           Foreground="{StaticResource TextDim}"
+                                           TextWrapping="Wrap" />
+                      <TextBlock Text="{Binding GitBranch}"
+                                 IsVisible="{Binding GitBranch, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}" />
+                      <SelectableTextBlock Text="{Binding SessionId}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextMuted}" />
+                      <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock Text="{Binding ModifiedFull}"
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextDim}" />
+                        <TextBlock Text="{Binding SizeDisplay}"
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextDim}" />
+                      </StackPanel>
+                      <TextBlock Text="has remote copy (cannot delete remote via local claude CLI)"
+                                 IsVisible="{Binding HasRemoteCopy}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource AccentNeedsYou}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                      <TextBlock Text="name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+                      <TextBox x:Name="SessionEditNameInput"
+                               Text="{Binding SessionsManager.EditName, Mode=TwoWay}"
+                               PlaceholderText="custom session name"
+                               FontSize="{StaticResource FontSizeBase}"
+                               Padding="10,8" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                      <TextBlock Text="description" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+                      <TextBox x:Name="SessionEditDescriptionInput"
+                               Text="{Binding SessionsManager.EditDescription, Mode=TwoWay}"
+                               PlaceholderText="short note or context"
+                               FontSize="{StaticResource FontSizeBase}"
+                               Padding="10,8"
+                               AcceptsReturn="False"
+                               TextWrapping="Wrap"
+                               MaxHeight="100" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Classes="flat-action"
+                              Command="{Binding SessionsManager.SaveSelectedDetailsCommand}">
+                        <TextBlock Text="save details" Foreground="{StaticResource TextPrimary}" />
+                      </Button>
+                      <TextBlock Text="{Binding SessionsManager.StatusMessage}"
+                                 IsVisible="{Binding SessionsManager.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextDim}"
+                                 VerticalAlignment="Center"
+                                 TextWrapping="Wrap"
+                                 MaxWidth="210" />
+                    </StackPanel>
+
+                    <Border Classes="confirm-bar"
+                            IsVisible="{Binding SessionsManager.IsConfirmingDelete}">
+                      <StackPanel Spacing="8">
+                        <TextBlock Text="permanently delete local session files?"
+                                   FontSize="{StaticResource FontSizeSm}"
+                                   Foreground="{StaticResource TextPrimary}"
+                                   TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                          <Button Classes="danger-action"
+                                  Command="{Binding SessionsManager.ConfirmDeleteSelectedCommand}">
+                            <TextBlock Text="[y] delete" Foreground="{StaticResource AccentNeedsYou}" />
+                          </Button>
+                          <Button Classes="flat-action"
+                                  Command="{Binding SessionsManager.CancelDeleteCommand}">
+                            <TextBlock Text="[n] cancel" Foreground="{StaticResource TextDim}" />
+                          </Button>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+
+                <StackPanel Grid.Row="1" Spacing="8" Margin="0,14,0,0">
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <Button Classes="flat-action"
+                            Command="{Binding SessionsManager.OpenSelectedCommand}">
+                      <TextBlock Text="[enter] open" Foreground="{StaticResource TextPrimary}" />
+                    </Button>
+                    <Button Classes="flat-action"
+                            Command="{Binding SessionsManager.ToggleArchiveSelectedCommand}">
+                      <TextBlock Text="{Binding SessionsManager.ArchiveActionLabel}" Foreground="{StaticResource TextDim}" />
+                    </Button>
+                    <Button Classes="danger-action"
+                            Command="{Binding SessionsManager.RequestDeleteSelectedCommand}">
+                      <TextBlock Text="[del] delete" Foreground="{StaticResource AccentNeedsYou}" />
+                    </Button>
+                  </StackPanel>
+                  <TextBlock Text="up/down navigate · / search · e edit · ctrl+s save"
+                             FontSize="11"
+                             Foreground="{StaticResource TextMuted}" />
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+      </Grid>
+    </Border>
+
     <Border IsVisible="{Binding IsNewAgentOpen}"
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
@@ -377,6 +641,15 @@
             <TextBox x:Name="NewAgentNameInput"
                      Text="{Binding NewAgentName, Mode=TwoWay}"
                      PlaceholderText="optional short name"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,8" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="description" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <TextBox x:Name="NewAgentDescriptionInput"
+                     Text="{Binding NewAgentDescription, Mode=TwoWay}"
+                     PlaceholderText="optional short note"
                      FontSize="{StaticResource FontSizeBase}"
                      Padding="10,8" />
           </StackPanel>
@@ -443,6 +716,48 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsEditAgentOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Width="480"
+              Padding="22"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              PointerPressed="ModalCard_PointerPressed">
+        <StackPanel Spacing="14">
+          <TextBlock Text="edit agent"
+                     FontSize="{StaticResource FontSizeMd}"
+                     FontWeight="Medium"
+                     Foreground="{StaticResource TextPrimary}" />
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <TextBox x:Name="EditAgentNameInput"
+                     Text="{Binding EditAgentName, Mode=TwoWay}"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,8" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="description" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <TextBox x:Name="EditAgentDescriptionInput"
+                     Text="{Binding EditAgentDescription, Mode=TwoWay}"
+                     PlaceholderText="optional short description"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,8"
+                     AcceptsReturn="False"
+                     TextWrapping="Wrap"
+                     MaxHeight="100" />
+          </StackPanel>
+
+          <TextBlock Text="enter to save · esc to cancel"
+                     FontSize="11.5"
+                     Foreground="{StaticResource TextMuted}" />
         </StackPanel>
       </Border>
     </Border>

@@ -23,7 +23,9 @@ public enum AppAction
     FocusInput,
     ExpandAllTools,
     CollapseAllTools,
-    RemoveAgent
+    RemoveAgent,
+    OpenSessionsManager,
+    EditAgentDetails
 }
 
 public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
@@ -213,7 +215,9 @@ public sealed class KeybindRegistry
         new(AppAction.FocusInput, "focus_input", KeybindScope.Global, string.Empty),
         new(AppAction.ExpandAllTools, "expand_all_tools", KeybindScope.Global, string.Empty),
         new(AppAction.CollapseAllTools, "collapse_all_tools", KeybindScope.Global, string.Empty),
-        new(AppAction.RemoveAgent, "remove_agent", KeybindScope.Global, string.Empty)
+        new(AppAction.RemoveAgent, "remove_agent", KeybindScope.Global, string.Empty),
+        new(AppAction.OpenSessionsManager, "open_sessions", KeybindScope.Global, "Ctrl+O"),
+        new(AppAction.EditAgentDetails, "edit_agent", KeybindScope.Global, string.Empty)
     ];
 
     private readonly Dictionary<AppAction, (KeybindScope Scope, KeyChord? Chord)> _bindings = [];

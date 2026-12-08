@@ -29,6 +29,9 @@ public sealed class KeybindRegistryTests
         Assert.True(registry.TryMatch(Key.T, KeyModifiers.Control, KeybindScope.Global, out var term));
         Assert.Equal(AppAction.OpenInTerminal, term);
 
+        Assert.True(registry.TryMatch(Key.O, KeyModifiers.Control, KeybindScope.Global, out var sessions));
+        Assert.Equal(AppAction.OpenSessionsManager, sessions);
+
         Assert.True(registry.TryMatch(Key.Escape, KeyModifiers.None, KeybindScope.Global, out var esc));
         Assert.Equal(AppAction.InterruptOrCancel, esc);
 

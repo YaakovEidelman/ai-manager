@@ -25,17 +25,27 @@ public sealed partial class AgentViewModel : ObservableObject
         _onChanged = onChanged;
         _onSlashCommands = onSlashCommands;
         _dispatch = dispatch ?? (action => Dispatcher.UIThread.Post(action));
+        _name = record.Name;
+        _description = record.Description;
         _sessionId = record.SessionId;
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
     }
 
     public AgentRecord Record { get; }
     public string Id => Record.Id;
-    public string Name => Record.Name;
     public string WorkingDirectory => Record.WorkingDirectory;
     public string FolderShortName => GetFolderShortName(Record.WorkingDirectory);
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
+
+    [ObservableProperty]
+    private string _name;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDescription))]
+    private string? _description;
+
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 
     [ObservableProperty]
     private string? _sessionId;
@@ -228,6 +238,17 @@ public sealed partial class AgentViewModel : ObservableObject
         proc.Exited -= HandleProcessExited;
         await proc.StopAsync();
         await proc.DisposeAsync();
+    }
+
+    public void UpdateDetails(string name, string? description)
+    {
+        var cleanName = string.IsNullOrWhiteSpace(name) ? Name : name.Trim();
+        var cleanDesc = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        Name = cleanName;
+        Description = cleanDesc;
+        Record.Name = cleanName;
+        Record.Description = cleanDesc;
+        SyncRecord();
     }
 
     public void SetAllToolGroupsExpanded(bool expanded)

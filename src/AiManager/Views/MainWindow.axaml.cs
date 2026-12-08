@@ -172,6 +172,28 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsEditAgentOpen)
+        {
+            if (e.Key == Key.Enter && !shift)
+            {
+                vm.SaveEditAgent();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter && shift && EditAgentDescriptionInput.IsFocused)
+            {
+                InsertNewline(EditAgentDescriptionInput);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (vm.IsSessionsManagerOpen)
+        {
+            HandleSessionsManagerKeyDown(vm, e);
+            return;
+        }
+
         if (MessageInput.IsFocused && vm.IsSlashPopupOpen)
         {
             if (e.Key == Key.Up)
@@ -262,6 +284,36 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.IsEditAgentOpen)
+        {
+            vm.CloseEditAgent();
+            return true;
+        }
+
+        if (vm.IsSessionsManagerOpen)
+        {
+            if (vm.SessionsManager.IsConfirmingDelete)
+            {
+                vm.SessionsManager.CancelDelete();
+                return true;
+            }
+
+            if (SessionsSearchInput.IsFocused && !string.IsNullOrEmpty(vm.SessionsManager.SearchQuery))
+            {
+                vm.SessionsManager.SearchQuery = string.Empty;
+                return true;
+            }
+
+            if (SessionsSearchInput.IsFocused || SessionEditNameInput.IsFocused || SessionEditDescriptionInput.IsFocused)
+            {
+                Focus();
+                return true;
+            }
+
+            vm.CloseSessionsManager();
+            return true;
+        }
+
         if (vm.IsSlashPopupOpen)
         {
             vm.IsSlashPopupOpen = false;
@@ -340,8 +392,164 @@ public sealed partial class MainWindow : Window
                 _ = vm.DeleteSelectedAgentAsync();
                 return true;
 
+            case AppAction.OpenSessionsManager:
+                if (vm.IsSessionsManagerOpen)
+                {
+                    vm.CloseSessionsManager();
+                }
+                else
+                {
+                    _ = vm.OpenSessionsManagerAsync();
+                    Dispatcher.UIThread.Post(() => SessionsSearchInput.Focus(), DispatcherPriority.Background);
+                }
+                return true;
+
+            case AppAction.EditAgentDetails:
+                if (vm.IsEditAgentOpen)
+                {
+                    vm.CloseEditAgent();
+                }
+                else
+                {
+                    vm.OpenEditAgent();
+                    Dispatcher.UIThread.Post(() => EditAgentNameInput.Focus(), DispatcherPriority.Background);
+                }
+                return true;
+
             default:
                 return false;
+        }
+    }
+
+    private void HandleSessionsManagerKeyDown(MainViewModel vm, KeyEventArgs e)
+    {
+        var sm = vm.SessionsManager;
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+
+        if (ctrl && e.Key == Key.S)
+        {
+            sm.SaveSelectedDetails();
+            e.Handled = true;
+            return;
+        }
+
+        var isEditingMeta = SessionEditNameInput.IsFocused || SessionEditDescriptionInput.IsFocused;
+        if (isEditingMeta)
+        {
+            if (e.Key == Key.Enter && !shift && SessionEditNameInput.IsFocused)
+            {
+                sm.SaveSelectedDetails();
+                Focus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter && shift && SessionEditDescriptionInput.IsFocused)
+            {
+                InsertNewline(SessionEditDescriptionInput);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (SessionsSearchInput.IsFocused)
+        {
+            if (e.Key == Key.Up)
+            {
+                sm.MoveSelection(-1);
+                SessionsList.ScrollIntoView(sm.SelectedSession!);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Down)
+            {
+                sm.MoveSelection(1);
+                SessionsList.ScrollIntoView(sm.SelectedSession!);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter)
+            {
+                _ = sm.OpenSelectedAsync();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (sm.IsConfirmingDelete && e.KeyModifiers == KeyModifiers.None)
+        {
+            if (e.Key == Key.Y)
+            {
+                _ = sm.ConfirmDeleteSelectedAsync();
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.N)
+            {
+                sm.CancelDelete();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (e.Key == Key.Up)
+        {
+            sm.MoveSelection(-1);
+            if (sm.SelectedSession is not null)
+            {
+                SessionsList.ScrollIntoView(sm.SelectedSession);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Down)
+        {
+            sm.MoveSelection(1);
+            if (sm.SelectedSession is not null)
+            {
+                SessionsList.ScrollIntoView(sm.SelectedSession);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Enter)
+        {
+            _ = sm.OpenSelectedAsync();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Delete)
+        {
+            sm.RequestDeleteSelected();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.KeyModifiers == KeyModifiers.None)
+        {
+            switch (e.Key)
+            {
+                case Key.OemQuestion:
+                case Key.Divide:
+                    SessionsSearchInput.Focus();
+                    e.Handled = true;
+                    break;
+                case Key.E:
+                    SessionEditNameInput.Focus();
+                    e.Handled = true;
+                    break;
+                case Key.A:
+                    _ = sm.ToggleArchiveSelectedAsync();
+                    e.Handled = true;
+                    break;
+                case Key.R:
+                    _ = vm.OpenSessionsManagerAsync();
+                    e.Handled = true;
+                    break;
+            }
         }
     }
 
@@ -418,7 +626,33 @@ public sealed partial class MainWindow : Window
         }
 
         ViewModel.CloseNewAgent();
+        ViewModel.CloseEditAgent();
         ViewModel.ClosePalette();
+    }
+
+    private void SidebarSessions_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            _ = ViewModel.OpenSessionsManagerAsync();
+            Dispatcher.UIThread.Post(() => SessionsSearchInput.Focus(), DispatcherPriority.Background);
+        }
+    }
+
+    private void RefreshSessions_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            _ = ViewModel.OpenSessionsManagerAsync();
+        }
+    }
+
+    private void SessionsList_DoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (ViewModel?.SessionsManager.SelectedSession is not null)
+        {
+            _ = ViewModel.SessionsManager.OpenSelectedAsync();
+        }
     }
 
     private void ModalCard_PointerPressed(object? sender, PointerPressedEventArgs e)

@@ -9,6 +9,7 @@ namespace AiManager.ViewModels;
 public sealed partial class MainViewModel : ObservableObject
 {
     private readonly AgentStore _store;
+    private readonly ClaudeSessionCatalog _catalog;
     private readonly AppConfig _config;
     private readonly List<AgentViewModel> _allAgents = [];
     private readonly SemaphoreSlim _saveLock = new(1, 1);
@@ -16,15 +17,21 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _claudePath;
     private Task _pendingSaveTask = Task.CompletedTask;
 
-    public MainViewModel() : this(new AgentStore())
+    public MainViewModel() : this(new AgentStore(), new ClaudeSessionCatalog())
     {
     }
 
-    public MainViewModel(AgentStore store)
+    public MainViewModel(AgentStore store, ClaudeSessionCatalog? catalog = null)
     {
         _store = store;
+        _catalog = catalog ?? new ClaudeSessionCatalog();
         _config = _store.LoadConfig();
         Keybinds = new KeybindRegistry(_config.Keybindings);
+        SessionsManager = new SessionsManagerViewModel(
+            _catalog,
+            StopAndRemoveAgentBySessionIdAsync,
+            ApplySessionMetadataToActiveAgent,
+            OpenSessionFromManagerAsync);
         _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         _allSlashCommands = CreateDefaultSlashCommands();
         _newAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
@@ -35,6 +42,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public KeybindRegistry Keybinds { get; }
+    public SessionsManagerViewModel SessionsManager { get; }
 
     public ObservableCollection<AgentViewModel> NeedsYouAgents { get; } = [];
     public ObservableCollection<AgentViewModel> WorkingAgents { get; } = [];
@@ -64,10 +72,25 @@ public sealed partial class MainViewModel : ObservableObject
     private string _newAgentName = string.Empty;
 
     [ObservableProperty]
+    private string _newAgentDescription = string.Empty;
+
+    [ObservableProperty]
     private string _newAgentMessage = string.Empty;
 
     [ObservableProperty]
     private string? _newAgentError;
+
+    [ObservableProperty]
+    private bool _isEditAgentOpen;
+
+    [ObservableProperty]
+    private string _editAgentName = string.Empty;
+
+    [ObservableProperty]
+    private string _editAgentDescription = string.Empty;
+
+    [ObservableProperty]
+    private bool _isSessionsManagerOpen;
 
     [ObservableProperty]
     private bool _isPaletteOpen;
@@ -84,7 +107,9 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasAnyAgents => _allAgents.Count > 0;
 
     public string EmptyHintNewAgent => FormatHint(AppAction.NewAgent, "new agent");
+    public string EmptyHintSessions => FormatHint(AppAction.OpenSessionsManager, "all sessions");
     public string EmptyHintCommands => FormatHint(AppAction.CommandPalette, "commands");
+    public string SidebarSessionsShortcut => Keybinds.GetDisplayShortcut(AppAction.OpenSessionsManager);
 
     public event Action? FocusPermissionRequested;
     public event Action? FocusInputRequested;
@@ -142,8 +167,10 @@ public sealed partial class MainViewModel : ObservableObject
     public void OpenNewAgent()
     {
         IsPaletteOpen = false;
+        IsEditAgentOpen = false;
         NewAgentError = null;
         NewAgentName = string.Empty;
+        NewAgentDescription = string.Empty;
         NewAgentMessage = string.Empty;
         if (string.IsNullOrWhiteSpace(NewAgentFolder))
         {
@@ -182,11 +209,13 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
+        var description = string.IsNullOrWhiteSpace(NewAgentDescription) ? null : NewAgentDescription.Trim();
         var firstMessage = NewAgentMessage.Trim();
         var record = new AgentRecord
         {
             Id = Guid.NewGuid().ToString("N")[..12],
             Name = name,
+            Description = description,
             WorkingDirectory = folder,
             Status = AgentStatus.Done,
             CreatedAtUtc = DateTimeOffset.UtcNow,
@@ -203,6 +232,7 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedAgent = vm;
         SaveAgents();
         IsNewAgentOpen = false;
+        IsSessionsManagerOpen = false;
         NewAgentError = null;
 
         if (!string.IsNullOrWhiteSpace(firstMessage))
@@ -212,6 +242,159 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         FocusInputRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    public void OpenEditAgent()
+    {
+        if (SelectedAgent is null)
+        {
+            return;
+        }
+
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        EditAgentName = SelectedAgent.Name;
+        EditAgentDescription = SelectedAgent.Description ?? string.Empty;
+        IsEditAgentOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseEditAgent()
+    {
+        IsEditAgentOpen = false;
+    }
+
+    [RelayCommand]
+    public void SaveEditAgent()
+    {
+        var agent = SelectedAgent;
+        if (agent is null)
+        {
+            IsEditAgentOpen = false;
+            return;
+        }
+
+        agent.UpdateDetails(EditAgentName, EditAgentDescription);
+        if (!string.IsNullOrWhiteSpace(agent.SessionId))
+        {
+            _catalog.SaveSessionMetadata(agent.SessionId, agent.Name, agent.Description);
+        }
+
+        IsEditAgentOpen = false;
+    }
+
+    [RelayCommand]
+    public async Task OpenSessionsManagerAsync()
+    {
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSessionsManagerOpen = true;
+        await SessionsManager.LoadAsync(GetOpenSessionIds());
+    }
+
+    [RelayCommand]
+    public void CloseSessionsManager()
+    {
+        IsSessionsManagerOpen = false;
+    }
+
+    private async Task OpenSessionFromManagerAsync(SessionItemViewModel item)
+    {
+        if (item.IsArchived)
+        {
+            var restored = _catalog.UnarchiveSession(item.Session);
+            item.UpdateSession(restored);
+        }
+
+        var existing = _allAgents.FirstOrDefault(a =>
+            string.Equals(a.SessionId, item.SessionId, StringComparison.Ordinal));
+
+        if (existing is not null)
+        {
+            existing.UpdateDetails(item.DisplayTitle, item.Description);
+            SelectedAgent = existing;
+            IsSessionsManagerOpen = false;
+            FocusInputRequested?.Invoke();
+            return;
+        }
+
+        var folder = item.WorkingDirectory;
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        {
+            folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        }
+
+        var record = new AgentRecord
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = item.DisplayTitle,
+            Description = item.Description,
+            WorkingDirectory = folder,
+            SessionId = item.SessionId,
+            Status = AgentStatus.Done,
+            CreatedAtUtc = item.Session.CreatedAtUtc,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+        vm.LoadTranscriptFromDisk();
+        _allAgents.Add(vm);
+
+        RefreshGroups();
+        SelectedAgent = vm;
+        SaveAgents();
+        SessionsManager.RefreshOpenBadges(GetOpenSessionIds());
+        IsSessionsManagerOpen = false;
+        FocusInputRequested?.Invoke();
+        await Task.CompletedTask;
+    }
+
+    private async Task StopAndRemoveAgentBySessionIdAsync(string sessionId)
+    {
+        var matches = _allAgents
+            .Where(a => string.Equals(a.SessionId, sessionId, StringComparison.Ordinal))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var agent in matches)
+        {
+            await agent.StopProcessAsync();
+            _allAgents.Remove(agent);
+        }
+
+        RefreshGroups();
+        SaveAgents();
+        if (SelectedAgent is not null && matches.Contains(SelectedAgent))
+        {
+            SelectedAgent = GetFlatAgents().FirstOrDefault();
+        }
+    }
+
+    private void ApplySessionMetadataToActiveAgent(string sessionId, string? name, string? description)
+    {
+        foreach (var agent in _allAgents)
+        {
+            if (string.Equals(agent.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                var nextName = string.IsNullOrWhiteSpace(name) ? agent.Name : name;
+                agent.UpdateDetails(nextName, description);
+            }
+        }
+    }
+
+    private HashSet<string> GetOpenSessionIds()
+    {
+        return _allAgents
+            .Select(a => a.SessionId)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Cast<string>()
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     [RelayCommand]
@@ -249,6 +432,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             return;
         }
+
+        IsSessionsManagerOpen = false;
 
         var currentIdx = SelectedAgent is not null ? NeedsYouAgents.IndexOf(SelectedAgent) : -1;
         var nextIdx = currentIdx >= 0 ? (currentIdx + 1) % NeedsYouAgents.Count : 0;
@@ -484,6 +669,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 Id = a.Record.Id,
                 Name = a.Record.Name,
+                Description = a.Record.Description,
                 WorkingDirectory = a.Record.WorkingDirectory,
                 SessionId = a.Record.SessionId,
                 Status = a.Record.Status,
@@ -611,6 +797,8 @@ public sealed partial class MainViewModel : ObservableObject
         var all = new List<CommandPaletteItem>
         {
             new("New Agent", Keybinds.GetDisplayShortcut(AppAction.NewAgent), "create spawn start", OpenNewAgent),
+            new("Manage All Sessions", Keybinds.GetDisplayShortcut(AppAction.OpenSessionsManager), "sessions list archive delete rename browse", () => _ = OpenSessionsManagerAsync()),
+            new("Edit Agent Name & Description", Keybinds.GetDisplayShortcut(AppAction.EditAgentDetails), "rename description details", OpenEditAgent),
             new("Jump to Next Needs You", Keybinds.GetDisplayShortcut(AppAction.JumpNextNeedsYou), "next attention permission", JumpToNextNeedsYou),
             new("Previous Agent", Keybinds.GetDisplayShortcut(AppAction.PreviousAgent), "navigate up", () => SelectAdjacentAgent(-1)),
             new("Next Agent", Keybinds.GetDisplayShortcut(AppAction.NextAgent), "navigate down", () => SelectAdjacentAgent(1)),
@@ -632,7 +820,11 @@ public sealed partial class MainViewModel : ObservableObject
                 $"Switch to {captured.Name}",
                 captured.StatusSymbol,
                 $"{captured.Name} {captured.FolderShortName} {captured.WorkingDirectory}",
-                () => SelectedAgent = captured));
+                () =>
+                {
+                    IsSessionsManagerOpen = false;
+                    SelectedAgent = captured;
+                }));
         }
 
         var q = PaletteQuery.Trim();

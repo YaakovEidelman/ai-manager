@@ -4,6 +4,7 @@ public sealed class AgentRecord
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
     public string WorkingDirectory { get; set; } = string.Empty;
     public string? SessionId { get; set; }
     public AgentStatus Status { get; set; } = AgentStatus.Done;
