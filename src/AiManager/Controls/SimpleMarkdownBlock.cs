@@ -12,11 +12,11 @@ public sealed class SimpleMarkdownBlock : StackPanel
     public static readonly StyledProperty<string> MarkdownProperty =
         AvaloniaProperty.Register<SimpleMarkdownBlock, string>(nameof(Markdown), string.Empty);
 
-    private static readonly IBrush TextPrimaryBrush = Brush.Parse("#E2E6EC");
-    private static readonly IBrush TextDimBrush = Brush.Parse("#8B949E");
-    private static readonly IBrush CodeBgBrush = Brush.Parse("#14171C");
-    private static readonly IBrush CodeBorderBrush = Brush.Parse("#1C2026");
-    private static readonly IBrush InlineCodeFgBrush = Brush.Parse("#D2DCE8");
+    private static readonly IBrush TextPrimaryBrush = Brush.Parse("#1B1E23");
+    private static readonly IBrush TextDimBrush = Brush.Parse("#666D76");
+    private static readonly IBrush CodeBgBrush = Brush.Parse("#F1F2EE");
+    private static readonly IBrush CodeBorderBrush = Brush.Parse("#E2E2DC");
+    private static readonly IBrush InlineCodeFgBrush = Brush.Parse("#24292F");
 
     public SimpleMarkdownBlock()
     {

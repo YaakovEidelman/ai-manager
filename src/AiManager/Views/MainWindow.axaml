@@ -50,7 +50,7 @@
       <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="Button.tool-group:focus /template/ ContentPresenter">
-      <Setter Property="Background" Value="#14171C" />
+      <Setter Property="Background" Value="{StaticResource BgHover}" />
     </Style>
     <Style Selector="ListBox.minimal-list">
       <Setter Property="Background" Value="Transparent" />
@@ -66,7 +66,7 @@
       <Setter Property="Background" Value="{StaticResource BgHover}" />
     </Style>
     <Style Selector="ListBox.minimal-list ListBoxItem:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource BgSurface}" />
+      <Setter Property="Background" Value="{StaticResource BgSidebar}" />
     </Style>
   </Window.Styles>
 
@@ -427,7 +427,7 @@
     </Grid>
 
     <Border IsVisible="{Binding IsNewAgentOpen}"
-            Background="#A0000000"
+            Background="#40000000"
             PointerPressed="Backdrop_PointerPressed">
       <Border Background="{StaticResource BgSurface}"
               BorderBrush="{StaticResource BorderSubtle}"
@@ -495,7 +495,7 @@
     </Border>
 
     <Border IsVisible="{Binding IsPaletteOpen}"
-            Background="#A0000000"
+            Background="#40000000"
             PointerPressed="Backdrop_PointerPressed">
       <Border Background="{StaticResource BgSurface}"
               BorderBrush="{StaticResource BorderSubtle}"
