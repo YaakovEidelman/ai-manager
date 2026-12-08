@@ -490,7 +490,7 @@ public sealed partial class AgentViewModel : ObservableObject
                         updatedSub.Summary = updatedEv.Summary;
                     }
 
-                    if (updatedEv.Status is "completed" or "failed" or "stopped")
+                    if (updatedEv.Status is "completed" or "failed" or "stopped" or "killed")
                     {
                         updatedSub.Status = AgentStatus.Done;
                     }

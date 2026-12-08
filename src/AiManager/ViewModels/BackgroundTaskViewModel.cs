@@ -71,7 +71,7 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
         "running" => "\u25d0",
         "completed" => "\u2713",
         "failed" => "\u00d7",
-        "stopped" => "\u25a0",
+        "stopped" or "killed" => "\u25a0",
         _ => "\u25d0"
     };
 
