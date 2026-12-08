@@ -16,6 +16,7 @@ public sealed partial class MainViewModel : ObservableObject
     private List<SlashCommandInfo> _allSlashCommands;
     private string? _claudePath;
     private Task _pendingSaveTask = Task.CompletedTask;
+    private AgentViewModel? _editingAgent;
 
     public MainViewModel() : this(new AgentStore(), new ClaudeSessionCatalog())
     {
@@ -102,6 +103,22 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _isSessionsManagerOpen;
 
     [ObservableProperty]
+    private bool _isShellsModalOpen;
+
+    [ObservableProperty]
+    private AgentViewModel? _shellsModalAgent;
+
+    [ObservableProperty]
+    private BackgroundTaskViewModel? _selectedShellTask;
+
+    [ObservableProperty]
+    private bool _isDeleteAgentConfirmOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PendingDeleteAgentName))]
+    private AgentViewModel? _pendingDeleteAgent;
+
+    [ObservableProperty]
     private bool _isPaletteOpen;
 
     [ObservableProperty]
@@ -117,6 +134,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasActiveSelection => SelectedAgent is not null || SelectedSubagent is not null;
     public bool IsViewingSubagent => SelectedSubagent is not null;
     public bool IsViewingParentAgent => SelectedAgent is not null && SelectedSubagent is null;
+    public string PendingDeleteAgentName => PendingDeleteAgent?.Name ?? string.Empty;
     private bool DisableHooks => _config.DisableHooks ?? true;
 
     public string EmptyHintNewAgent => FormatHint(AppAction.NewAgent, "new agent");
@@ -216,8 +234,83 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void ToggleSelectedTasksDrawer()
     {
-        var target = SelectedSubagent?.Parent ?? SelectedAgent;
-        target?.ToggleTasksDrawer();
+        if (IsShellsModalOpen)
+        {
+            CloseShellsModal();
+        }
+        else
+        {
+            OpenShellsModal();
+        }
+    }
+
+    public void OpenShellsModal(AgentViewModel? agent = null, BackgroundTaskViewModel? task = null)
+    {
+        var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null || target.BackgroundTasks.Count == 0)
+        {
+            return;
+        }
+
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsDeleteAgentConfirmOpen = false;
+        ShellsModalAgent = target;
+
+        var pick = task
+            ?? target.BackgroundTasks.FirstOrDefault(t => t.IsRunning)
+            ?? target.BackgroundTasks[0];
+        SelectShellTask(pick);
+        IsShellsModalOpen = true;
+    }
+
+    public void SelectShellTask(BackgroundTaskViewModel task)
+    {
+        if (ShellsModalAgent is not null)
+        {
+            foreach (var item in ShellsModalAgent.BackgroundTasks)
+            {
+                item.IsSelected = ReferenceEquals(item, task);
+            }
+        }
+        else
+        {
+            task.IsSelected = true;
+        }
+
+        SelectedShellTask = task;
+        task.RefreshOutput();
+    }
+
+    public void SelectAdjacentShellTask(int delta)
+    {
+        if (ShellsModalAgent is null || ShellsModalAgent.BackgroundTasks.Count <= 1)
+        {
+            return;
+        }
+
+        var list = ShellsModalAgent.BackgroundTasks;
+        var currentIdx = SelectedShellTask is not null ? list.IndexOf(SelectedShellTask) : 0;
+        if (currentIdx < 0)
+        {
+            currentIdx = 0;
+        }
+
+        var nextIdx = (currentIdx + delta + list.Count) % list.Count;
+        SelectShellTask(list[nextIdx]);
+    }
+
+    [RelayCommand]
+    public void CloseShellsModal()
+    {
+        IsShellsModalOpen = false;
+    }
+
+    [RelayCommand]
+    public void RefreshSelectedShellOutput()
+    {
+        SelectedShellTask?.RefreshOutput();
     }
 
     private void HandleCompactRequested()
@@ -252,6 +345,17 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (SelectedSubagent is null &&
+            (string.Equals(text, "/fork", StringComparison.OrdinalIgnoreCase) ||
+             text.StartsWith("/fork ", StringComparison.OrdinalIgnoreCase)))
+        {
+            InputText = string.Empty;
+            IsSlashPopupOpen = false;
+            var forkName = text.Length > 5 ? text[5..].Trim() : null;
+            await ForkAgentAsync(targetAgent, forkName);
+            return;
+        }
+
         var outgoing = SelectedSubagent is not null
             ? $"[Regarding subagent \"{SelectedSubagent.Name}\" ({SelectedSubagent.SubagentType})]: {text}"
             : text;
@@ -269,11 +373,72 @@ public sealed partial class MainViewModel : ObservableObject
         ScrollToBottomRequested?.Invoke(true);
     }
 
+    public async Task ForkAgentAsync(AgentViewModel source, string? customName = null)
+    {
+        if (string.IsNullOrWhiteSpace(source.SessionId))
+        {
+            source.ErrorMessage = "send a message before forking";
+            return;
+        }
+
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        if (string.IsNullOrWhiteSpace(_claudePath))
+        {
+            source.ErrorMessage = "claude CLI not found on PATH";
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var name = string.IsNullOrWhiteSpace(customName)
+            ? $"{source.Name} (fork)"
+            : customName.Trim();
+
+        var record = new AgentRecord
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = name,
+            Description = source.Description,
+            WorkingDirectory = source.WorkingDirectory,
+            SessionId = null,
+            ParentAgentId = source.Id,
+            Status = AgentStatus.Done,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+
+        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+        var transcriptPath = PlatformPaths.FindTranscriptPath(source.WorkingDirectory, source.SessionId);
+        if (transcriptPath is not null)
+        {
+            forked.LoadTranscriptFromPath(transcriptPath);
+        }
+
+        _allAgents.Add(forked);
+        RefreshGroups();
+        SelectAgent(forked);
+        SaveAgents();
+
+        try
+        {
+            await forked.StartForkedProcessAsync(_claudePath, source.SessionId, DisableHooks);
+        }
+        catch (Exception ex)
+        {
+            forked.ErrorMessage = ex.Message;
+            forked.Status = AgentStatus.NeedsYou;
+            RefreshGroups();
+        }
+
+        FocusInputRequested?.Invoke();
+    }
+
     [RelayCommand]
     public void OpenNewAgent()
     {
         IsPaletteOpen = false;
         IsEditAgentOpen = false;
+        IsShellsModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
         NewAgentError = null;
         NewAgentName = string.Empty;
         NewAgentDescription = string.Empty;
@@ -353,15 +518,21 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void OpenEditAgent()
     {
-        if (SelectedAgent is null)
+        if (SelectedAgent is not null)
         {
-            return;
+            OpenEditAgentFor(SelectedAgent);
         }
+    }
 
+    public void OpenEditAgentFor(AgentViewModel agent)
+    {
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
-        EditAgentName = SelectedAgent.Name;
-        EditAgentDescription = SelectedAgent.Description ?? string.Empty;
+        IsShellsModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
+        _editingAgent = agent;
+        EditAgentName = agent.Name;
+        EditAgentDescription = agent.Description ?? string.Empty;
         IsEditAgentOpen = true;
     }
 
@@ -369,12 +540,14 @@ public sealed partial class MainViewModel : ObservableObject
     public void CloseEditAgent()
     {
         IsEditAgentOpen = false;
+        _editingAgent = null;
     }
 
     [RelayCommand]
     public void SaveEditAgent()
     {
-        var agent = SelectedAgent;
+        var agent = _editingAgent ?? SelectedAgent;
+        _editingAgent = null;
         if (agent is null)
         {
             IsEditAgentOpen = false;
@@ -396,6 +569,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
+        IsShellsModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = true;
         await SessionsManager.LoadAsync(GetOpenSessionIds());
     }
@@ -507,6 +682,9 @@ public sealed partial class MainViewModel : ObservableObject
     public void OpenPalette()
     {
         IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsShellsModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
         PaletteQuery = string.Empty;
         RebuildPaletteItems();
         IsPaletteOpen = true;
@@ -645,14 +823,15 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task OpenInTerminalAsync()
+    public Task OpenInTerminalAsync()
     {
-        var agent = SelectedAgent;
-        if (agent is null)
-        {
-            return;
-        }
+        return SelectedAgent is not null
+            ? OpenAgentInTerminalAsync(SelectedAgent)
+            : Task.CompletedTask;
+    }
 
+    public async Task OpenAgentInTerminalAsync(AgentViewModel agent)
+    {
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         if (string.IsNullOrWhiteSpace(_claudePath))
         {
@@ -755,12 +934,90 @@ public sealed partial class MainViewModel : ObservableObject
         return true;
     }
 
-    public async Task DeleteSelectedAgentAsync()
+    public Task DeleteSelectedAgentAsync()
     {
-        var agent = SelectedAgent;
+        return SelectedAgent is not null
+            ? CloseAgentAsync(SelectedAgent)
+            : Task.CompletedTask;
+    }
+
+    public Task CloseAgentAsync(AgentViewModel agent)
+    {
+        return RemoveAgentFromWorkspaceAsync(agent);
+    }
+
+    public async Task ArchiveAgentAsync(AgentViewModel agent)
+    {
+        await RemoveAgentFromWorkspaceAsync(agent);
+        if (!string.IsNullOrWhiteSpace(agent.SessionId))
+        {
+            _catalog.ArchiveSessionById(agent.SessionId, agent.WorkingDirectory);
+        }
+    }
+
+    public void RequestDeleteAgent(AgentViewModel agent)
+    {
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsShellsModalOpen = false;
+        PendingDeleteAgent = agent;
+        IsDeleteAgentConfirmOpen = true;
+    }
+
+    [RelayCommand]
+    public async Task ConfirmDeleteAgentAsync()
+    {
+        var agent = PendingDeleteAgent;
+        PendingDeleteAgent = null;
+        IsDeleteAgentConfirmOpen = false;
         if (agent is null)
         {
             return;
+        }
+
+        await RemoveAgentFromWorkspaceAsync(agent);
+        if (!string.IsNullOrWhiteSpace(agent.SessionId))
+        {
+            _catalog.DeleteSessionById(agent.SessionId, agent.WorkingDirectory);
+        }
+    }
+
+    [RelayCommand]
+    public void CancelDeleteAgent()
+    {
+        PendingDeleteAgent = null;
+        IsDeleteAgentConfirmOpen = false;
+    }
+
+    public void DismissSubagent(SubagentViewModel subagent)
+    {
+        if (ReferenceEquals(SelectedSubagent, subagent))
+        {
+            SelectedSubagent = null;
+        }
+
+        subagent.Parent.RemoveSubagent(subagent);
+    }
+
+    private async Task RemoveAgentFromWorkspaceAsync(AgentViewModel agent)
+    {
+        if (ReferenceEquals(ShellsModalAgent, agent))
+        {
+            IsShellsModalOpen = false;
+            ShellsModalAgent = null;
+            SelectedShellTask = null;
+        }
+
+        if (ReferenceEquals(_editingAgent, agent))
+        {
+            IsEditAgentOpen = false;
+            _editingAgent = null;
+        }
+
+        if (SelectedSubagent is not null && ReferenceEquals(SelectedSubagent.Parent, agent))
+        {
+            SelectedSubagent = null;
         }
 
         await agent.StopProcessAsync();
@@ -768,8 +1025,11 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshGroups();
         SaveAgents();
 
-        var flat = GetFlatAgents();
-        SelectedAgent = flat.FirstOrDefault();
+        if (ReferenceEquals(SelectedAgent, agent))
+        {
+            var flat = GetFlatAgents();
+            SelectedAgent = flat.FirstOrDefault();
+        }
     }
 
     public async Task ShutdownAllAsync()
@@ -961,6 +1221,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Toggle Subagents Tree", Keybinds.GetDisplayShortcut(AppAction.ToggleSubagents), "subagent children expand collapse", ToggleSelectedSubagentsExpanded),
             new("Toggle Shells & Monitors", Keybinds.GetDisplayShortcut(AppAction.ToggleTasks), "background shell bash powershell monitor tasks", ToggleSelectedTasksDrawer),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
+            new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())
         };
 
@@ -1037,6 +1298,7 @@ public sealed partial class MainViewModel : ObservableObject
         new("context", "Show current context usage", string.Empty),
         new("cost", "Show session cost and usage", string.Empty),
         new("effort", "Set model effort level", "<low|medium|high|max>"),
+        new("fork", "Fork conversation into a new agent", "[name]"),
         new("init", "Initialize CLAUDE.md for this codebase", string.Empty),
         new("model", "Switch Claude model", "<model>"),
         new("rename", "Rename current session", "[name]"),

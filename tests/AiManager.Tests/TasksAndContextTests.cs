@@ -99,7 +99,7 @@ public sealed class TasksAndContextTests
             Assert.Equal("monitor", task.KindLabel);
             Assert.Equal("tail -f app.log", task.Command);
             Assert.True(task.IsRunning);
-            Assert.True(agent.IsTasksDrawerOpen);
+            Assert.Equal("1", agent.ShellCountText);
 
             task.ToggleExpanded();
             Assert.Contains("line 3", task.OutputPreview);
@@ -107,6 +107,7 @@ public sealed class TasksAndContextTests
             agent.ApplyStreamEventForTesting(new SubagentUpdatedEvent("task_m1", "tu_mon", "completed", "Log finished", tempOut));
             Assert.False(task.IsRunning);
             Assert.Equal("completed", task.Status);
+            Assert.Equal("completed", task.StatusLabel);
 
             agent.ApplyStreamEventForTesting(new UsageUpdateEvent(100, 50_000, 700_000, 900, 1_000_000, "claude-opus-5-5", 0.42));
             Assert.Equal(751_000, agent.ContextUsedTokens);
@@ -119,6 +120,192 @@ public sealed class TasksAndContextTests
         finally
         {
             File.Delete(tempOut);
+        }
+    }
+
+    [Fact]
+    public void LiveToolResultAttachesOutputFileAndBackgroundWakeupTogglesStatus()
+    {
+        var tempOut = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(tempOut, "timer output\n");
+
+            var record = new AgentRecord { Id = "ag_wake", Name = "main", WorkingDirectory = "/repo", Status = AgentStatus.Done };
+            var agent = new AgentViewModel(record, _ => { }, _ => { }, a => a());
+
+            agent.ApplyStreamEventForTesting(new ToolUseEvent("u_sh", new ToolCallEntry
+            {
+                ToolUseId = "tu_sh",
+                ToolName = "Bash",
+                Category = ToolCategory.Command,
+                Target = "sleep 5 && echo hi"
+            }, DateTimeOffset.UtcNow));
+
+            agent.ApplyStreamEventForTesting(new BackgroundTaskStartedEvent(
+                "task_sh1",
+                "tu_sh",
+                "local_bash",
+                "Sleep 5s",
+                null,
+                null,
+                DateTimeOffset.UtcNow));
+
+            var toolResultJson = $$$"""{"type":"user","uuid":"u_tr","parent_tool_use_id":null,"message":{"role":"user","content":[{"tool_use_id":"tu_sh","type":"tool_result","content":"Command running in background with ID: task_sh1. Output is being written to: {{{tempOut.Replace("\\", "\\\\")}}}. You will be notified when it completes.","is_error":false}]}}""";
+            foreach (var ev in ClaudeProtocol.ParseStreamLine(toolResultJson))
+            {
+                agent.ApplyStreamEventForTesting(ev);
+            }
+
+            Assert.Empty(agent.Subagents);
+            var bg = Assert.Single(agent.BackgroundTasks);
+            Assert.Equal(tempOut, bg.OutputFile);
+
+            agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "success", "completed", null));
+            Assert.Equal(AgentStatus.Done, agent.Status);
+
+            agent.ApplyStreamEventForTesting(new AssistantTextEvent("u_wake_1", "Timer finished!", null, DateTimeOffset.UtcNow));
+            Assert.Equal(AgentStatus.Working, agent.Status);
+
+            agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "success", "completed", null));
+            Assert.Equal(AgentStatus.Done, agent.Status);
+        }
+        finally
+        {
+            File.Delete(tempOut);
+        }
+    }
+
+    [Fact]
+    public void TranscriptReplayFiltersTaskNotificationAndRestoresShellHistory()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ai-mgr-tr-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var outFile = Path.Combine(tempDir, "bg.output");
+            File.WriteAllText(outFile, "hello from shell\n");
+            var transcriptPath = Path.Combine(tempDir, "sess.jsonl");
+
+            var escapedOut = outFile.Replace("\\", "\\\\");
+            File.WriteAllLines(transcriptPath,
+            [
+                """{"type":"user","uuid":"u1","message":{"role":"user","content":"Start a timer"}}""",
+                """{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_bg1","name":"Bash","input":{"command":"sleep 3 && echo hi","description":"Timer shell","run_in_background":true}}]}}""",
+                $$$"""{"type":"user","uuid":"u2","message":{"role":"user","content":[{"tool_use_id":"tu_bg1","type":"tool_result","content":"Command running in background with ID: b123. Output is being written to: {{{escapedOut}}}. You will be notified when it completes.","is_error":false}]}}""",
+                $$$"""{"type":"user","uuid":"u3","message":{"role":"user","content":"<task-notification>\n<task-id>b123</task-id>\n<tool-use-id>tu_bg1</tool-use-id>\n<output-file>{{{escapedOut}}}</output-file>\n<status>killed</status>\n<summary>Background command stopped</summary>\n</task-notification>"}}"""
+            ]);
+
+            var agent = new AgentViewModel(new AgentRecord { Id = "ag_hist", Name = "hist", WorkingDirectory = tempDir }, _ => { }, _ => { }, a => a());
+            agent.LoadTranscriptFromPath(transcriptPath);
+
+            Assert.Empty(agent.Subagents);
+            var userMsgs = agent.Items.OfType<UserMessageItem>().ToList();
+            Assert.Single(userMsgs);
+            Assert.Equal("Start a timer", userMsgs[0].Text);
+
+            var shell = Assert.Single(agent.BackgroundTasks);
+            Assert.Equal("b123", shell.TaskId);
+            Assert.Equal(outFile, shell.OutputFile);
+            Assert.Equal("killed", shell.Status);
+            Assert.Equal("stopped", shell.StatusLabel);
+            shell.RefreshOutput();
+            Assert.Contains("hello from shell", shell.OutputPreview);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MainViewModelManagesShellsModalAndAgentCloseArchiveDeleteAndFork()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-mvm-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var workDir = Path.Combine(root, "repo");
+        var projDir = Path.Combine(claudeRoot, "projects", PlatformPaths.EncodeClaudeProjectPath(workDir));
+        var archiveDir = Path.Combine(root, "archive");
+        var metaPath = Path.Combine(root, "sessions-meta.json");
+        var cachePath = Path.Combine(root, "cache.json");
+        var agentsPath = Path.Combine(root, "agents.json");
+        var configPath = Path.Combine(root, "config.json");
+
+        Directory.CreateDirectory(workDir);
+        Directory.CreateDirectory(projDir);
+
+        try
+        {
+            var s1File = Path.Combine(projDir, "sess-one.jsonl");
+            var s2File = Path.Combine(projDir, "sess-two.jsonl");
+            await File.WriteAllTextAsync(s1File, JsonSerializer.Serialize(new { type = "user", cwd = workDir, message = new { role = "user", content = "One" } }) + "\n");
+            await File.WriteAllTextAsync(s2File, JsonSerializer.Serialize(new { type = "user", cwd = workDir, message = new { role = "user", content = "Two" } }) + "\n");
+
+            var outA = Path.Combine(root, "a.out");
+            var outB = Path.Combine(root, "b.out");
+            await File.WriteAllTextAsync(outA, "output alpha\n");
+            await File.WriteAllTextAsync(outB, "output beta\n");
+
+            var store = new AgentStore(agentsPath, configPath);
+            store.SaveAgents(
+            [
+                new AgentRecord { Id = "id1", Name = "agent-one", WorkingDirectory = workDir, SessionId = "sess-one", Status = AgentStatus.Done },
+                new AgentRecord { Id = "id2", Name = "agent-two", WorkingDirectory = workDir, SessionId = "sess-two", Status = AgentStatus.Done }
+            ]);
+
+            var catalog = new ClaudeSessionCatalog(claudeRoot, archiveDir, metaPath, cachePath);
+            var vm = new MainViewModel(store, catalog);
+
+            Assert.Equal(2, vm.DoneAgents.Count);
+            var first = vm.DoneAgents.First(a => a.Id == "id1");
+            var second = vm.DoneAgents.First(a => a.Id == "id2");
+
+            first.ApplyStreamEventForTesting(new BackgroundTaskStartedEvent("t1", "tu1", "local_bash", "First shell", "echo a", outA, DateTimeOffset.UtcNow));
+            first.ApplyStreamEventForTesting(new BackgroundTaskStartedEvent("t2", "tu2", "monitor", "Second monitor", "tail b", outB, DateTimeOffset.UtcNow));
+
+            vm.OpenShellsModal(first);
+            Assert.True(vm.IsShellsModalOpen);
+            Assert.Equal(first, vm.ShellsModalAgent);
+            Assert.NotNull(vm.SelectedShellTask);
+            var firstTab = vm.SelectedShellTask!;
+            Assert.Contains("output beta", firstTab.OutputPreview);
+
+            vm.SelectAdjacentShellTask(1);
+            Assert.NotSame(firstTab, vm.SelectedShellTask);
+            Assert.True(vm.SelectedShellTask!.IsSelected);
+            Assert.False(firstTab.IsSelected);
+
+            vm.CloseShellsModal();
+            Assert.False(vm.IsShellsModalOpen);
+
+            await vm.CloseAgentAsync(first);
+            Assert.Single(vm.DoneAgents);
+            Assert.True(File.Exists(s1File));
+
+            await vm.ArchiveAgentAsync(second);
+            Assert.Empty(vm.DoneAgents);
+            Assert.False(File.Exists(s2File));
+            Assert.Single(catalog.ScanAllSessions(), s => s.SessionId == "sess-two" && s.IsArchived);
+
+            var draft = new AgentViewModel(new AgentRecord { Id = "no-sess", Name = "draft", WorkingDirectory = workDir }, _ => { }, _ => { });
+            await vm.ForkAgentAsync(draft);
+            Assert.Equal("send a message before forking", draft.ErrorMessage);
+
+            var delAgent = new AgentViewModel(new AgentRecord { Id = "id3", Name = "agent-three", WorkingDirectory = workDir, SessionId = "sess-one" }, _ => { }, _ => { });
+            vm.RequestDeleteAgent(delAgent);
+            Assert.True(vm.IsDeleteAgentConfirmOpen);
+            await vm.ConfirmDeleteAgentAsync();
+            Assert.False(vm.IsDeleteAgentConfirmOpen);
+            Assert.False(File.Exists(s1File));
+
+            vm.InputText = "/fork";
+            Assert.True(vm.IsSlashPopupOpen);
+            Assert.Contains(vm.FilteredSlashCommands, c => c.Name == "fork");
+        }
+        finally
+        {
+            await Task.Delay(50);
+            Directory.Delete(root, recursive: true);
         }
     }
 }

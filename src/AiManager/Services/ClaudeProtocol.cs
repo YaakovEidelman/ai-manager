@@ -10,7 +10,7 @@ public sealed record InitControlResponseEvent(string RequestId, List<SlashComman
 public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
-public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId) : ClaudeEvent;
+public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null) : ClaudeEvent;
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
 public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp) : ClaudeEvent;
@@ -548,6 +548,12 @@ public static class ClaudeProtocol
         if (content.ValueKind == JsonValueKind.String)
         {
             var text = content.GetString();
+            if (TryParseTaskNotificationXml(text, out var taskEv))
+            {
+                events.Add(taskEv!);
+                return;
+            }
+
             if (!IsIgnoredUserText(text))
             {
                 events.Add(new UserTextEvent($"{uuid}:user", text!, parentToolUseId, timestamp));
@@ -578,13 +584,18 @@ public static class ClaudeProtocol
                 {
                     var isError = GetBool(block, "is_error");
                     var preview = ExtractToolResultPreview(block);
-                    events.Add(new ToolResultEvent(toolUseId, isError, preview, parentToolUseId));
+                    var (bgTaskId, bgOutputFile) = ExtractBackgroundToolResultMetadata(block);
+                    events.Add(new ToolResultEvent(toolUseId, isError, preview, parentToolUseId, bgTaskId, bgOutputFile));
                 }
             }
             else if (blockType == "text")
             {
                 var text = GetString(block, "text");
-                if (!IsIgnoredUserText(text))
+                if (TryParseTaskNotificationXml(text, out var taskEv))
+                {
+                    events.Add(taskEv!);
+                }
+                else if (!IsIgnoredUserText(text))
                 {
                     events.Add(new UserTextEvent($"{uuid}:user:{index}", text!, parentToolUseId, timestamp));
                 }
@@ -798,7 +809,110 @@ public static class ClaudeProtocol
 
         var trimmed = text.Trim();
         return trimmed.StartsWith("<system-reminder>", StringComparison.Ordinal)
-            || trimmed.StartsWith("<local-command-", StringComparison.Ordinal);
+            || trimmed.StartsWith("<local-command-", StringComparison.Ordinal)
+            || trimmed.StartsWith("<task-notification>", StringComparison.Ordinal);
+    }
+
+    private static bool TryParseTaskNotificationXml(string? text, out SubagentUpdatedEvent? ev)
+    {
+        ev = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        if (!trimmed.StartsWith("<task-notification>", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var taskId = ExtractXmlTagValue(trimmed, "task-id");
+        var toolUseId = ExtractXmlTagValue(trimmed, "tool-use-id");
+        if (string.IsNullOrWhiteSpace(taskId) && string.IsNullOrWhiteSpace(toolUseId))
+        {
+            return false;
+        }
+
+        var status = ExtractXmlTagValue(trimmed, "status") ?? "completed";
+        var outputFile = ExtractXmlTagValue(trimmed, "output-file");
+        var summary = ExtractXmlTagValue(trimmed, "summary");
+        ev = new SubagentUpdatedEvent(taskId ?? string.Empty, toolUseId, status, summary, outputFile);
+        return true;
+    }
+
+    private static string? ExtractXmlTagValue(string xml, string tagName)
+    {
+        var open = $"<{tagName}>";
+        var close = $"</{tagName}>";
+        var start = xml.IndexOf(open, StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        start += open.Length;
+        var end = xml.IndexOf(close, start, StringComparison.Ordinal);
+        if (end < 0)
+        {
+            return null;
+        }
+
+        var val = xml[start..end].Trim();
+        return string.IsNullOrEmpty(val) ? null : val;
+    }
+
+    private static (string? TaskId, string? OutputFile) ExtractBackgroundToolResultMetadata(JsonElement block)
+    {
+        if (!block.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
+        {
+            return (null, null);
+        }
+
+        var raw = content.GetString();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, null);
+        }
+
+        string? taskId = null;
+        const string idPrefix = "Command running in background with ID: ";
+        var idIdx = raw.IndexOf(idPrefix, StringComparison.Ordinal);
+        if (idIdx >= 0)
+        {
+            var rest = raw[(idIdx + idPrefix.Length)..];
+            var endIdx = 0;
+            while (endIdx < rest.Length && !char.IsWhiteSpace(rest[endIdx]) && rest[endIdx] != '.')
+            {
+                endIdx++;
+            }
+
+            if (endIdx > 0)
+            {
+                taskId = rest[..endIdx];
+            }
+        }
+
+        string? outputFile = null;
+        const string outPrefix = "Output is being written to: ";
+        var outIdx = raw.IndexOf(outPrefix, StringComparison.Ordinal);
+        if (outIdx >= 0)
+        {
+            var rest = raw[(outIdx + outPrefix.Length)..];
+            var stopIdx = rest.IndexOf(". You will be notified", StringComparison.Ordinal);
+            if (stopIdx < 0)
+            {
+                stopIdx = rest.IndexOfAny(['\r', '\n']);
+            }
+
+            var candidate = (stopIdx >= 0 ? rest[..stopIdx] : rest).Trim().TrimEnd('.');
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                outputFile = candidate;
+            }
+        }
+
+        return (taskId, outputFile);
     }
 
     private static string? ExtractToolResultPreview(JsonElement block)

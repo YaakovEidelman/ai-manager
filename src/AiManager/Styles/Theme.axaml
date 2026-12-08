@@ -348,27 +348,131 @@
     <Setter Property="Background" Value="{StaticResource BgSelected}" />
   </Style>
 
-  <Style Selector="Border.tasks-drawer">
-    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="0,0,0,1" />
-    <Setter Property="Padding" Value="28,10" />
+  <Style Selector="TextBlock.agent-glyph">
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Border.task-row">
+  <Style Selector="TextBlock.agent-glyph.needs-you">
+    <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
+  </Style>
+
+  <Style Selector="TextBlock.agent-title">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="TextBlock.agent-title.working">
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="TextBlock.agent-folder">
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="TextBlock.agent-folder.working">
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+  </Style>
+
+  <Style Selector="Button.row-menu-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="5,2" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+  </Style>
+
+  <Style Selector="Button.row-menu-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  </Style>
+
+  <Style Selector="Button.row-menu-btn:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.shell-badge">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="5,2" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Button.shell-badge.running">
+    <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
+  </Style>
+
+  <Style Selector="Button.shell-badge:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  </Style>
+
+  <Style Selector="MenuFlyoutPresenter">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="10,7" />
+    <Setter Property="Padding" Value="4" />
   </Style>
 
-  <Style Selector="Border.task-output">
-    <Setter Property="Background" Value="{StaticResource BgCode}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="1" />
+  <Style Selector="MenuFlyoutPresenter MenuItem">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="Padding" Value="10,8" />
+  </Style>
+
+  <Style Selector="MenuItem.danger">
+    <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
+  </Style>
+
+  <Style Selector="Border.shell-modal-header">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="20,14" />
+  </Style>
+
+  <Style Selector="Border.shell-tabs-bar">
+    <Setter Property="Background" Value="{StaticResource BgMain}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="16,8" />
+  </Style>
+
+  <Style Selector="Button.shell-tab">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.shell-tab:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.shell-tab.active">
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+  </Style>
+
+  <Style Selector="Button.shell-tab.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+  </Style>
+
+  <Style Selector="Border.shell-meta-bar">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="20,10" />
+  </Style>
+
+  <Style Selector="Border.shell-output-pane">
+    <Setter Property="Background" Value="{StaticResource BgCode}" />
+    <Setter Property="Padding" Value="20,16" />
+    <Setter Property="CornerRadius" Value="0,0,6,6" />
   </Style>
 
   <Style Selector="Border.message-dots-rail">

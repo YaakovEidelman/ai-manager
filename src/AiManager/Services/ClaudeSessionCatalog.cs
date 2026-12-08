@@ -404,6 +404,137 @@ public sealed class ClaudeSessionCatalog
         return new DeleteSessionResult(deleted, session.BridgeSessionId);
     }
 
+    public DiscoveredSession? FindSessionById(string sessionId, string? workingDirectory = null)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        string? filePath = null;
+        var isArchived = false;
+
+        if (!string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            var expected = Path.Combine(
+                _claudeProjectsDir,
+                PlatformPaths.EncodeClaudeProjectPath(workingDirectory),
+                $"{sessionId}.jsonl");
+            if (File.Exists(expected))
+            {
+                filePath = expected;
+            }
+            else
+            {
+                var expectedArchived = Path.Combine(
+                    _archiveDir,
+                    PlatformPaths.EncodeClaudeProjectPath(workingDirectory),
+                    $"{sessionId}.jsonl");
+                if (File.Exists(expectedArchived))
+                {
+                    filePath = expectedArchived;
+                    isArchived = true;
+                }
+            }
+        }
+
+        if (filePath is null)
+        {
+            filePath = FindFileInRoot(_claudeProjectsDir, $"{sessionId}.jsonl");
+            if (filePath is null)
+            {
+                filePath = FindFileInRoot(_archiveDir, $"{sessionId}.jsonl");
+                if (filePath is not null)
+                {
+                    isArchived = true;
+                }
+            }
+        }
+
+        if (filePath is null)
+        {
+            return null;
+        }
+
+        var fi = new FileInfo(filePath);
+        var projFolderName = Path.GetFileName(Path.GetDirectoryName(filePath) ?? string.Empty);
+        var cached = PeekSessionFile(filePath, sessionId, projFolderName, fi);
+        Dictionary<string, SessionMetadata> metaById;
+        lock (_ioLock)
+        {
+            metaById = LoadMetadataMap();
+        }
+
+        metaById.TryGetValue(sessionId, out var meta);
+        return new DiscoveredSession
+        {
+            SessionId = sessionId,
+            FilePath = filePath,
+            ProjectFolderName = meta?.OriginalProjectFolderName ?? projFolderName,
+            WorkingDirectory = cached.WorkingDirectory,
+            GitBranch = cached.GitBranch,
+            FileSizeBytes = cached.FileSizeBytes,
+            CreatedAtUtc = cached.CreatedAtUtc,
+            ModifiedAtUtc = cached.ModifiedAtUtc,
+            FirstPrompt = cached.FirstPrompt,
+            LastPrompt = cached.LastPrompt,
+            CustomTitle = cached.CustomTitle,
+            BridgeSessionId = cached.BridgeSessionId ?? meta?.BridgeSessionId,
+            UserName = meta?.Name,
+            UserDescription = meta?.Description,
+            IsArchived = isArchived || (meta?.IsArchived ?? false),
+            ArchivedAtUtc = isArchived ? meta?.ArchivedAtUtc : null
+        };
+    }
+
+    public bool ArchiveSessionById(string sessionId, string? workingDirectory = null)
+    {
+        var session = FindSessionById(sessionId, workingDirectory);
+        if (session is null)
+        {
+            return false;
+        }
+
+        ArchiveSession(session);
+        return true;
+    }
+
+    public DeleteSessionResult? DeleteSessionById(string sessionId, string? workingDirectory = null)
+    {
+        var session = FindSessionById(sessionId, workingDirectory);
+        if (session is null)
+        {
+            return null;
+        }
+
+        return DeleteSession(session);
+    }
+
+    private static string? FindFileInRoot(string rootDir, string fileName)
+    {
+        if (!Directory.Exists(rootDir))
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(rootDir))
+            {
+                var candidate = Path.Combine(dir, fileName);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
     private static SessionCacheEntry PeekSessionFile(
         string filePath,
         string sessionId,

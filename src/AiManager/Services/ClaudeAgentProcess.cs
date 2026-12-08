@@ -35,7 +35,8 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         string claudePath,
         string workingDirectory,
         string? resumeSessionId,
-        bool disableHooks = true)
+        bool disableHooks = true,
+        bool forkSession = false)
     {
         if (IsRunning)
         {
@@ -79,6 +80,10 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         {
             psi.ArgumentList.Add("--resume");
             psi.ArgumentList.Add(resumeSessionId);
+            if (forkSession)
+            {
+                psi.ArgumentList.Add("--fork-session");
+            }
         }
 
         SanitizeChildEnvironment(psi.Environment);

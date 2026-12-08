@@ -52,9 +52,6 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _isSubagentsExpanded;
 
     [ObservableProperty]
-    private bool _isTasksDrawerOpen;
-
-    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ContextRemainingTokens))]
     [NotifyPropertyChangedFor(nameof(ContextUsedPercent))]
     [NotifyPropertyChangedFor(nameof(ContextRemainingPercent))]
@@ -91,16 +88,37 @@ public sealed partial class AgentViewModel : ObservableObject
     private string? _description;
 
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+    public bool HasSessionId => !string.IsNullOrWhiteSpace(SessionId);
     public bool HasSubagents => Subagents.Count > 0;
     public bool HasBackgroundTasks => BackgroundTasks.Count > 0;
     public bool HasUserMessageDots => UserMessageDots.Count > 0;
     public int RunningTasksCount => BackgroundTasks.Count(t => t.IsRunning);
     public bool HasRunningTasks => RunningTasksCount > 0;
-    public string TasksBadgeText => RunningTasksCount > 0
-        ? $"\u25d0 {RunningTasksCount} running"
-        : BackgroundTasks.Count == 1
-            ? "1 task"
-            : $"{BackgroundTasks.Count} tasks";
+    public string ShellCountText => BackgroundTasks.Count.ToString();
+    public string TasksBadgeText
+    {
+        get
+        {
+            if (BackgroundTasks.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var allMonitors = BackgroundTasks.All(t => t.KindLabel == "monitor");
+            var singular = allMonitors ? "monitor" : "shell";
+            var plural = allMonitors ? "monitors" : "shells";
+            if (RunningTasksCount > 0)
+            {
+                return RunningTasksCount == 1
+                    ? $"\u25d0 1 {singular}"
+                    : $"\u25d0 {RunningTasksCount} {plural}";
+            }
+
+            return BackgroundTasks.Count == 1
+                ? $"1 {singular}"
+                : $"{BackgroundTasks.Count} {plural}";
+        }
+    }
     public string ExpandChevron => IsSubagentsExpanded ? "\u25be" : "\u25b8";
     public string SubagentCountText => Subagents.Count > 0 ? Subagents.Count.ToString() : string.Empty;
 
@@ -154,21 +172,13 @@ public sealed partial class AgentViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void ToggleTasksDrawer()
-    {
-        if (BackgroundTasks.Count > 0)
-        {
-            IsTasksDrawerOpen = !IsTasksDrawerOpen;
-        }
-    }
-
-    [RelayCommand]
     private void RequestCompact()
     {
         CompactRequested?.Invoke();
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSessionId))]
     private string? _sessionId;
 
     [ObservableProperty]
@@ -214,16 +224,64 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
-        TranscriptLoader.LoadFromFile(path, Items, _builder, ApplyMetadataEvent);
+        LoadTranscriptFromPath(path);
         LoadHistoricalSubagentsFromDisk(path);
+    }
+
+    public void LoadTranscriptFromPath(string transcriptPath)
+    {
+        if (!File.Exists(transcriptPath))
+        {
+            return;
+        }
+
+        BackgroundTasks.Clear();
+        _toolMetaById.Clear();
+        TranscriptLoader.LoadFromFile(transcriptPath, Items, _builder, ApplyMetadataEvent);
+        NotifyTasksChanged();
         ConversationUpdated?.Invoke();
     }
 
     private void ApplyMetadataEvent(ClaudeEvent ev)
     {
-        if (ev is UsageUpdateEvent usageEv)
+        switch (ev)
         {
-            ApplyUsageUpdate(usageEv);
+            case UsageUpdateEvent usageEv:
+                ApplyUsageUpdate(usageEv);
+                break;
+
+            case ToolUseEvent toolEv when toolEv.Entry.ToolName is "Bash" or "PowerShell" or "Monitor":
+                _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
+                break;
+
+            case ToolResultEvent resEv when !string.IsNullOrWhiteSpace(resEv.BackgroundTaskId) || !string.IsNullOrWhiteSpace(resEv.BackgroundOutputFile):
+                var task = GetOrCreateBackgroundTask(
+                    resEv.BackgroundTaskId ?? resEv.ToolUseId,
+                    resEv.ToolUseId,
+                    "local_bash",
+                    string.Empty,
+                    null,
+                    resEv.BackgroundOutputFile,
+                    DateTimeOffset.UtcNow);
+                task.Status = "completed";
+                break;
+
+            case SubagentUpdatedEvent updatedEv:
+                var existing = FindBackgroundTask(updatedEv.TaskId) ?? FindBackgroundTask(updatedEv.ToolUseId);
+                if (existing is not null)
+                {
+                    existing.Status = updatedEv.Status;
+                    if (!string.IsNullOrWhiteSpace(updatedEv.Summary))
+                    {
+                        existing.Summary = updatedEv.Summary;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(updatedEv.OutputFile))
+                    {
+                        existing.OutputFile = updatedEv.OutputFile;
+                    }
+                }
+                break;
         }
     }
 
@@ -246,6 +304,41 @@ public sealed partial class AgentViewModel : ObservableObject
         _process = proc;
 
         await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks);
+    }
+
+    public async Task StartForkedProcessAsync(string claudePath, string sourceSessionId, bool disableHooks = true)
+    {
+        if (_process is { IsRunning: true })
+        {
+            return;
+        }
+
+        if (!Directory.Exists(WorkingDirectory))
+        {
+            throw new DirectoryNotFoundException($"Directory not found: {WorkingDirectory}");
+        }
+
+        _stoppingIntentional = false;
+        var proc = new ClaudeAgentProcess();
+        proc.EventReceived += HandleClaudeEvent;
+        proc.Exited += HandleProcessExited;
+        _process = proc;
+
+        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, forkSession: true);
+    }
+
+    public void RemoveSubagent(SubagentViewModel subagent)
+    {
+        if (Subagents.Remove(subagent))
+        {
+            if (Subagents.Count == 0)
+            {
+                IsSubagentsExpanded = false;
+            }
+
+            OnPropertyChanged(nameof(HasSubagents));
+            OnPropertyChanged(nameof(SubagentCountText));
+        }
     }
 
     public async Task SendMessageAsync(string text, string? claudePath, bool disableHooks = true)
@@ -529,8 +622,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     bgEv.Description,
                     bgEv.Command,
                     bgEv.OutputFile,
-                    bgEv.StartedAtUtc,
-                    autoOpenDrawer: true);
+                    bgEv.StartedAtUtc);
                 taskVm.Status = "running";
                 NotifyTasksChanged();
                 break;
@@ -547,8 +639,7 @@ public sealed partial class AgentViewModel : ObservableObject
                         snap.Description,
                         null,
                         null,
-                        snap.StartedAtUtc ?? DateTimeOffset.UtcNow,
-                        autoOpenDrawer: false);
+                        snap.StartedAtUtc ?? DateTimeOffset.UtcNow);
                     existingTask.Status = "running";
                 }
 
@@ -625,6 +716,12 @@ public sealed partial class AgentViewModel : ObservableObject
                     _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
                 }
 
+                if (toolEv.Entry.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    SyncRecord();
+                }
+
                 if (toolEv.Entry.Category == ToolCategory.Subagent && toolEv.Entry.ParentToolUseId is null)
                 {
                     GetOrCreateSubagent(
@@ -667,6 +764,20 @@ public sealed partial class AgentViewModel : ObservableObject
                     {
                         finishedSub.Status = AgentStatus.Done;
                     }
+
+                    if (!string.IsNullOrWhiteSpace(toolResEv.BackgroundTaskId) ||
+                        !string.IsNullOrWhiteSpace(toolResEv.BackgroundOutputFile))
+                    {
+                        GetOrCreateBackgroundTask(
+                            toolResEv.BackgroundTaskId ?? toolResEv.ToolUseId,
+                            toolResEv.ToolUseId,
+                            "local_bash",
+                            string.Empty,
+                            null,
+                            toolResEv.BackgroundOutputFile,
+                            DateTimeOffset.UtcNow);
+                        NotifyTasksChanged();
+                    }
                 }
 
                 _builder.Apply(Items, toolResEv);
@@ -689,6 +800,12 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case AssistantTextEvent textEv:
+                if (textEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    SyncRecord();
+                }
+
                 if (!string.IsNullOrWhiteSpace(textEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(textEv.ParentToolUseId);
@@ -898,8 +1015,7 @@ public sealed partial class AgentViewModel : ObservableObject
         string description,
         string? command,
         string? outputFile,
-        DateTimeOffset startedAtUtc,
-        bool autoOpenDrawer)
+        DateTimeOffset startedAtUtc)
     {
         var existing = (!string.IsNullOrWhiteSpace(taskId) ? FindBackgroundTask(taskId) : null)
             ?? (!string.IsNullOrWhiteSpace(toolUseId) ? FindBackgroundTask(toolUseId) : null);
@@ -920,6 +1036,14 @@ public sealed partial class AgentViewModel : ObservableObject
             }
         }
 
+        var resolvedDescription = !string.IsNullOrWhiteSpace(description)
+            ? description
+            : !string.IsNullOrWhiteSpace(resolvedCommand)
+                ? resolvedCommand
+                : effectiveType.Contains("monitor", StringComparison.OrdinalIgnoreCase)
+                    ? "monitor"
+                    : "shell";
+
         if (existing is not null)
         {
             if (!string.IsNullOrWhiteSpace(toolUseId) && string.IsNullOrWhiteSpace(existing.ToolUseId))
@@ -930,6 +1054,10 @@ public sealed partial class AgentViewModel : ObservableObject
             if (!string.IsNullOrWhiteSpace(description))
             {
                 existing.Description = description;
+            }
+            else if (string.IsNullOrWhiteSpace(existing.Description) || existing.Description == existing.TaskId)
+            {
+                existing.Description = resolvedDescription;
             }
 
             if (!string.IsNullOrWhiteSpace(resolvedCommand) && string.IsNullOrWhiteSpace(existing.Command))
@@ -949,18 +1077,13 @@ public sealed partial class AgentViewModel : ObservableObject
             taskId,
             toolUseId,
             effectiveType,
-            description,
+            resolvedDescription,
             resolvedCommand,
             outputFile,
             startedAtUtc,
             StopTaskAsync);
 
         BackgroundTasks.Insert(0, created);
-        if (autoOpenDrawer)
-        {
-            IsTasksDrawerOpen = true;
-        }
-
         return created;
     }
 
@@ -970,6 +1093,7 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(RunningTasksCount));
         OnPropertyChanged(nameof(HasRunningTasks));
         OnPropertyChanged(nameof(TasksBadgeText));
+        OnPropertyChanged(nameof(ShellCountText));
     }
 
     private void ApplyUsageUpdate(UsageUpdateEvent u)

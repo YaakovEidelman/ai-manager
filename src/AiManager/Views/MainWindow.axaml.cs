@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using AiManager.Models;
 using AiManager.Services;
 using AiManager.ViewModels;
@@ -14,6 +15,7 @@ namespace AiManager.Views;
 public sealed partial class MainWindow : Window
 {
     private MainViewModel? _subscribedViewModel;
+    private DispatcherTimer? _shellsRefreshTimer;
     private bool _scrollQueued;
     private bool _forceScroll;
 
@@ -22,6 +24,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
         DataContextChanged += OnDataContextChanged;
+        Closed += OnWindowClosed;
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
@@ -33,8 +36,11 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.FocusPermissionRequested -= OnFocusPermissionRequested;
             _subscribedViewModel.FocusInputRequested -= OnFocusInputRequested;
             _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _subscribedViewModel = null;
         }
+
+        StopShellsTimer();
 
         if (ViewModel is null)
         {
@@ -45,6 +51,62 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusPermissionRequested += OnFocusPermissionRequested;
         _subscribedViewModel.FocusInputRequested += OnFocusInputRequested;
         _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+        _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        StopShellsTimer();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(MainViewModel.IsShellsModalOpen) || ViewModel is null)
+        {
+            return;
+        }
+
+        if (ViewModel.IsShellsModalOpen)
+        {
+            StartShellsTimer();
+        }
+        else
+        {
+            StopShellsTimer();
+        }
+    }
+
+    private void StartShellsTimer()
+    {
+        if (_shellsRefreshTimer is null)
+        {
+            _shellsRefreshTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(1)
+            };
+            _shellsRefreshTimer.Tick += OnShellsTimerTick;
+        }
+
+        if (!_shellsRefreshTimer.IsEnabled)
+        {
+            _shellsRefreshTimer.Start();
+        }
+    }
+
+    private void StopShellsTimer()
+    {
+        if (_shellsRefreshTimer is { IsEnabled: true })
+        {
+            _shellsRefreshTimer.Stop();
+        }
+    }
+
+    private void OnShellsTimerTick(object? sender, EventArgs e)
+    {
+        if (ViewModel is { IsShellsModalOpen: true, SelectedShellTask.IsRunning: true })
+        {
+            ViewModel.RefreshSelectedShellOutput();
+        }
     }
 
     private void OnFocusPermissionRequested()
@@ -193,6 +255,47 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsDeleteAgentConfirmOpen)
+        {
+            if (e.KeyModifiers == KeyModifiers.None)
+            {
+                if (e.Key == Key.Y)
+                {
+                    _ = vm.ConfirmDeleteAgentAsync();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.N)
+                {
+                    vm.CancelDeleteAgent();
+                    e.Handled = true;
+                }
+            }
+
+            return;
+        }
+
+        if (vm.IsShellsModalOpen)
+        {
+            var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+            if (e.Key == Key.Left || (ctrl && shift && e.Key == Key.Tab))
+            {
+                vm.SelectAdjacentShellTask(-1);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Right || (ctrl && !shift && e.Key == Key.Tab))
+            {
+                vm.SelectAdjacentShellTask(1);
+                e.Handled = true;
+            }
+            else if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.R)
+            {
+                vm.RefreshSelectedShellOutput();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (vm.IsSessionsManagerOpen)
         {
             HandleSessionsManagerKeyDown(vm, e);
@@ -317,6 +420,18 @@ public sealed partial class MainWindow : Window
         if (vm.IsEditAgentOpen)
         {
             vm.CloseEditAgent();
+            return true;
+        }
+
+        if (vm.IsDeleteAgentConfirmOpen)
+        {
+            vm.CancelDeleteAgent();
+            return true;
+        }
+
+        if (vm.IsShellsModalOpen)
+        {
+            vm.CloseShellsModal();
             return true;
         }
 
@@ -625,7 +740,9 @@ public sealed partial class MainWindow : Window
 
     private void AgentRow_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Border { DataContext: AgentViewModel agent } && ViewModel is not null)
+        if (sender is Border { DataContext: AgentViewModel agent } row &&
+            !IsInsideButton(e.Source as Visual, row) &&
+            ViewModel is not null)
         {
             ViewModel.SelectAgent(agent);
             if (agent.PendingPermission is { IsResolved: false })
@@ -641,11 +758,141 @@ public sealed partial class MainWindow : Window
 
     private void SubagentRow_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Border { DataContext: SubagentViewModel subagent } && ViewModel is not null)
+        if (sender is Border { DataContext: SubagentViewModel subagent } row &&
+            !IsInsideButton(e.Source as Visual, row) &&
+            ViewModel is not null)
         {
             e.Handled = true;
             ViewModel.SelectSubagent(subagent);
             Focus();
+        }
+    }
+
+    private static bool IsInsideButton(Visual? source, Visual container)
+    {
+        var current = source;
+        while (current is not null && !ReferenceEquals(current, container))
+        {
+            if (current is Button)
+            {
+                return true;
+            }
+
+            current = current.GetVisualParent();
+        }
+
+        return false;
+    }
+
+    private void OpenShellsModal_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AgentViewModel agent })
+        {
+            ViewModel?.OpenShellsModal(agent);
+        }
+        else
+        {
+            ViewModel?.OpenShellsModal();
+        }
+    }
+
+    private void SidebarShells_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AgentViewModel agent })
+        {
+            e.Handled = true;
+            ViewModel?.SelectAgent(agent);
+            ViewModel?.OpenShellsModal(agent);
+        }
+    }
+
+    private void ShellTab_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: BackgroundTaskViewModel task })
+        {
+            ViewModel?.SelectShellTask(task);
+        }
+    }
+
+    private void AgentMenuEdit_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            ViewModel.OpenEditAgentFor(agent);
+            Dispatcher.UIThread.Post(() => EditAgentNameInput.Focus(), DispatcherPriority.Background);
+        }
+    }
+
+    private void AgentMenuFork_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            _ = ViewModel.ForkAgentAsync(agent);
+        }
+    }
+
+    private void AgentMenuTerminal_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            _ = ViewModel.OpenAgentInTerminalAsync(agent);
+        }
+    }
+
+    private void AgentMenuShells_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            ViewModel.SelectAgent(agent);
+            ViewModel.OpenShellsModal(agent);
+        }
+    }
+
+    private void AgentMenuClose_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            _ = ViewModel.CloseAgentAsync(agent);
+        }
+    }
+
+    private void AgentMenuArchive_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            _ = ViewModel.ArchiveAgentAsync(agent);
+        }
+    }
+
+    private void AgentMenuDelete_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            ViewModel.RequestDeleteAgent(agent);
+        }
+    }
+
+    private void SubagentMenuOpen_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: SubagentViewModel sub } && ViewModel is not null)
+        {
+            ViewModel.SelectSubagent(sub);
+        }
+    }
+
+    private void SubagentMenuStop_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: SubagentViewModel sub })
+        {
+            _ = sub.StopCommand.ExecuteAsync(null);
+        }
+    }
+
+    private void SubagentMenuDismiss_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: SubagentViewModel sub } && ViewModel is not null)
+        {
+            ViewModel.DismissSubagent(sub);
         }
     }
 
@@ -773,6 +1020,8 @@ public sealed partial class MainWindow : Window
         ViewModel.CloseNewAgent();
         ViewModel.CloseEditAgent();
         ViewModel.ClosePalette();
+        ViewModel.CloseShellsModal();
+        ViewModel.CancelDeleteAgent();
     }
 
     private void SidebarSessions_PointerPressed(object? sender, PointerPressedEventArgs e)

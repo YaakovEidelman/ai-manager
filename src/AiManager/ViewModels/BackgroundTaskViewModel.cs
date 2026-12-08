@@ -34,16 +34,22 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
     public DateTimeOffset StartedAtUtc { get; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TabTitle))]
     private string _description;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCommand))]
+    [NotifyPropertyChangedFor(nameof(TabTitle))]
     private string? _command;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsRunning))]
     [NotifyPropertyChangedFor(nameof(StatusSymbol))]
+    [NotifyPropertyChangedFor(nameof(StatusLabel))]
     private string _status = "running";
+
+    [ObservableProperty]
+    private bool _isSelected;
 
     [ObservableProperty]
     private string? _summary;
@@ -75,6 +81,31 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
         _ => "\u25d0"
     };
 
+    public string StatusLabel => Status.ToLowerInvariant() switch
+    {
+        "running" => "running",
+        "completed" => "completed",
+        "failed" => "failed",
+        "stopped" or "killed" => "stopped",
+        _ => Status.ToLowerInvariant()
+    };
+
+    public string StartedDisplay => StartedAtUtc.ToLocalTime().ToString("HH:mm:ss");
+
+    public string TabTitle
+    {
+        get
+        {
+            var raw = !string.IsNullOrWhiteSpace(Description)
+                ? Description
+                : !string.IsNullOrWhiteSpace(Command)
+                    ? Command
+                    : KindLabel;
+            var clean = raw.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Trim();
+            return clean.Length <= 28 ? clean : clean[..27] + "\u2026";
+        }
+    }
+
     public string ExpandGlyph => IsExpanded ? "\u25be" : "\u25b8";
     public bool HasCommand => !string.IsNullOrWhiteSpace(Command);
     public bool HasOutputFile => !string.IsNullOrWhiteSpace(OutputFile);
@@ -95,7 +126,7 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
     {
         if (!string.IsNullOrWhiteSpace(OutputFile) && File.Exists(OutputFile))
         {
-            OutputPreview = ReadTail(OutputFile, 16 * 1024);
+            OutputPreview = ReadTail(OutputFile, 64 * 1024);
             return;
         }
 
