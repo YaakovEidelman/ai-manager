@@ -97,4 +97,39 @@ public sealed class ClaudeProtocolTests
         Assert.Equal(3, toolEv.Entry.AddedLines);
         Assert.Equal(1, toolEv.Entry.RemovedLines);
     }
+
+    [Fact]
+    public void SanitizesChildEnvironmentFromTerminalHooksAndApiKey()
+    {
+        var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PATH"] = "/usr/bin",
+            ["HOME"] = "/home/alice",
+            ["ANTHROPIC_API_KEY"] = "sk-ant-secret",
+            ["REX_BLOCK"] = "1",
+            ["OSC7577_TOKEN"] = "tok",
+            ["HERDR_ENV"] = "1",
+            ["HERDR_PANE_ID"] = "pane-1",
+            ["WT_SESSION"] = "guid",
+            ["TERM_PROGRAM"] = "WezTerm",
+            ["KITTY_WINDOW_ID"] = "4",
+            ["TMUX"] = "/tmp/tmux-1000/default,123,0"
+        };
+
+        ClaudeAgentProcess.SanitizeChildEnvironment(env);
+
+        Assert.Equal("/usr/bin", env["PATH"]);
+        Assert.Equal("/home/alice", env["HOME"]);
+        Assert.Equal("1", env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]);
+        Assert.Equal("1", env["NO_COLOR"]);
+        Assert.False(env.ContainsKey("ANTHROPIC_API_KEY"));
+        Assert.False(env.ContainsKey("REX_BLOCK"));
+        Assert.False(env.ContainsKey("OSC7577_TOKEN"));
+        Assert.False(env.ContainsKey("HERDR_ENV"));
+        Assert.False(env.ContainsKey("HERDR_PANE_ID"));
+        Assert.False(env.ContainsKey("WT_SESSION"));
+        Assert.False(env.ContainsKey("TERM_PROGRAM"));
+        Assert.False(env.ContainsKey("KITTY_WINDOW_ID"));
+        Assert.False(env.ContainsKey("TMUX"));
+    }
 }

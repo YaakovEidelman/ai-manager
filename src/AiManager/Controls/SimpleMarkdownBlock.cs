@@ -12,11 +12,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
     public static readonly StyledProperty<string> MarkdownProperty =
         AvaloniaProperty.Register<SimpleMarkdownBlock, string>(nameof(Markdown), string.Empty);
 
-    private static readonly IBrush TextPrimaryBrush = Brush.Parse("#1B1E23");
-    private static readonly IBrush TextDimBrush = Brush.Parse("#666D76");
-    private static readonly IBrush CodeBgBrush = Brush.Parse("#F1F2EE");
-    private static readonly IBrush CodeBorderBrush = Brush.Parse("#E2E2DC");
-    private static readonly IBrush InlineCodeFgBrush = Brush.Parse("#24292F");
+    private string? _lastRenderedMarkdown;
 
     public SimpleMarkdownBlock()
     {
@@ -41,12 +37,23 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
     private void RenderMarkdown()
     {
-        Children.Clear();
         var text = Markdown;
+        if (string.Equals(text, _lastRenderedMarkdown, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastRenderedMarkdown = text;
+        Children.Clear();
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
+
+        var primaryBrush = ResolveBrush("TextPrimary", "#1B1E23");
+        var dimBrush = ResolveBrush("TextDim", "#666D76");
+        var codeBgBrush = ResolveBrush("BgCode", "#F1F2EE");
+        var codeFgBrush = ResolveBrush("TextCode", "#24292F");
 
         var lines = text.Replace("\r\n", "\n").Split('\n');
         var paragraph = new List<string>();
@@ -59,7 +66,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
             if (trimmed.StartsWith("```", StringComparison.Ordinal))
             {
-                FlushParagraph(paragraph);
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
                 var codeLines = new List<string>();
                 i++;
                 while (i < lines.Length && !lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal))
@@ -75,23 +82,23 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
             if (string.IsNullOrWhiteSpace(line))
             {
-                FlushParagraph(paragraph);
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
                 i++;
                 continue;
             }
 
             if (TryParseHeading(trimmed, out var level, out var headingText))
             {
-                FlushParagraph(paragraph);
-                Children.Add(CreateHeading(level, headingText));
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+                Children.Add(CreateHeading(level, headingText, primaryBrush, dimBrush, codeBgBrush, codeFgBrush));
                 i++;
                 continue;
             }
 
             if (IsBulletLine(trimmed, out var bulletText))
             {
-                FlushParagraph(paragraph);
-                Children.Add(CreateBulletLine(bulletText));
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+                Children.Add(CreateBulletLine(bulletText, primaryBrush, dimBrush, codeBgBrush, codeFgBrush));
                 i++;
                 continue;
             }
@@ -100,10 +107,15 @@ public sealed class SimpleMarkdownBlock : StackPanel
             i++;
         }
 
-        FlushParagraph(paragraph);
+        FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
     }
 
-    private void FlushParagraph(List<string> lines)
+    private void FlushParagraph(
+        List<string> lines,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush codeBgBrush,
+        IBrush codeFgBrush)
     {
         if (lines.Count == 0)
         {
@@ -112,11 +124,17 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
         var joined = string.Join('\n', lines);
         lines.Clear();
-        var tb = CreateInlineTextBlock(joined, 13.5, FontWeight.Normal, TextPrimaryBrush);
+        var tb = CreateInlineTextBlock(joined, 13.5, FontWeight.Normal, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
         Children.Add(tb);
     }
 
-    private static Control CreateHeading(int level, string text)
+    private static Control CreateHeading(
+        int level,
+        string text,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush codeBgBrush,
+        IBrush codeFgBrush)
     {
         var size = level switch
         {
@@ -124,43 +142,45 @@ public sealed class SimpleMarkdownBlock : StackPanel
             2 => 14.5,
             _ => 13.5
         };
-        var tb = CreateInlineTextBlock(text, size, FontWeight.SemiBold, TextPrimaryBrush);
+        var tb = CreateInlineTextBlock(text, size, FontWeight.SemiBold, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
         tb.Margin = new Thickness(0, 4, 0, 0);
         return tb;
     }
 
-    private static Control CreateBulletLine(string text)
+    private static Control CreateBulletLine(
+        string text,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush codeBgBrush,
+        IBrush codeFgBrush)
     {
-        var tb = CreateInlineTextBlock($"  \u2022 {text}", 13.5, FontWeight.Normal, TextPrimaryBrush);
-        return tb;
+        return CreateInlineTextBlock($"  \u2022 {text}", 13.5, FontWeight.Normal, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
     }
 
     private static Control CreateCodeBlock(string code)
     {
         var tb = new SelectableTextBlock
         {
-            Text = code,
-            FontSize = 12.5,
-            Foreground = InlineCodeFgBrush,
-            TextWrapping = TextWrapping.Wrap
+            Text = code
         };
+        tb.Classes.Add("md-code-text");
 
-        return new Border
+        var border = new Border
         {
-            Background = CodeBgBrush,
-            BorderBrush = CodeBorderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(12, 10),
             Child = tb
         };
+        border.Classes.Add("md-code-block");
+        return border;
     }
 
     private static SelectableTextBlock CreateInlineTextBlock(
         string text,
         double fontSize,
         FontWeight defaultWeight,
-        IBrush defaultBrush)
+        IBrush defaultBrush,
+        IBrush dimBrush,
+        IBrush codeBgBrush,
+        IBrush codeFgBrush)
     {
         var tb = new SelectableTextBlock
         {
@@ -201,8 +221,8 @@ public sealed class SimpleMarkdownBlock : StackPanel
                     var code = text[(i + 1)..end];
                     inlines.Add(new Run(code)
                     {
-                        Foreground = InlineCodeFgBrush,
-                        Background = CodeBgBrush
+                        Foreground = codeFgBrush,
+                        Background = codeBgBrush
                     });
                     i = end + 1;
                     continue;
@@ -233,7 +253,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
                     inlines.Add(new Run(text[(i + 1)..end])
                     {
                         FontStyle = FontStyle.Italic,
-                        Foreground = TextDimBrush
+                        Foreground = dimBrush
                     });
                     i = end + 1;
                     continue;
@@ -246,6 +266,18 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
         FlushNormal();
         return tb;
+    }
+
+    private IBrush ResolveBrush(string key, string fallbackHex)
+    {
+        if (Application.Current is not null &&
+            Application.Current.TryFindResource(key, ActualThemeVariant, out var resource) &&
+            resource is IBrush brush)
+        {
+            return brush;
+        }
+
+        return Brush.Parse(fallbackHex);
     }
 
     private static bool TryParseHeading(string trimmed, out int level, out string text)

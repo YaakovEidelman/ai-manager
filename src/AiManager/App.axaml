@@ -3,48 +3,8 @@
              x:Class="AiManager.App"
              RequestedThemeVariant="Light">
 
-  <Application.Resources>
-    <FontFamily x:Key="AppMonoFont">avares://ai-manager/Assets/Fonts#JetBrains Mono</FontFamily>
-    <SolidColorBrush x:Key="BgMain">#FAFAF8</SolidColorBrush>
-    <SolidColorBrush x:Key="BgSidebar">#F3F3F0</SolidColorBrush>
-    <SolidColorBrush x:Key="BgSurface">#FFFFFF</SolidColorBrush>
-    <SolidColorBrush x:Key="BgHover">#E8E8E3</SolidColorBrush>
-    <SolidColorBrush x:Key="BorderSubtle">#E2E2DC</SolidColorBrush>
-    <SolidColorBrush x:Key="TextPrimary">#1B1E23</SolidColorBrush>
-    <SolidColorBrush x:Key="TextDim">#666D76</SolidColorBrush>
-    <SolidColorBrush x:Key="TextMuted">#9298A0</SolidColorBrush>
-    <SolidColorBrush x:Key="AccentNeedsYou">#B86A0B</SolidColorBrush>
-    <SolidColorBrush x:Key="AccentNeedsYouBg">#FDF6EB</SolidColorBrush>
-    <SolidColorBrush x:Key="AccentNeedsYouBorder">#E6C38E</SolidColorBrush>
-  </Application.Resources>
-
   <Application.Styles>
     <FluentTheme />
-    <Style Selector="Window">
-      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
-      <Setter Property="Background" Value="{StaticResource BgMain}" />
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    </Style>
-    <Style Selector="TextBlock">
-      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
-    </Style>
-    <Style Selector="SelectableTextBlock">
-      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
-    </Style>
-    <Style Selector="TextBox">
-      <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
-      <Setter Property="Background" Value="{StaticResource BgSurface}" />
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-      <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-      <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}" />
-    </Style>
-    <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
-      <Setter Property="BorderBrush" Value="#BDBDB5" />
-      <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    </Style>
-    <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
-      <Setter Property="BorderBrush" Value="#CECEC6" />
-      <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    </Style>
+    <StyleInclude Source="avares://ai-manager/Styles/Theme.axaml" />
   </Application.Styles>
 </Application>

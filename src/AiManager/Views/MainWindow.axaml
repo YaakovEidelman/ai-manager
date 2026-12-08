@@ -9,81 +9,15 @@
         Width="1160"
         Height="760"
         MinWidth="760"
-        MinHeight="500"
-        Background="{StaticResource BgMain}"
-        Foreground="{StaticResource TextPrimary}">
-
-  <Window.Styles>
-    <Style Selector="Border.agent-row">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="CornerRadius" Value="4" />
-      <Setter Property="Padding" Value="10,8" />
-      <Setter Property="Margin" Value="8,1" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Border.agent-row:pointerover">
-      <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    </Style>
-    <Style Selector="Border.agent-row.selected">
-      <Setter Property="Background" Value="{StaticResource BgHover}" />
-    </Style>
-    <Style Selector="Button.flat-action">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="6,3" />
-      <Setter Property="CornerRadius" Value="3" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="FontSize" Value="12" />
-    </Style>
-    <Style Selector="Button.flat-action:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource BgHover}" />
-    </Style>
-    <Style Selector="Button.tool-group">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="0,3" />
-      <Setter Property="HorizontalAlignment" Value="Left" />
-      <Setter Property="HorizontalContentAlignment" Value="Left" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.tool-group:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.tool-group:focus /template/ ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource BgHover}" />
-    </Style>
-    <Style Selector="ListBox.minimal-list">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="4" />
-    </Style>
-    <Style Selector="ListBox.minimal-list ListBoxItem">
-      <Setter Property="Padding" Value="10,7" />
-      <Setter Property="CornerRadius" Value="4" />
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="ListBox.minimal-list ListBoxItem:selected /template/ ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource BgHover}" />
-    </Style>
-    <Style Selector="ListBox.minimal-list ListBoxItem:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource BgSidebar}" />
-    </Style>
-  </Window.Styles>
+        MinHeight="500">
 
   <Grid>
     <Grid ColumnDefinitions="248,*">
-      <Border Grid.Column="0"
-              Background="{StaticResource BgSidebar}"
-              BorderBrush="{StaticResource BorderSubtle}"
-              BorderThickness="0,0,1,0">
+      <Border Grid.Column="0" Classes="sidebar">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="0,14,0,14" Spacing="16">
             <StackPanel IsVisible="{Binding HasNeedsYou}" Spacing="2">
-              <TextBlock Text="NEEDS YOU"
-                         FontSize="10.5"
-                         FontWeight="SemiBold"
-                         Foreground="{StaticResource AccentNeedsYou}"
-                         Margin="18,0,12,6" />
+              <TextBlock Text="NEEDS YOU" Classes="group-header-accent" />
               <ItemsControl ItemsSource="{Binding NeedsYouAgents}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:AgentViewModel">
@@ -93,13 +27,13 @@
                       <Grid ColumnDefinitions="18,*">
                         <TextBlock Grid.Column="0"
                                    Text="{Binding StatusSymbol}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource AccentNeedsYou}"
                                    VerticalAlignment="Top"
                                    Margin="0,1,0,0" />
                         <StackPanel Grid.Column="1" Spacing="2">
                           <TextBlock Text="{Binding Name}"
-                                     FontSize="13"
+                                     FontSize="{StaticResource FontSizeBase}"
                                      Foreground="{StaticResource TextPrimary}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding FolderShortName}"
@@ -115,11 +49,7 @@
             </StackPanel>
 
             <StackPanel IsVisible="{Binding HasWorking}" Spacing="2">
-              <TextBlock Text="WORKING"
-                         FontSize="10.5"
-                         FontWeight="SemiBold"
-                         Foreground="{StaticResource TextMuted}"
-                         Margin="18,0,12,6" />
+              <TextBlock Text="WORKING" Classes="group-header-muted" />
               <ItemsControl ItemsSource="{Binding WorkingAgents}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:AgentViewModel">
@@ -129,13 +59,13 @@
                       <Grid ColumnDefinitions="18,*">
                         <TextBlock Grid.Column="0"
                                    Text="{Binding StatusSymbol}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource TextDim}"
                                    VerticalAlignment="Top"
                                    Margin="0,1,0,0" />
                         <StackPanel Grid.Column="1" Spacing="2">
                           <TextBlock Text="{Binding Name}"
-                                     FontSize="13"
+                                     FontSize="{StaticResource FontSizeBase}"
                                      Foreground="{StaticResource TextDim}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding FolderShortName}"
@@ -151,11 +81,7 @@
             </StackPanel>
 
             <StackPanel IsVisible="{Binding HasDone}" Spacing="2">
-              <TextBlock Text="DONE"
-                         FontSize="10.5"
-                         FontWeight="SemiBold"
-                         Foreground="{StaticResource TextDim}"
-                         Margin="18,0,12,6" />
+              <TextBlock Text="DONE" Classes="group-header" />
               <ItemsControl ItemsSource="{Binding DoneAgents}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:AgentViewModel">
@@ -165,13 +91,13 @@
                       <Grid ColumnDefinitions="18,*">
                         <TextBlock Grid.Column="0"
                                    Text="{Binding StatusSymbol}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource TextDim}"
                                    VerticalAlignment="Top"
                                    Margin="0,1,0,0" />
                         <StackPanel Grid.Column="1" Spacing="2">
                           <TextBlock Text="{Binding Name}"
-                                     FontSize="13"
+                                     FontSize="{StaticResource FontSizeBase}"
                                      Foreground="{StaticResource TextPrimary}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding FolderShortName}"
@@ -195,10 +121,10 @@
                       VerticalAlignment="Center"
                       Spacing="10">
             <TextBlock Text="ctrl+n   new agent"
-                       FontSize="13"
+                       FontSize="{StaticResource FontSizeBase}"
                        Foreground="{StaticResource TextDim}" />
             <TextBlock Text="ctrl+k   commands"
-                       FontSize="13"
+                       FontSize="{StaticResource FontSizeBase}"
                        Foreground="{StaticResource TextMuted}" />
           </StackPanel>
         </Grid>
@@ -207,28 +133,26 @@
               IsVisible="{Binding SelectedAgent, Converter={x:Static ObjectConverters.IsNotNull}}">
           <Border Grid.Row="0"
                   DataContext="{Binding SelectedAgent}"
-                  BorderBrush="{StaticResource BorderSubtle}"
-                  BorderThickness="0,0,0,1"
-                  Padding="28,14">
+                  Classes="chat-header">
             <Grid ColumnDefinitions="*,Auto">
               <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
                 <TextBlock Text="{Binding StatusSymbol}"
-                           FontSize="13"
+                           FontSize="{StaticResource FontSizeBase}"
                            Foreground="{StaticResource TextDim}"
                            IsVisible="{Binding !IsNeedsYou}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="{Binding StatusSymbol}"
-                           FontSize="13"
+                           FontSize="{StaticResource FontSizeBase}"
                            Foreground="{StaticResource AccentNeedsYou}"
                            IsVisible="{Binding IsNeedsYou}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="{Binding Name}"
-                           FontSize="14"
+                           FontSize="{StaticResource FontSizeMd}"
                            FontWeight="Medium"
                            Foreground="{StaticResource TextPrimary}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="{Binding WorkingDirectory}"
-                           FontSize="12"
+                           FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextMuted}"
                            VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />
@@ -236,7 +160,7 @@
               <TextBlock Grid.Column="1"
                          Text="{Binding ErrorMessage}"
                          IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                         FontSize="12"
+                         FontSize="{StaticResource FontSizeSm}"
                          Foreground="{StaticResource AccentNeedsYou}"
                          VerticalAlignment="Center"
                          MaxWidth="360"
@@ -260,11 +184,11 @@
                   <Grid ColumnDefinitions="20,*" Margin="0,4,0,0">
                     <TextBlock Grid.Column="0"
                                Text="&gt;"
-                               FontSize="13.5"
+                               FontSize="{StaticResource FontSizeBody}"
                                Foreground="{StaticResource TextDim}" />
                     <SelectableTextBlock Grid.Column="1"
                                          Text="{Binding Text}"
-                                         FontSize="13.5"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          Foreground="{StaticResource TextPrimary}"
                                          TextWrapping="Wrap"
                                          LineHeight="21" />
@@ -296,7 +220,7 @@
                                        Foreground="{StaticResource TextMuted}" />
                             <SelectableTextBlock Grid.Column="1"
                                                  Text="{Binding DisplayLine}"
-                                                 FontSize="12"
+                                                 FontSize="{StaticResource FontSizeSm}"
                                                  Foreground="{StaticResource TextDim}"
                                                  TextWrapping="Wrap" />
                           </Grid>
@@ -313,16 +237,13 @@
                 <DataTemplate x:DataType="m:PermissionPromptItem">
                   <Border x:Name="PermissionCard"
                           Focusable="True"
-                          Background="{StaticResource AccentNeedsYouBg}"
-                          BorderBrush="{StaticResource AccentNeedsYouBorder}"
-                          BorderThickness="2,1,1,1"
-                          CornerRadius="4"
-                          Padding="14,10"
+                          Classes="permission-card"
+                          Classes.resolved="{Binding IsResolved}"
                           PointerPressed="PermissionCard_PointerPressed">
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto">
                       <TextBlock Grid.Column="0"
                                  Text="{Binding PromptText}"
-                                 FontSize="13"
+                                 FontSize="{StaticResource FontSizeBase}"
                                  Foreground="{StaticResource TextPrimary}"
                                  VerticalAlignment="Center"
                                  TextWrapping="Wrap"
@@ -351,7 +272,7 @@
                       <TextBlock Grid.Column="1"
                                  Text="{Binding ResolutionText}"
                                  IsVisible="{Binding IsResolved}"
-                                 FontSize="12"
+                                 FontSize="{StaticResource FontSizeSm}"
                                  Foreground="{StaticResource TextDim}"
                                  VerticalAlignment="Center" />
                     </Grid>
@@ -364,24 +285,18 @@
           <Border Grid.Row="2"
                   DataContext="{Binding SelectedAgent}"
                   IsVisible="{Binding IsInExternalTerminal}"
-                  Background="{StaticResource BgSurface}"
-                  BorderBrush="{StaticResource BorderSubtle}"
-                  BorderThickness="1"
-                  CornerRadius="4"
-                  Margin="28,0,28,10"
-                  Padding="14,10">
+                  Classes="status-banner"
+                  Margin="28,0,28,10">
             <TextBlock Text="open in external terminal — press enter or ctrl+t to reload &amp; resume"
                        FontSize="12.5"
                        Foreground="{StaticResource TextDim}" />
           </Border>
+
           <Grid Grid.Row="3"
                 Margin="28,0,28,22">
             <StackPanel Spacing="8" MaxWidth="820" HorizontalAlignment="Stretch">
               <Border IsVisible="{Binding IsSlashPopupOpen}"
-                      Background="{StaticResource BgSurface}"
-                      BorderBrush="{StaticResource BorderSubtle}"
-                      BorderThickness="1"
-                      CornerRadius="4"
+                      Classes="popup-surface"
                       MaxHeight="240">
                 <ListBox x:Name="SlashCommandList"
                          Classes="minimal-list"
@@ -397,12 +312,12 @@
                                    Foreground="{StaticResource TextPrimary}" />
                         <TextBlock Grid.Column="1"
                                    Text="{Binding ArgumentHint}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource TextMuted}"
                                    TextTrimming="CharacterEllipsis" />
                         <TextBlock Grid.Column="2"
                                    Text="{Binding Description}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource TextDim}"
                                    TextTrimming="CharacterEllipsis" />
                       </Grid>
@@ -414,12 +329,11 @@
               <TextBox x:Name="MessageInput"
                        Text="{Binding InputText, Mode=TwoWay}"
                        PlaceholderText="message claude... (/ for commands, enter to send, shift+enter for newline)"
-                       FontSize="13.5"
+                       FontSize="{StaticResource FontSizeBody}"
                        Padding="14,11"
                        AcceptsReturn="False"
                        TextWrapping="Wrap"
-                       MaxHeight="160"
-                       CornerRadius="4" />
+                       MaxHeight="160" />
             </StackPanel>
           </Grid>
         </Grid>
@@ -427,12 +341,9 @@
     </Grid>
 
     <Border IsVisible="{Binding IsNewAgentOpen}"
-            Background="#40000000"
+            Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
-      <Border Background="{StaticResource BgSurface}"
-              BorderBrush="{StaticResource BorderSubtle}"
-              BorderThickness="1"
-              CornerRadius="6"
+      <Border Classes="modal-card"
               Width="520"
               Padding="22"
               HorizontalAlignment="Center"
@@ -440,7 +351,7 @@
               PointerPressed="ModalCard_PointerPressed">
         <StackPanel Spacing="14">
           <TextBlock Text="new agent"
-                     FontSize="14"
+                     FontSize="{StaticResource FontSizeMd}"
                      FontWeight="Medium"
                      Foreground="{StaticResource TextPrimary}" />
 
@@ -450,7 +361,7 @@
               <TextBox Grid.Column="0"
                        x:Name="NewAgentFolderInput"
                        Text="{Binding NewAgentFolder, Mode=TwoWay}"
-                       FontSize="13"
+                       FontSize="{StaticResource FontSizeBase}"
                        Padding="10,8" />
               <Button Grid.Column="1"
                       Classes="flat-action"
@@ -466,7 +377,7 @@
             <TextBox x:Name="NewAgentNameInput"
                      Text="{Binding NewAgentName, Mode=TwoWay}"
                      PlaceholderText="optional short name"
-                     FontSize="13"
+                     FontSize="{StaticResource FontSizeBase}"
                      Padding="10,8" />
           </StackPanel>
 
@@ -475,7 +386,7 @@
             <TextBox x:Name="NewAgentMessageInput"
                      Text="{Binding NewAgentMessage, Mode=TwoWay}"
                      PlaceholderText="what should this agent do?"
-                     FontSize="13"
+                     FontSize="{StaticResource FontSizeBase}"
                      Padding="10,8"
                      AcceptsReturn="False"
                      TextWrapping="Wrap"
@@ -484,7 +395,7 @@
 
           <TextBlock Text="{Binding NewAgentError}"
                      IsVisible="{Binding NewAgentError, Converter={x:Static ObjectConverters.IsNotNull}}"
-                     FontSize="12"
+                     FontSize="{StaticResource FontSizeSm}"
                      Foreground="{StaticResource AccentNeedsYou}" />
 
           <TextBlock Text="enter to start · esc to cancel"
@@ -495,12 +406,9 @@
     </Border>
 
     <Border IsVisible="{Binding IsPaletteOpen}"
-            Background="#40000000"
+            Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
-      <Border Background="{StaticResource BgSurface}"
-              BorderBrush="{StaticResource BorderSubtle}"
-              BorderThickness="1"
-              CornerRadius="6"
+      <Border Classes="modal-card"
               Width="540"
               MaxHeight="420"
               Padding="14"
@@ -512,7 +420,7 @@
           <TextBox x:Name="PaletteSearchInput"
                    Text="{Binding PaletteQuery, Mode=TwoWay}"
                    PlaceholderText="search actions and agents..."
-                   FontSize="13.5"
+                   FontSize="{StaticResource FontSizeBody}"
                    Padding="10,8" />
           <ListBox x:Name="PaletteList"
                    Classes="minimal-list"
@@ -525,11 +433,11 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Grid.Column="0"
                              Text="{Binding Title}"
-                             FontSize="13"
+                             FontSize="{StaticResource FontSizeBase}"
                              Foreground="{StaticResource TextPrimary}" />
                   <TextBlock Grid.Column="1"
                              Text="{Binding Shortcut}"
-                             FontSize="12"
+                             FontSize="{StaticResource FontSizeSm}"
                              Foreground="{StaticResource TextDim}" />
                 </Grid>
               </DataTemplate>

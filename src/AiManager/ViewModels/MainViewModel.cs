@@ -11,8 +11,10 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly AgentStore _store;
     private readonly AppConfig _config;
     private readonly List<AgentViewModel> _allAgents = [];
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
     private List<SlashCommandInfo> _allSlashCommands;
     private string? _claudePath;
+    private Task _pendingSaveTask = Task.CompletedTask;
 
     public MainViewModel() : this(new AgentStore())
     {
@@ -80,7 +82,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public event Action? FocusPermissionRequested;
     public event Action? FocusInputRequested;
-    public event Action? ScrollToBottomRequested;
+    public event Action<bool>? ScrollToBottomRequested;
 
     partial void OnInputTextChanged(string value)
     {
@@ -106,7 +108,7 @@ public sealed partial class MainViewModel : ObservableObject
             newValue.ConversationUpdated += HandleActiveConversationUpdated;
         }
 
-        ScrollToBottomRequested?.Invoke();
+        ScrollToBottomRequested?.Invoke(true);
     }
 
     [RelayCommand]
@@ -127,7 +129,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         await SelectedAgent.SendMessageAsync(text, _claudePath);
-        ScrollToBottomRequested?.Invoke();
+        ScrollToBottomRequested?.Invoke(true);
     }
 
     [RelayCommand]
@@ -444,7 +446,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task ShutdownAllAsync()
     {
-        SaveAgents();
+        await FlushSaveAsync();
         var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();
         await Task.WhenAll(tasks);
     }
@@ -471,7 +473,55 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void SaveAgents()
     {
-        _store.SaveAgents(_allAgents.Select(a => a.Record).ToList());
+        var snapshot = _allAgents
+            .Select(a => new AgentRecord
+            {
+                Id = a.Record.Id,
+                Name = a.Record.Name,
+                WorkingDirectory = a.Record.WorkingDirectory,
+                SessionId = a.Record.SessionId,
+                Status = a.Record.Status,
+                ParentAgentId = a.Record.ParentAgentId,
+                ParentToolUseId = a.Record.ParentToolUseId,
+                WorktreePath = a.Record.WorktreePath,
+                CreatedAtUtc = a.Record.CreatedAtUtc,
+                UpdatedAtUtc = a.Record.UpdatedAtUtc
+            })
+            .ToList();
+
+        _pendingSaveTask = Task.Run(async () =>
+        {
+            await _saveLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                _store.SaveAgents(snapshot);
+            }
+            finally
+            {
+                _saveLock.Release();
+            }
+        });
+    }
+
+    private async Task FlushSaveAsync()
+    {
+        try
+        {
+            await _pendingSaveTask.ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+
+        await _saveLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _store.SaveAgents(_allAgents.Select(a => a.Record).ToList());
+        }
+        finally
+        {
+            _saveLock.Release();
+        }
     }
 
     private void RefreshGroups()
@@ -503,7 +553,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void HandleActiveConversationUpdated()
     {
-        ScrollToBottomRequested?.Invoke();
+        ScrollToBottomRequested?.Invoke(false);
     }
 
     private void MergeSlashCommands(List<SlashCommandInfo> commands)
@@ -601,10 +651,26 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        target.Clear();
-        foreach (var item in desired)
+        for (var i = target.Count - 1; i >= 0; i--)
         {
-            target.Add(item);
+            if (!desired.Contains(target[i]))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var item = desired[i];
+            var currentIndex = target.IndexOf(item);
+            if (currentIndex < 0)
+            {
+                target.Insert(i, item);
+            }
+            else if (currentIndex != i)
+            {
+                target.Move(currentIndex, i);
+            }
         }
     }
 

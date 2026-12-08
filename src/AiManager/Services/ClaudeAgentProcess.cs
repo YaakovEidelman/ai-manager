@@ -44,6 +44,7 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -70,7 +71,7 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             psi.ArgumentList.Add(resumeSessionId);
         }
 
-        RemoveApiKeyEnvironment(psi);
+        SanitizeChildEnvironment(psi.Environment);
 
         var process = new Process
         {
@@ -78,7 +79,8 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             EnableRaisingEvents = true
         };
 
-        if (!process.Start())
+        var started = await Task.Run(() => process.Start()).ConfigureAwait(false);
+        if (!started)
         {
             throw new InvalidOperationException("Failed to start claude process.");
         }
@@ -296,14 +298,55 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         }
     }
 
-    private static void RemoveApiKeyEnvironment(ProcessStartInfo psi)
+    private static readonly HashSet<string> StrippedEnvKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        var toRemove = psi.Environment.Keys
-            .Where(k => string.Equals(k, "ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        "ANTHROPIC_API_KEY",
+        "OSC7577_TOKEN",
+        "WT_SESSION",
+        "WT_PROFILE_ID",
+        "TERM",
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "COLORTERM",
+        "TMUX",
+        "TMUX_PANE",
+        "STY",
+        "VTE_VERSION",
+        "WINDOWID",
+        "TERMINAL_EMULATOR"
+    };
+
+    private static readonly string[] StrippedEnvPrefixes =
+    [
+        "REX_",
+        "HERDR_",
+        "KITTY_",
+        "WEZTERM_",
+        "ALACRITTY_",
+        "GHOSTTY_",
+        "KONSOLE_",
+        "CONEMU",
+        "ITERM_"
+    ];
+
+    public static void SanitizeChildEnvironment(IDictionary<string, string?> environment)
+    {
+        var toRemove = new List<string>();
+        foreach (var key in environment.Keys)
+        {
+            if (StrippedEnvKeys.Contains(key) ||
+                StrippedEnvPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            {
+                toRemove.Add(key);
+            }
+        }
+
         foreach (var key in toRemove)
         {
-            psi.Environment.Remove(key);
+            environment.Remove(key);
         }
+
+        environment["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1";
+        environment["NO_COLOR"] = "1";
     }
 }

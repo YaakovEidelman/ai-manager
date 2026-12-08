@@ -11,6 +11,10 @@ namespace AiManager.Views;
 
 public sealed partial class MainWindow : Window
 {
+    private MainViewModel? _subscribedViewModel;
+    private bool _scrollQueued;
+    private bool _forceScroll;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -22,45 +26,79 @@ public sealed partial class MainWindow : Window
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        if (_subscribedViewModel is not null)
+        {
+            _subscribedViewModel.FocusPermissionRequested -= OnFocusPermissionRequested;
+            _subscribedViewModel.FocusInputRequested -= OnFocusInputRequested;
+            _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _subscribedViewModel = null;
+        }
+
         if (ViewModel is null)
         {
             return;
         }
 
-        ViewModel.FocusPermissionRequested += () =>
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                var card = ConversationScroll
-                    .GetVisualDescendants()
-                    .OfType<Border>()
-                    .LastOrDefault(b => b.Name == "PermissionCard");
-                if (card is not null)
-                {
-                    card.Focus();
-                }
-                else
-                {
-                    Focus();
-                }
-            }, DispatcherPriority.Background);
-        };
+        _subscribedViewModel = ViewModel;
+        _subscribedViewModel.FocusPermissionRequested += OnFocusPermissionRequested;
+        _subscribedViewModel.FocusInputRequested += OnFocusInputRequested;
+        _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+    }
 
-        ViewModel.FocusInputRequested += () =>
+    private void OnFocusPermissionRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
         {
-            Dispatcher.UIThread.Post(() =>
+            var card = ConversationScroll
+                .GetVisualDescendants()
+                .OfType<Border>()
+                .LastOrDefault(b => b.Name == "PermissionCard");
+            if (card is not null)
             {
-                if (ViewModel?.SelectedAgent is not null)
-                {
-                    MessageInput.Focus();
-                }
-            }, DispatcherPriority.Background);
-        };
+                card.Focus();
+            }
+            else
+            {
+                Focus();
+            }
+        }, DispatcherPriority.Background);
+    }
 
-        ViewModel.ScrollToBottomRequested += () =>
+    private void OnFocusInputRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
         {
-            Dispatcher.UIThread.Post(() => ConversationScroll.ScrollToEnd(), DispatcherPriority.Background);
-        };
+            if (ViewModel?.SelectedAgent is not null)
+            {
+                MessageInput.Focus();
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private void OnScrollToBottomRequested(bool force)
+    {
+        if (force)
+        {
+            _forceScroll = true;
+        }
+
+        if (_scrollQueued)
+        {
+            return;
+        }
+
+        _scrollQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            var shouldForce = _forceScroll;
+            _scrollQueued = false;
+            _forceScroll = false;
+
+            if (shouldForce || ConversationScroll.Offset.Y >= ConversationScroll.ScrollBarMaximum.Y - 80)
+            {
+                ConversationScroll.ScrollToEnd();
+            }
+        }, DispatcherPriority.Render);
     }
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
