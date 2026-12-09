@@ -56,8 +56,9 @@
                     Content="&#8943;"
                     VerticalAlignment="Center">
               <Button.Flyout>
-                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="AgentMenuFlyout_Opening">
                   <MenuItem Header="Edit details" Click="AgentMenuEdit_Click" />
+                  <MenuItem Tag="move-to-group" Header="Move to group" />
                   <MenuItem Header="Fork" IsEnabled="{Binding HasSessionId}" Click="AgentMenuFork_Click" />
                   <MenuItem Header="Open in terminal" Click="AgentMenuTerminal_Click" />
                   <MenuItem Header="Shells &amp; monitors" IsVisible="{Binding HasBackgroundTasks}" Click="AgentMenuShells_Click" />
@@ -231,8 +232,9 @@
                     Content="&#8943;"
                     VerticalAlignment="Center">
               <Button.Flyout>
-                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="AgentMenuFlyout_Opening">
                   <MenuItem Header="Edit details" Click="AgentMenuEdit_Click" />
+                  <MenuItem Tag="move-to-group" Header="Move to group" />
                   <MenuItem Header="Fork" IsEnabled="{Binding HasSessionId}" Click="AgentMenuFork_Click" />
                   <MenuItem Header="Open in terminal" Click="AgentMenuTerminal_Click" />
                   <MenuItem Header="Shells &amp; monitors" IsVisible="{Binding HasBackgroundTasks}" Click="AgentMenuShells_Click" />
@@ -424,6 +426,75 @@
               <ItemsControl ItemsSource="{Binding DoneAgents}"
                             ItemTemplate="{StaticResource SidebarAgentTemplate}" />
             </StackPanel>
+
+            <ItemsControl ItemsSource="{Binding CustomGroups}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="12" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AgentGroupViewModel">
+                  <StackPanel Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto" Margin="14,0,8,4">
+                      <Button Grid.Column="0"
+                              Classes="group-header-btn"
+                              Command="{Binding ToggleExpandedCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding ExpandChevron}"
+                                     FontSize="10.5"
+                                     Foreground="{StaticResource TextMuted}"
+                                     VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding HeaderTitle}"
+                                     FontSize="{StaticResource FontSizeXs}"
+                                     FontWeight="SemiBold"
+                                     Foreground="{StaticResource TextDim}"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center" />
+                          <TextBlock Text="&#9679;"
+                                     IsVisible="{Binding HasNeedsYou}"
+                                     FontSize="8.5"
+                                     Foreground="{StaticResource AccentNeedsYou}"
+                                     VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding CountText}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource TextMuted}"
+                                     VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Grid.Column="1"
+                              Classes="row-menu-btn"
+                              Content="&#8943;"
+                              VerticalAlignment="Center">
+                        <Button.Flyout>
+                          <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuItem Header="Rename group" Click="GroupMenuRename_Click" />
+                            <Separator />
+                            <MenuItem Header="Delete group" Classes="danger" Click="GroupMenuDelete_Click" />
+                          </MenuFlyout>
+                        </Button.Flyout>
+                      </Button>
+                    </Grid>
+                    <StackPanel IsVisible="{Binding IsExpanded}" Spacing="2">
+                      <ItemsControl ItemsSource="{Binding Agents}"
+                                    ItemTemplate="{StaticResource SidebarAgentTemplate}" />
+                      <TextBlock Text="empty"
+                                 Classes="group-empty-hint"
+                                 IsVisible="{Binding IsEmpty}" />
+                    </StackPanel>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Button Classes="flat-action"
+                    Margin="12,0,12,0"
+                    HorizontalAlignment="Left"
+                    Click="NewGroupButton_Click">
+              <TextBlock Text="+ new group"
+                         FontSize="11.5"
+                         Foreground="{StaticResource TextMuted}" />
+            </Button>
           </StackPanel>
           </ScrollViewer>
           <Border Grid.Row="1"
@@ -589,7 +660,6 @@
 
             <Border Grid.Row="2"
                     DataContext="{Binding SelectedAgent}"
-                    IsVisible="{Binding IsWorking}"
                     Classes="working-indicator">
               <StackPanel Orientation="Horizontal"
                           Spacing="10"
@@ -598,10 +668,12 @@
                           VerticalAlignment="Center">
                 <ctrl:WorkingMascot IsActive="{Binding IsWorking}" />
                 <TextBlock Text="working"
+                           IsVisible="{Binding IsWorking}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextDim}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="esc to interrupt"
+                           IsVisible="{Binding IsWorking}"
                            FontSize="11"
                            Foreground="{StaticResource TextMuted}"
                            VerticalAlignment="Center"
@@ -716,7 +788,6 @@
 
             <Border Grid.Row="2"
                     DataContext="{Binding SelectedSubagent}"
-                    IsVisible="{Binding IsWorking}"
                     Classes="working-indicator">
               <StackPanel Orientation="Horizontal"
                           Spacing="10"
@@ -725,6 +796,7 @@
                           VerticalAlignment="Center">
                 <ctrl:WorkingMascot IsActive="{Binding IsWorking}" />
                 <TextBlock Text="working"
+                           IsVisible="{Binding IsWorking}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextDim}"
                            VerticalAlignment="Center" />
@@ -1617,6 +1689,50 @@
               <TextBlock Text="[n] cancel" Foreground="{StaticResource TextDim}" />
             </Button>
           </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsGroupModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Width="400"
+              Padding="22"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              PointerPressed="ModalCard_PointerPressed">
+        <StackPanel Spacing="14">
+          <TextBlock Text="{Binding GroupModalTitle}"
+                     FontSize="{StaticResource FontSizeMd}"
+                     FontWeight="Medium"
+                     Foreground="{StaticResource TextPrimary}" />
+          <StackPanel Spacing="6">
+            <TextBlock Text="name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <TextBox x:Name="GroupModalNameInput"
+                     Text="{Binding GroupModalName, Mode=TwoWay}"
+                     PlaceholderText="e.g. backend, urgent, personal"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,8" />
+          </StackPanel>
+          <TextBlock Text="{Binding GroupModalError}"
+                     IsVisible="{Binding GroupModalError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Foreground="{StaticResource AccentNeedsYou}"
+                     TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="flat-action"
+                    Command="{Binding SubmitGroupModalCommand}">
+              <TextBlock Text="save" Foreground="{StaticResource TextPrimary}" />
+            </Button>
+            <Button Classes="flat-action"
+                    Command="{Binding CloseGroupModalCommand}">
+              <TextBlock Text="cancel" Foreground="{StaticResource TextDim}" />
+            </Button>
+          </StackPanel>
+          <TextBlock Text="enter to save · esc to cancel"
+                     FontSize="11.5"
+                     Foreground="{StaticResource TextMuted}" />
         </StackPanel>
       </Border>
     </Border>

@@ -12,6 +12,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ClaudeSessionCatalog _catalog;
     private readonly AppConfig _config;
     private readonly List<AgentViewModel> _allAgents = [];
+    private readonly List<string> _groupNames = [];
+    private readonly Dictionary<string, AgentGroupViewModel> _groupVmsByName = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private List<SlashCommandInfo> _liveSlashCommands = [];
     private List<SlashCommandInfo> _userSkills = [];
@@ -26,6 +28,8 @@ public sealed partial class MainViewModel : ObservableObject
     private int _inputCaretIndex;
     private bool _hasExternalCaretSync;
     private MentionSpan? _activeMentionSpan;
+    private string? _renamingGroupName;
+    private AgentViewModel? _pendingGroupAssignAgent;
     private string? _claudePath;
     private Task _pendingSaveTask = Task.CompletedTask;
     private AgentViewModel? _editingAgent;
@@ -65,6 +69,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<AgentViewModel> NeedsYouAgents { get; } = [];
     public ObservableCollection<AgentViewModel> WorkingAgents { get; } = [];
     public ObservableCollection<AgentViewModel> DoneAgents { get; } = [];
+    public ObservableCollection<AgentGroupViewModel> CustomGroups { get; } = [];
     public ObservableCollection<SlashCommandInfo> FilteredSlashCommands { get; } = [];
     public ObservableCollection<FileMentionItem> FilteredFileMentions { get; } = [];
     public ObservableCollection<CommandPaletteItem> FilteredPaletteItems { get; } = [];
@@ -114,6 +119,18 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private string? _newAgentError;
+
+    [ObservableProperty]
+    private bool _isGroupModalOpen;
+
+    [ObservableProperty]
+    private string _groupModalTitle = "new group";
+
+    [ObservableProperty]
+    private string _groupModalName = string.Empty;
+
+    [ObservableProperty]
+    private string? _groupModalError;
 
     [ObservableProperty]
     private bool _isEditAgentOpen;
@@ -179,6 +196,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasNeedsYou => NeedsYouAgents.Count > 0;
     public bool HasWorking => WorkingAgents.Count > 0;
     public bool HasDone => DoneAgents.Count > 0;
+    public bool HasCustomGroups => CustomGroups.Count > 0;
     public bool HasAnyAgents => _allAgents.Count > 0;
     public bool HasActiveSelection => SelectedAgent is not null || SelectedSubagent is not null;
     public bool IsViewingSubagent => SelectedSubagent is not null;
@@ -203,6 +221,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? FocusInputRequested;
     public event Action<bool>? ScrollToBottomRequested;
     public event Action? OpenModelSwitcherRequested;
+    public event Action? FocusGroupModalRequested;
 
     partial void OnInputTextChanged(string value)
     {
@@ -368,6 +387,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
         ShellsModalAgent = target;
 
         var pick = task
@@ -608,6 +628,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
         NewAgentError = null;
         NewAgentName = string.Empty;
         NewAgentDescription = string.Empty;
@@ -700,6 +721,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
         _editingAgent = agent;
         EditAgentName = agent.Name;
         EditAgentDescription = agent.Description ?? string.Empty;
@@ -766,6 +788,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
+        IsGroupModalOpen = false;
         SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
         SettingsEnableChrome = EnableChrome;
@@ -813,6 +836,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
         IsSessionsManagerOpen = true;
         await SessionsManager.LoadAsync(GetOpenSessionIds());
     }
@@ -928,6 +952,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
         PaletteQuery = string.Empty;
         RebuildPaletteItems();
         IsPaletteOpen = true;
@@ -972,6 +997,13 @@ public sealed partial class MainViewModel : ObservableObject
         for (var p = target.ParentAgent; p is not null; p = p.ParentAgent)
         {
             p.IsForksExpanded = true;
+        }
+
+        var root = FindRootAgent(target);
+        if (!string.IsNullOrWhiteSpace(root.Record.GroupName) &&
+            _groupVmsByName.TryGetValue(root.Record.GroupName, out var groupVm))
+        {
+            groupVm.IsExpanded = true;
         }
 
         SelectAgent(target);
@@ -1027,9 +1059,32 @@ public sealed partial class MainViewModel : ObservableObject
     private List<object> GetVisibleSidebarNodes()
     {
         var nodes = new List<object>();
-        foreach (var root in GetRootAgentsOrdered())
+        foreach (var root in NeedsYouAgents)
         {
             AppendVisibleNodes(root, nodes);
+        }
+
+        foreach (var root in WorkingAgents)
+        {
+            AppendVisibleNodes(root, nodes);
+        }
+
+        foreach (var root in DoneAgents)
+        {
+            AppendVisibleNodes(root, nodes);
+        }
+
+        foreach (var group in CustomGroups)
+        {
+            if (!group.IsExpanded)
+            {
+                continue;
+            }
+
+            foreach (var root in group.Agents)
+            {
+                AppendVisibleNodes(root, nodes);
+            }
         }
 
         return nodes;
@@ -1267,8 +1322,257 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsGroupModalOpen = false;
         PendingDeleteAgent = agent;
         IsDeleteAgentConfirmOpen = true;
+    }
+
+    [RelayCommand]
+    public void OpenNewGroupModal()
+    {
+        CloseOtherModalsForGroup();
+        _renamingGroupName = null;
+        _pendingGroupAssignAgent = null;
+        GroupModalTitle = "new group";
+        GroupModalName = string.Empty;
+        GroupModalError = null;
+        IsGroupModalOpen = true;
+        FocusGroupModalRequested?.Invoke();
+    }
+
+    public void OpenNewGroupModalForAgent(AgentViewModel agent)
+    {
+        CloseOtherModalsForGroup();
+        _renamingGroupName = null;
+        _pendingGroupAssignAgent = agent;
+        GroupModalTitle = $"new group for {agent.Name}";
+        GroupModalName = string.Empty;
+        GroupModalError = null;
+        IsGroupModalOpen = true;
+        FocusGroupModalRequested?.Invoke();
+    }
+
+    public void OpenRenameGroupModal(AgentGroupViewModel group)
+    {
+        CloseOtherModalsForGroup();
+        _renamingGroupName = group.Name;
+        _pendingGroupAssignAgent = null;
+        GroupModalTitle = "rename group";
+        GroupModalName = group.Name;
+        GroupModalError = null;
+        IsGroupModalOpen = true;
+        FocusGroupModalRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    public void CloseGroupModal()
+    {
+        IsGroupModalOpen = false;
+        GroupModalError = null;
+        _renamingGroupName = null;
+        _pendingGroupAssignAgent = null;
+    }
+
+    [RelayCommand]
+    public void SubmitGroupModal()
+    {
+        var trimmed = GroupModalName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            GroupModalError = "Enter a group name.";
+            return;
+        }
+
+        if (_renamingGroupName is not null)
+        {
+            if (!RenameGroup(_renamingGroupName, trimmed))
+            {
+                GroupModalError = "A group with that name already exists.";
+                return;
+            }
+        }
+        else
+        {
+            CreateGroup(trimmed, _pendingGroupAssignAgent);
+        }
+
+        CloseGroupModal();
+    }
+
+    public bool CreateGroup(string name, AgentViewModel? assignAgent = null)
+    {
+        var trimmed = name.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return false;
+        }
+
+        var canonical = EnsureGroupExists(trimmed, saveConfig: true);
+        if (assignAgent is not null)
+        {
+            var root = FindRootAgent(assignAgent);
+            root.Record.GroupName = canonical;
+            if (_groupVmsByName.TryGetValue(canonical, out var groupVm))
+            {
+                groupVm.IsExpanded = true;
+            }
+
+            SaveAgents();
+        }
+
+        RefreshGroups();
+        return true;
+    }
+
+    public bool RenameGroup(string oldName, string newName)
+    {
+        var trimmedNew = newName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedNew))
+        {
+            return false;
+        }
+
+        var oldIdx = _groupNames.FindIndex(g => string.Equals(g, oldName, StringComparison.OrdinalIgnoreCase));
+        if (oldIdx < 0)
+        {
+            return false;
+        }
+
+        var conflictIdx = _groupNames.FindIndex(g => string.Equals(g, trimmedNew, StringComparison.OrdinalIgnoreCase));
+        if (conflictIdx >= 0 && conflictIdx != oldIdx)
+        {
+            return false;
+        }
+
+        var actualOld = _groupNames[oldIdx];
+        _groupNames[oldIdx] = trimmedNew;
+        if (_groupVmsByName.Remove(actualOld, out var vm))
+        {
+            vm.Name = trimmedNew;
+            _groupVmsByName[trimmedNew] = vm;
+        }
+
+        foreach (var agent in _allAgents)
+        {
+            if (!string.IsNullOrWhiteSpace(agent.Record.GroupName) &&
+                string.Equals(agent.Record.GroupName, actualOld, StringComparison.OrdinalIgnoreCase))
+            {
+                agent.Record.GroupName = trimmedNew;
+            }
+        }
+
+        PersistGroupsConfig();
+        SaveAgents();
+        RefreshGroups();
+        return true;
+    }
+
+    public void DeleteGroup(string groupName)
+    {
+        var idx = _groupNames.FindIndex(g => string.Equals(g, groupName, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            _groupNames.RemoveAt(idx);
+        }
+
+        _groupVmsByName.Remove(groupName);
+        var changedAgents = false;
+        foreach (var agent in _allAgents)
+        {
+            if (!string.IsNullOrWhiteSpace(agent.Record.GroupName) &&
+                string.Equals(agent.Record.GroupName, groupName, StringComparison.OrdinalIgnoreCase))
+            {
+                agent.Record.GroupName = null;
+                changedAgents = true;
+            }
+        }
+
+        PersistGroupsConfig();
+        if (changedAgents)
+        {
+            SaveAgents();
+        }
+
+        RefreshGroups();
+    }
+
+    public void MoveAgentToGroup(AgentViewModel agent, string? groupName)
+    {
+        var root = FindRootAgent(agent);
+        if (string.IsNullOrWhiteSpace(groupName))
+        {
+            root.Record.GroupName = null;
+        }
+        else
+        {
+            var canonical = EnsureGroupExists(groupName.Trim(), saveConfig: true);
+            root.Record.GroupName = canonical;
+            if (_groupVmsByName.TryGetValue(canonical, out var groupVm))
+            {
+                groupVm.IsExpanded = true;
+            }
+        }
+
+        RefreshGroups();
+        SaveAgents();
+    }
+
+    public string? GetAgentGroupName(AgentViewModel agent)
+    {
+        return FindRootAgent(agent).Record.GroupName;
+    }
+
+    private void CloseOtherModalsForGroup()
+    {
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
+        IsSessionsManagerOpen = false;
+    }
+
+    private string EnsureGroupExists(string name, bool saveConfig)
+    {
+        foreach (var existing in _groupNames)
+        {
+            if (string.Equals(existing, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return existing;
+            }
+        }
+
+        _groupNames.Add(name);
+        if (!_groupVmsByName.ContainsKey(name))
+        {
+            _groupVmsByName[name] = new AgentGroupViewModel(name);
+        }
+
+        if (saveConfig)
+        {
+            PersistGroupsConfig();
+        }
+
+        return name;
+    }
+
+    private void PersistGroupsConfig()
+    {
+        _config.Groups = _groupNames.Count == 0 ? null : _groupNames.ToList();
+        _store.SaveConfig(_config);
+    }
+
+    private static AgentViewModel FindRootAgent(AgentViewModel agent)
+    {
+        var current = agent;
+        var steps = 0;
+        while (current.ParentAgent is not null && steps++ < 32)
+        {
+            current = current.ParentAgent;
+        }
+
+        return current;
     }
 
     [RelayCommand]
@@ -1352,9 +1656,25 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void LoadPersistedAgents()
     {
+        if (_config.Groups is not null)
+        {
+            foreach (var group in _config.Groups)
+            {
+                if (!string.IsNullOrWhiteSpace(group))
+                {
+                    EnsureGroupExists(group.Trim(), saveConfig: false);
+                }
+            }
+        }
+
         var records = _store.LoadAgents();
         foreach (var record in records)
         {
+            if (!string.IsNullOrWhiteSpace(record.GroupName))
+            {
+                record.GroupName = EnsureGroupExists(record.GroupName.Trim(), saveConfig: false);
+            }
+
             var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
             vm.LoadTranscriptFromDisk();
             _allAgents.Add(vm);
@@ -1386,6 +1706,7 @@ public sealed partial class MainViewModel : ObservableObject
                 WorktreePath = a.Record.WorktreePath,
                 PermissionMode = a.Record.PermissionMode,
                 Model = a.Record.Model,
+                GroupName = a.Record.GroupName,
                 Environment = a.Record.Environment is { Count: > 0 }
                     ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
                     : null,
@@ -1476,20 +1797,61 @@ public sealed partial class MainViewModel : ObservableObject
 
         SyncCollection(
             NeedsYouAgents,
-            _allAgents.Where(a => a.ParentAgent is null && a.Status == AgentStatus.NeedsYou)
+            _allAgents.Where(a => a.ParentAgent is null &&
+                                  string.IsNullOrWhiteSpace(a.Record.GroupName) &&
+                                  a.Status == AgentStatus.NeedsYou)
                 .OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
         SyncCollection(
             WorkingAgents,
-            _allAgents.Where(a => a.ParentAgent is null && a.Status == AgentStatus.Working)
+            _allAgents.Where(a => a.ParentAgent is null &&
+                                  string.IsNullOrWhiteSpace(a.Record.GroupName) &&
+                                  a.Status == AgentStatus.Working)
                 .OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
         SyncCollection(
             DoneAgents,
-            _allAgents.Where(a => a.ParentAgent is null && a.Status == AgentStatus.Done)
+            _allAgents.Where(a => a.ParentAgent is null &&
+                                  string.IsNullOrWhiteSpace(a.Record.GroupName) &&
+                                  a.Status == AgentStatus.Done)
                 .OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
+
+        var desiredGroups = new List<AgentGroupViewModel>(_groupNames.Count);
+        foreach (var groupName in _groupNames)
+        {
+            if (!_groupVmsByName.TryGetValue(groupName, out var groupVm))
+            {
+                groupVm = new AgentGroupViewModel(groupName);
+                _groupVmsByName[groupName] = groupVm;
+            }
+
+            var members = _allAgents
+                .Where(a => a.ParentAgent is null &&
+                            !string.IsNullOrWhiteSpace(a.Record.GroupName) &&
+                            string.Equals(a.Record.GroupName, groupName, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(a => a.Status switch
+                {
+                    AgentStatus.NeedsYou => 0,
+                    AgentStatus.Working => 1,
+                    _ => 2
+                })
+                .ThenByDescending(a => a.Record.UpdatedAtUtc)
+                .ToList();
+
+            SyncCollection(groupVm.Agents, members);
+            if (members.Any(m => m.Status == AgentStatus.NeedsYou))
+            {
+                groupVm.IsExpanded = true;
+            }
+
+            groupVm.NotifySummaryChanged();
+            desiredGroups.Add(groupVm);
+        }
+
+        SyncGroupCollection(CustomGroups, desiredGroups);
 
         OnPropertyChanged(nameof(HasNeedsYou));
         OnPropertyChanged(nameof(HasWorking));
         OnPropertyChanged(nameof(HasDone));
+        OnPropertyChanged(nameof(HasCustomGroups));
         OnPropertyChanged(nameof(HasAnyAgents));
     }
 
@@ -1499,7 +1861,42 @@ public sealed partial class MainViewModel : ObservableObject
         roots.AddRange(NeedsYouAgents);
         roots.AddRange(WorkingAgents);
         roots.AddRange(DoneAgents);
+        foreach (var group in CustomGroups)
+        {
+            roots.AddRange(group.Agents);
+        }
+
         return roots;
+    }
+
+    private static void SyncGroupCollection(ObservableCollection<AgentGroupViewModel> target, List<AgentGroupViewModel> desired)
+    {
+        if (target.Count == desired.Count && target.SequenceEqual(desired))
+        {
+            return;
+        }
+
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(target[i]))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var item = desired[i];
+            var currentIndex = target.IndexOf(item);
+            if (currentIndex < 0)
+            {
+                target.Insert(i, item);
+            }
+            else if (currentIndex != i)
+            {
+                target.Move(currentIndex, i);
+            }
+        }
     }
 
     private List<AgentViewModel> GetFlatAgents()
@@ -1808,6 +2205,7 @@ public sealed partial class MainViewModel : ObservableObject
         var all = new List<CommandPaletteItem>
         {
             new("New Agent", Keybinds.GetDisplayShortcut(AppAction.NewAgent), "create spawn start", OpenNewAgent),
+            new("New Group", string.Empty, "group folder organize chats create", OpenNewGroupModal),
             new("Manage All Sessions", Keybinds.GetDisplayShortcut(AppAction.OpenSessionsManager), "sessions list archive delete rename browse", () => _ = OpenSessionsManagerAsync()),
             new("Edit Agent Name & Description", Keybinds.GetDisplayShortcut(AppAction.EditAgentDetails), "rename description details", OpenEditAgent),
             new("Jump to Next Needs You", Keybinds.GetDisplayShortcut(AppAction.JumpNextNeedsYou), "next attention permission", JumpToNextNeedsYou),

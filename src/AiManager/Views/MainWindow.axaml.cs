@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.FocusInputRequested -= OnFocusInputRequested;
             _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
             _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
+            _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _subscribedViewModel = null;
         }
@@ -54,6 +55,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusInputRequested += OnFocusInputRequested;
         _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
         _subscribedViewModel.OpenModelSwitcherRequested += OnOpenModelSwitcherRequested;
+        _subscribedViewModel.FocusGroupModalRequested += OnFocusGroupModalRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
@@ -69,6 +71,15 @@ public sealed partial class MainWindow : Window
     private void OnOpenModelSwitcherRequested()
     {
         Dispatcher.UIThread.Post(ShowModelSwitcherFlyout, DispatcherPriority.Background);
+    }
+
+    private void OnFocusGroupModalRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            GroupModalNameInput.Focus();
+            GroupModalNameInput.SelectAll();
+        }, DispatcherPriority.Background);
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
@@ -317,6 +328,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsGroupModalOpen)
+        {
+            if (e.Key == Key.Enter && !shift)
+            {
+                vm.SubmitGroupModal();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (vm.IsShellsModalOpen)
         {
             var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
@@ -520,6 +542,12 @@ public sealed partial class MainWindow : Window
         if (vm.IsDeleteAgentConfirmOpen)
         {
             vm.CancelDeleteAgent();
+            return true;
+        }
+
+        if (vm.IsGroupModalOpen)
+        {
+            vm.CloseGroupModal();
             return true;
         }
 
@@ -1068,6 +1096,86 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void AgentMenuFlyout_Opening(object? sender, EventArgs e)
+    {
+        if (sender is not MenuFlyout flyout || ViewModel is null)
+        {
+            return;
+        }
+
+        var agent = flyout.Target?.DataContext as AgentViewModel;
+        if (agent is null)
+        {
+            return;
+        }
+
+        var moveMenu = flyout.Items
+            .OfType<MenuItem>()
+            .FirstOrDefault(m => string.Equals(m.Tag as string, "move-to-group", StringComparison.Ordinal));
+        if (moveMenu is null)
+        {
+            return;
+        }
+
+        moveMenu.Items.Clear();
+        var currentGroup = ViewModel.GetAgentGroupName(agent);
+
+        foreach (var group in ViewModel.CustomGroups)
+        {
+            var groupName = group.Name;
+            var isCurrent = !string.IsNullOrWhiteSpace(currentGroup) &&
+                            string.Equals(currentGroup, groupName, StringComparison.OrdinalIgnoreCase);
+            var item = new MenuItem
+            {
+                Header = isCurrent ? $"\u2713 {groupName}" : $"  {groupName}"
+            };
+            item.Click += (_, _) => ViewModel.MoveAgentToGroup(agent, groupName);
+            moveMenu.Items.Add(item);
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentGroup))
+        {
+            if (moveMenu.Items.Count > 0)
+            {
+                moveMenu.Items.Add(new Separator());
+            }
+
+            var removeItem = new MenuItem { Header = "Remove from group" };
+            removeItem.Click += (_, _) => ViewModel.MoveAgentToGroup(agent, null);
+            moveMenu.Items.Add(removeItem);
+        }
+
+        if (moveMenu.Items.Count > 0)
+        {
+            moveMenu.Items.Add(new Separator());
+        }
+
+        var createItem = new MenuItem { Header = "+ New group..." };
+        createItem.Click += (_, _) => ViewModel.OpenNewGroupModalForAgent(agent);
+        moveMenu.Items.Add(createItem);
+    }
+
+    private void NewGroupButton_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.OpenNewGroupModal();
+    }
+
+    private void GroupMenuRename_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentGroupViewModel group } && ViewModel is not null)
+        {
+            ViewModel.OpenRenameGroupModal(group);
+        }
+    }
+
+    private void GroupMenuDelete_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentGroupViewModel group } && ViewModel is not null)
+        {
+            ViewModel.DeleteGroup(group.Name);
+        }
+    }
+
     private void AgentMenuFork_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
@@ -1278,6 +1386,7 @@ public sealed partial class MainWindow : Window
         ViewModel.ClosePalette();
         ViewModel.CloseShellsModal();
         ViewModel.CancelDeleteAgent();
+        ViewModel.CloseGroupModal();
     }
 
     private void SidebarSessions_PointerPressed(object? sender, PointerPressedEventArgs e)

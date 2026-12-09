@@ -10,4 +10,5 @@ public sealed class AppConfig
     public string? PermissionMode { get; set; }
     public Dictionary<string, string>? Environment { get; set; }
     public Dictionary<string, string>? Keybindings { get; set; }
+    public List<string>? Groups { get; set; }
 }
