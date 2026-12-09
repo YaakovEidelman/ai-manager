@@ -1025,6 +1025,31 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ShellTabDelete_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: BackgroundTaskViewModel task })
+        {
+            ViewModel?.DismissBackgroundTask(task);
+        }
+    }
+
+    private void ClearCompletedShells_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AgentViewModel agent })
+        {
+            ViewModel?.ClearCompletedShellTasks(agent);
+        }
+        else
+        {
+            ViewModel?.ClearCompletedShellTasks();
+        }
+    }
+
+    private void ClearCompletedShellsModal_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ClearCompletedShellTasks();
+    }
+
     private void JumpToForkParent_Click(object? sender, RoutedEventArgs e)
     {
         ViewModel?.JumpToForkParent();
@@ -1347,6 +1372,14 @@ public sealed partial class MainWindow : Window
     private void SubagentMenuDismiss_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is MenuItem { DataContext: SubagentViewModel sub } && ViewModel is not null)
+        {
+            ViewModel.DismissSubagent(sub);
+        }
+    }
+
+    private void SubagentDelete_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: SubagentViewModel sub } && ViewModel is not null)
         {
             ViewModel.DismissSubagent(sub);
         }

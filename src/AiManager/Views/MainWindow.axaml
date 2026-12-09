@@ -94,6 +94,7 @@
               <DataTemplate x:DataType="vm:SubagentViewModel">
                 <Border Classes="subagent-row"
                         Classes.selected="{Binding IsSelected}"
+                        Classes.done="{Binding IsDone}"
                         Margin="{Binding IndentMargin}"
                         PointerPressed="SubagentRow_PointerPressed">
                   <Grid ColumnDefinitions="16,*,Auto">
@@ -102,21 +103,19 @@
                                FontSize="11"
                                Foreground="{StaticResource AccentNeedsYou}"
                                IsVisible="{Binding IsNeedsYou}"
-                               VerticalAlignment="Top"
-                               Margin="0,1,0,0" />
+                               VerticalAlignment="Center" />
                     <TextBlock Grid.Column="0"
                                Text="{Binding StatusSymbol}"
                                FontSize="11"
                                Foreground="{StaticResource TextDim}"
                                IsVisible="{Binding !IsNeedsYou}"
-                               VerticalAlignment="Top"
-                               Margin="0,1,0,0" />
-                    <StackPanel Grid.Column="1" Spacing="1">
-                      <TextBlock Text="{Binding Name}"
-                                 FontSize="{StaticResource FontSizeSm}"
-                                 Foreground="{StaticResource TextPrimary}"
+                               VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                      <TextBlock Classes="subagent-name"
+                                 Text="{Binding Name}"
                                  TextTrimming="CharacterEllipsis" />
                       <TextBlock Text="{Binding SubagentType}"
+                                 IsVisible="{Binding !IsDone}"
                                  FontSize="10.5"
                                  Foreground="{StaticResource TextMuted}"
                                  TextTrimming="CharacterEllipsis" />
@@ -124,6 +123,7 @@
                     <Button Grid.Column="2"
                             Classes="row-menu-btn"
                             Content="&#8943;"
+                            IsVisible="{Binding !IsDone}"
                             VerticalAlignment="Center">
                       <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
@@ -133,6 +133,13 @@
                         </MenuFlyout>
                       </Button.Flyout>
                     </Button>
+                    <Button Grid.Column="2"
+                            Classes="row-delete-btn"
+                            Content="&#215;"
+                            IsVisible="{Binding IsDone}"
+                            ToolTip.Tip="delete subagent"
+                            VerticalAlignment="Center"
+                            Click="SubagentDelete_Click" />
                   </Grid>
                 </Border>
               </DataTemplate>
@@ -285,6 +292,7 @@
               <DataTemplate x:DataType="vm:SubagentViewModel">
                 <Border Classes="subagent-row"
                         Classes.selected="{Binding IsSelected}"
+                        Classes.done="{Binding IsDone}"
                         Margin="{Binding IndentMargin}"
                         PointerPressed="SubagentRow_PointerPressed">
                   <Grid ColumnDefinitions="16,*,Auto">
@@ -293,21 +301,19 @@
                                FontSize="11"
                                Foreground="{StaticResource AccentNeedsYou}"
                                IsVisible="{Binding IsNeedsYou}"
-                               VerticalAlignment="Top"
-                               Margin="0,1,0,0" />
+                               VerticalAlignment="Center" />
                     <TextBlock Grid.Column="0"
                                Text="{Binding StatusSymbol}"
                                FontSize="11"
                                Foreground="{StaticResource TextDim}"
                                IsVisible="{Binding !IsNeedsYou}"
-                               VerticalAlignment="Top"
-                               Margin="0,1,0,0" />
-                    <StackPanel Grid.Column="1" Spacing="1">
-                      <TextBlock Text="{Binding Name}"
-                                 FontSize="{StaticResource FontSizeSm}"
-                                 Foreground="{StaticResource TextPrimary}"
+                               VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                      <TextBlock Classes="subagent-name"
+                                 Text="{Binding Name}"
                                  TextTrimming="CharacterEllipsis" />
                       <TextBlock Text="{Binding SubagentType}"
+                                 IsVisible="{Binding !IsDone}"
                                  FontSize="10.5"
                                  Foreground="{StaticResource TextMuted}"
                                  TextTrimming="CharacterEllipsis" />
@@ -315,6 +321,7 @@
                     <Button Grid.Column="2"
                             Classes="row-menu-btn"
                             Content="&#8943;"
+                            IsVisible="{Binding !IsDone}"
                             VerticalAlignment="Center">
                       <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
@@ -324,6 +331,13 @@
                         </MenuFlyout>
                       </Button.Flyout>
                     </Button>
+                    <Button Grid.Column="2"
+                            Classes="row-delete-btn"
+                            Content="&#215;"
+                            IsVisible="{Binding IsDone}"
+                            ToolTip.Tip="delete subagent"
+                            VerticalAlignment="Center"
+                            Click="SubagentDelete_Click" />
                   </Grid>
                 </Border>
               </DataTemplate>
@@ -1057,7 +1071,8 @@
                          PlaceholderText="message claude... (/ commands, @ files, enter to send/queue, ctrl+enter send now)"
                          FontSize="{StaticResource FontSizeBody}"
                          Padding="14,11"
-                         AcceptsReturn="False"
+                         AcceptsReturn="True"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
                          TextWrapping="Wrap"
                          MaxHeight="160" />
                 <Button Grid.Column="1"
@@ -1131,20 +1146,27 @@
                           Command="{Binding RequestCompactCommand}">
                     <TextBlock Text="compact" FontSize="11.5" Foreground="{StaticResource AccentNeedsYou}" />
                   </Button>
-                  <Button Classes="flat-action"
-                          IsVisible="{Binding HasBackgroundTasks}"
-                          Click="OpenShellsModal_Click">
-                    <Grid>
-                      <TextBlock Text="{Binding TasksBadgeText}"
-                                 IsVisible="{Binding HasRunningTasks}"
-                                 FontSize="11.5"
-                                 Foreground="{StaticResource AccentNeedsYou}" />
-                      <TextBlock Text="{Binding TasksBadgeText}"
-                                 IsVisible="{Binding !HasRunningTasks}"
-                                 FontSize="11.5"
-                                 Foreground="{StaticResource TextDim}" />
-                    </Grid>
-                  </Button>
+                  <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasBackgroundTasks}" VerticalAlignment="Center">
+                    <Button Classes="flat-action"
+                            Click="OpenShellsModal_Click">
+                      <Grid>
+                        <TextBlock Text="{Binding TasksBadgeText}"
+                                   IsVisible="{Binding HasRunningTasks}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource AccentNeedsYou}" />
+                        <TextBlock Text="{Binding TasksBadgeText}"
+                                   IsVisible="{Binding !HasRunningTasks}"
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextMuted}" />
+                      </Grid>
+                    </Button>
+                    <Button Classes="row-delete-btn"
+                            Content="&#215;"
+                            IsVisible="{Binding HasCompletedBackgroundTasks}"
+                            ToolTip.Tip="delete finished shells"
+                            VerticalAlignment="Center"
+                            Click="ClearCompletedShells_Click" />
+                  </StackPanel>
                 </StackPanel>
               </Grid>
             </StackPanel>
@@ -1551,7 +1573,7 @@
                      PlaceholderText="what should this agent do?"
                      FontSize="{StaticResource FontSizeBase}"
                      Padding="10,8"
-                     AcceptsReturn="False"
+                     AcceptsReturn="True"
                      TextWrapping="Wrap"
                      MaxHeight="120" />
           </StackPanel>
@@ -1651,7 +1673,7 @@
                      PlaceholderText="optional short description"
                      FontSize="{StaticResource FontSizeBase}"
                      Padding="10,8"
-                     AcceptsReturn="False"
+                     AcceptsReturn="True"
                      TextWrapping="Wrap"
                      MaxHeight="100" />
           </StackPanel>
@@ -1851,29 +1873,44 @@
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:BackgroundTaskViewModel">
-                      <Button Classes="shell-tab"
-                              Classes.active="{Binding IsSelected}"
-                              Click="ShellTab_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="7">
-                          <TextBlock Text="{Binding StatusSymbol}"
-                                     FontSize="11.5"
-                                     Foreground="{StaticResource AccentNeedsYou}"
-                                     IsVisible="{Binding IsRunning}"
-                                     VerticalAlignment="Center" />
-                          <TextBlock Text="{Binding StatusSymbol}"
-                                     FontSize="11.5"
-                                     Foreground="{StaticResource TextDim}"
-                                     IsVisible="{Binding !IsRunning}"
-                                     VerticalAlignment="Center" />
-                          <Border Classes="tag-pill" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Foreground="{StaticResource TextDim}" />
-                          </Border>
-                          <TextBlock Text="{Binding TabTitle}"
-                                     FontSize="{StaticResource FontSizeSm}"
-                                     Foreground="{StaticResource TextPrimary}"
-                                     VerticalAlignment="Center" />
-                        </StackPanel>
-                      </Button>
+                      <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="shell-tab"
+                                Classes.active="{Binding IsSelected}"
+                                Classes.done="{Binding !IsRunning}"
+                                Click="ShellTab_Click">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding StatusSymbol}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource AccentNeedsYou}"
+                                       IsVisible="{Binding IsRunning}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding StatusSymbol}"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TextMuted}"
+                                       IsVisible="{Binding !IsRunning}"
+                                       VerticalAlignment="Center" />
+                            <Border Classes="tag-pill" IsVisible="{Binding IsRunning}" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Foreground="{StaticResource TextDim}" />
+                            </Border>
+                            <TextBlock Text="{Binding TabTitle}"
+                                       IsVisible="{Binding IsRunning}"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       Foreground="{StaticResource TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding TabTitle}"
+                                       IsVisible="{Binding !IsRunning}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="row-delete-btn"
+                                Content="&#215;"
+                                IsVisible="{Binding !IsRunning}"
+                                ToolTip.Tip="delete finished shell"
+                                VerticalAlignment="Center"
+                                Click="ShellTabDelete_Click" />
+                      </StackPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -1885,6 +1922,11 @@
                         IsVisible="{Binding IsRunning}"
                         Command="{Binding StopCommand}">
                   <TextBlock Text="stop" Foreground="{StaticResource AccentNeedsYou}" />
+                </Button>
+                <Button Classes="flat-action"
+                        IsVisible="{Binding ShellsModalAgent.HasCompletedBackgroundTasks, FallbackValue=False, TargetNullValue=False}"
+                        Click="ClearCompletedShellsModal_Click">
+                  <TextBlock Text="clear done" Foreground="{StaticResource TextDim}" />
                 </Button>
                 <Button Classes="flat-action"
                         Command="{Binding RefreshSelectedShellOutputCommand}">

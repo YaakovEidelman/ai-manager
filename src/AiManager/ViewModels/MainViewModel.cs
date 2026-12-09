@@ -470,6 +470,73 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedShellTask?.RefreshOutput();
     }
 
+    public void DismissBackgroundTask(BackgroundTaskViewModel task)
+    {
+        AgentViewModel? owner = null;
+        if (ShellsModalAgent is not null && ShellsModalAgent.BackgroundTasks.Contains(task))
+        {
+            owner = ShellsModalAgent;
+        }
+        else
+        {
+            foreach (var agent in _allAgents)
+            {
+                if (agent.BackgroundTasks.Contains(task))
+                {
+                    owner = agent;
+                    break;
+                }
+            }
+        }
+
+        if (owner is null || !owner.RemoveBackgroundTask(task))
+        {
+            return;
+        }
+
+        SyncShellsModalSelectionAfterRemoval(owner, task);
+    }
+
+    [RelayCommand]
+    public void ClearCompletedShellTasks(AgentViewModel? agent = null)
+    {
+        var target = agent ?? ShellsModalAgent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        if (target.ClearCompletedBackgroundTasks() > 0)
+        {
+            SyncShellsModalSelectionAfterRemoval(target, null);
+        }
+    }
+
+    private void SyncShellsModalSelectionAfterRemoval(AgentViewModel owner, BackgroundTaskViewModel? removedTask)
+    {
+        if (!IsShellsModalOpen || !ReferenceEquals(ShellsModalAgent, owner))
+        {
+            return;
+        }
+
+        if (owner.BackgroundTasks.Count == 0)
+        {
+            SelectedShellTask = null;
+            CloseShellsModal();
+            return;
+        }
+
+        var needsReselect = removedTask is not null
+            ? ReferenceEquals(SelectedShellTask, removedTask)
+            : SelectedShellTask is null || !owner.BackgroundTasks.Contains(SelectedShellTask);
+
+        if (needsReselect)
+        {
+            var next = owner.BackgroundTasks.FirstOrDefault(t => t.IsRunning) ?? owner.BackgroundTasks[0];
+            SelectShellTask(next);
+        }
+    }
+
     private void HandleCompactRequested()
     {
         _ = CompactSelectedAsync();

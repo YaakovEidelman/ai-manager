@@ -189,6 +189,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public string PermissionModeLabel => FormatPermissionMode(PermissionMode);
     public bool HasSubagents => Subagents.Count > 0;
     public bool HasBackgroundTasks => BackgroundTasks.Count > 0;
+    public bool HasCompletedBackgroundTasks => BackgroundTasks.Any(t => !t.IsRunning);
     public bool HasUserMessageDots => UserMessageDots.Count > 0;
     public int RunningTasksCount => BackgroundTasks.Count(t => t.IsRunning);
     public bool HasRunningTasks => RunningTasksCount > 0;
@@ -216,7 +217,7 @@ public sealed partial class AgentViewModel : ObservableObject
             }
 
             var joined = string.Join(" \u00b7 ", parts);
-            return HasRunningTasks ? $"\u25d0 {joined}" : joined;
+            return HasRunningTasks ? $"\u25d0 {joined}" : $"\u2713 {joined} done";
         }
     }
     public string ExpandChevron => IsSubagentsExpanded ? "\u25be" : "\u25b8";
@@ -758,6 +759,37 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
+    public bool RemoveBackgroundTask(BackgroundTaskViewModel task)
+    {
+        if (!BackgroundTasks.Remove(task))
+        {
+            return false;
+        }
+
+        NotifyTasksChanged();
+        return true;
+    }
+
+    public int ClearCompletedBackgroundTasks()
+    {
+        var removed = 0;
+        for (var i = BackgroundTasks.Count - 1; i >= 0; i--)
+        {
+            if (!BackgroundTasks[i].IsRunning)
+            {
+                BackgroundTasks.RemoveAt(i);
+                removed++;
+            }
+        }
+
+        if (removed > 0)
+        {
+            NotifyTasksChanged();
+        }
+
+        return removed;
+    }
+
     public async Task SendMessageAsync(
         string text,
         string? claudePath,
@@ -1029,6 +1061,7 @@ public sealed partial class AgentViewModel : ObservableObject
         proc.Exited -= HandleProcessExited;
         await proc.StopAsync();
         await proc.DisposeAsync();
+        MarkActiveChildrenStopped();
         ResetRemoteControlState();
         OnPropertyChanged(nameof(IsProcessRunning));
     }
@@ -1413,6 +1446,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     if (finishedSub is not null && !finishedSub.IsBackground)
                     {
                         finishedSub.Status = AgentStatus.Done;
+                        NotifySubagentsSummaryChanged();
                     }
 
                     if (!string.IsNullOrWhiteSpace(toolResEv.BackgroundTaskId) ||
@@ -1658,6 +1692,7 @@ public sealed partial class AgentViewModel : ObservableObject
             }
 
             _process = null;
+            MarkActiveChildrenStopped();
             ResetRemoteControlState();
             OnPropertyChanged(nameof(IsProcessRunning));
             if (Status == AgentStatus.Working)
@@ -1800,9 +1835,43 @@ public sealed partial class AgentViewModel : ObservableObject
         return created;
     }
 
+    private void MarkActiveChildrenStopped()
+    {
+        var taskChanged = false;
+        foreach (var task in BackgroundTasks)
+        {
+            if (task.IsRunning)
+            {
+                task.Status = "stopped";
+                taskChanged = true;
+            }
+        }
+
+        if (taskChanged)
+        {
+            NotifyTasksChanged();
+        }
+
+        var subChanged = false;
+        foreach (var sub in Subagents)
+        {
+            if (sub.Status != AgentStatus.Done)
+            {
+                sub.Status = AgentStatus.Done;
+                subChanged = true;
+            }
+        }
+
+        if (subChanged)
+        {
+            NotifySubagentsSummaryChanged();
+        }
+    }
+
     private void NotifyTasksChanged()
     {
         OnPropertyChanged(nameof(HasBackgroundTasks));
+        OnPropertyChanged(nameof(HasCompletedBackgroundTasks));
         OnPropertyChanged(nameof(RunningTasksCount));
         OnPropertyChanged(nameof(HasRunningTasks));
         OnPropertyChanged(nameof(TasksBadgeText));
