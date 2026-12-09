@@ -22,8 +22,8 @@ public sealed class WorkingMascot : Control
 
     public WorkingMascot()
     {
-        Width = 112;
-        Height = 56;
+        Width = 352;
+        Height = 64;
         _timer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(33)
@@ -36,6 +36,8 @@ public sealed class WorkingMascot : Control
         get => GetValue(IsActiveProperty);
         set => SetValue(IsActiveProperty, value);
     }
+
+    public static (double BassX, double DrumsX, double GuitarX, double KeysX) BandStagePositions => (46.0, 114.0, 178.0, 282.0);
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -104,7 +106,7 @@ public sealed class WorkingMascot : Control
 
     public static (double Cx, double GroundY, double Scale, double StepPhase, double WalkBob, double EyeShiftX, double Sway, bool IsPaused) ComputeIdlePose(double elapsed)
     {
-        const double centerX = 48.0;
+        var centerX = BandStagePositions.GuitarX;
         const double walkDuration = 8.0;
         const double cycleDuration = 11.5;
         var cycle = elapsed % cycleDuration;
@@ -117,11 +119,11 @@ public sealed class WorkingMascot : Control
         {
             var angle = (cycle / walkDuration) * Math.PI * 2.0;
             var depth = Math.Sin(angle);
-            var cx = centerX + Math.Cos(angle) * 22.0;
-            var groundY = 47.5 + depth * 2.5;
-            var scale = 0.90 + (depth + 1.0) * 0.05;
+            var cx = centerX + Math.Cos(angle) * 14.0;
+            var groundY = 55.0 + depth * 2.0;
+            var scale = 0.92 + (depth + 1.0) * 0.04;
             var stepPhase = Math.Sin(cycle * 6.5);
-            var walkBob = Math.Abs(stepPhase) * 1.2;
+            var walkBob = Math.Abs(stepPhase) * 1.1;
             var eyeShiftX = Math.Clamp(-Math.Sin(angle) * 1.8, -1.7, 1.7);
             var sway = Math.Sin(cycle * 2.2) * 0.7;
             return (cx, groundY, scale, stepPhase, walkBob, eyeShiftX, sway, false);
@@ -129,9 +131,9 @@ public sealed class WorkingMascot : Control
         else
         {
             var pauseT = cycle - walkDuration;
-            var cx = centerX + 22.0;
-            const double groundY = 47.5;
-            const double scale = 0.95;
+            var cx = centerX + 14.0;
+            const double groundY = 55.0;
+            const double scale = 0.96;
             var eyeShiftX = Math.Sin(pauseT * 1.4) * 1.5;
             var sway = Math.Sin(pauseT * 2.2) * 1.2;
             return (cx, groundY, scale, 0, 0, eyeShiftX, sway, true);
@@ -148,19 +150,404 @@ public sealed class WorkingMascot : Control
         var bgBrush = ResolveBrush("BgMain", "#FAFAF8");
         var shadowBrush = ResolveBrush("BorderHover", "#CECEC6");
         var accentBrush = ResolveBrush("AccentNeedsYou", "#B86A0B");
+        var bassBrush = new SolidColorBrush(Color.Parse("#4A6278"));
 
         var elapsed = _stopwatch.Elapsed.TotalSeconds;
-        if (IsActive)
+        var isRock = IsActive;
+
+        RenderDrummer(context, elapsed, isRock, primaryBrush, dimBrush, mutedBrush, bgBrush, shadowBrush, accentBrush);
+        RenderBassist(context, elapsed, isRock, primaryBrush, dimBrush, bgBrush, shadowBrush, accentBrush, bassBrush);
+        RenderKeyboardist(context, elapsed, isRock, primaryBrush, dimBrush, bgBrush, shadowBrush, accentBrush);
+
+        if (isRock)
         {
-            RenderWorking(context, elapsed, primaryBrush, dimBrush, bgBrush, shadowBrush, accentBrush);
+            RenderWorkingGuitarist(context, elapsed, primaryBrush, dimBrush, bgBrush, shadowBrush, accentBrush);
         }
         else
         {
-            RenderIdle(context, elapsed, primaryBrush, dimBrush, mutedBrush, bgBrush, shadowBrush, accentBrush);
+            RenderIdleGuitarist(context, elapsed, primaryBrush, dimBrush, bgBrush, shadowBrush, accentBrush);
         }
+
+        RenderBandNotes(context, elapsed, isRock, primaryBrush, dimBrush, mutedBrush, accentBrush, bassBrush);
     }
 
-    private static void RenderWorking(
+    private static void RenderDrummer(
+        DrawingContext context,
+        double elapsed,
+        bool isRock,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush mutedBrush,
+        IBrush bgBrush,
+        IBrush shadowBrush,
+        IBrush accentBrush)
+    {
+        var baseX = BandStagePositions.DrumsX;
+        const double groundY = 48.0;
+        const double scale = 0.84;
+
+        var t = isRock ? elapsed * 1.6 : elapsed * 0.65;
+        var beatPhase = isRock ? t * 4.6 : t * 3.1;
+        var leftHit = Math.Sin(beatPhase);
+        var rightHit = -Math.Sin(beatPhase);
+        var crashTrigger = isRock && ((elapsed * 1.45) % 2.0 > 1.72);
+        var kickPulse = isRock
+            ? Math.Max(0, Math.Sin(beatPhase)) * 1.3
+            : Math.Max(0, Math.Sin(beatPhase)) * 0.35;
+
+        var headBob = isRock ? Math.Abs(Math.Sin(beatPhase)) * 2.4 : Math.Sin(beatPhase * 0.5) * 0.6;
+        var cx = baseX + (isRock ? Math.Sin(t * 2.4) * 1.2 : Math.Sin(t * 1.1) * 0.5);
+        var bodyW = 20.5 * scale;
+        var bodyH = 15.5 * scale;
+        var topY = 20.0 + headBob;
+        var leftX = cx - bodyW / 2.0;
+
+        context.DrawEllipse(shadowBrush, null, new Point(baseX, groundY + 2.5), 24.0, 2.2);
+
+        var antTipX = cx + (isRock ? Math.Sin(t * 4.0) * 1.6 : -0.6);
+        var antTipY = topY - 4.4;
+        var antPen = new Pen(dimBrush, 1.5, lineCap: PenLineCap.Round);
+        context.DrawLine(antPen, new Point(cx, topY + 0.6), new Point(antTipX, antTipY));
+        context.DrawEllipse(isRock ? accentBrush : dimBrush, null, new Point(antTipX, antTipY), 1.9, 1.9);
+
+        var bodyBrush = isRock ? primaryBrush : dimBrush;
+        context.DrawRectangle(bodyBrush, null, new RoundedRect(new Rect(leftX, topY, bodyW, bodyH), 4.8));
+
+        var eyeY = topY + bodyH * 0.38;
+        DrawRobotEyes(
+            context,
+            cx,
+            eyeY,
+            scale * 0.9,
+            isRock && crashTrigger,
+            !isRock && (elapsed % 3.6) > 3.2,
+            0,
+            bgBrush);
+
+        var standPen = new Pen(dimBrush, 1.25, lineCap: PenLineCap.Round);
+        var rimPen = new Pen(primaryBrush, 1.35, lineCap: PenLineCap.Round);
+
+        var hiHatX = baseX - 20.5;
+        var hiHatY = 30.5;
+        context.DrawLine(standPen, new Point(hiHatX, hiHatY), new Point(hiHatX, groundY + 1.0));
+        context.DrawLine(standPen, new Point(hiHatX - 2.5, groundY + 1.5), new Point(hiHatX, groundY - 2.0));
+        context.DrawLine(standPen, new Point(hiHatX + 2.5, groundY + 1.5), new Point(hiHatX, groundY - 2.0));
+        var hiHatGap = isRock ? Math.Max(0, Math.Sin(beatPhase * 2.0)) * 1.4 : 0.4;
+        var cymbalBrush = isRock ? accentBrush : dimBrush;
+        var cymbalPen = new Pen(cymbalBrush, 1.45, lineCap: PenLineCap.Round);
+        context.DrawLine(cymbalPen, new Point(hiHatX - 5.2, hiHatY - hiHatGap), new Point(hiHatX + 5.2, hiHatY - hiHatGap));
+        context.DrawLine(cymbalPen, new Point(hiHatX - 5.2, hiHatY + 1.1), new Point(hiHatX + 5.2, hiHatY + 1.1));
+
+        var crashX = baseX + 22.5;
+        var crashY = 25.5;
+        context.DrawLine(standPen, new Point(crashX, crashY), new Point(crashX, groundY + 1.0));
+        context.DrawLine(standPen, new Point(crashX - 3.0, groundY + 1.5), new Point(crashX, groundY - 2.2));
+        context.DrawLine(standPen, new Point(crashX + 3.0, groundY + 1.5), new Point(crashX, groundY - 2.2));
+        var crashTilt = crashTrigger ? Math.Sin(elapsed * 42.0) * 2.6 : Math.Sin(t * 2.0) * 0.4;
+        context.DrawLine(cymbalPen, new Point(crashX - 7.5, crashY + 1.4 - crashTilt), new Point(crashX + 7.5, crashY - 1.4 + crashTilt));
+        if (crashTrigger)
+        {
+            var sparkPen = new Pen(accentBrush, 1.1, lineCap: PenLineCap.Round);
+            context.DrawLine(sparkPen, new Point(crashX - 6.0, crashY - 4.5), new Point(crashX - 8.5, crashY - 7.0));
+            context.DrawLine(sparkPen, new Point(crashX + 5.5, crashY - 4.5), new Point(crashX + 8.0, crashY - 7.0));
+        }
+
+        var snareX = baseX - 11.5;
+        var snareY = 38.0;
+        context.DrawLine(standPen, new Point(snareX, snareY + 4.0), new Point(snareX, groundY + 1.0));
+        context.DrawRectangle(bgBrush, rimPen, new RoundedRect(new Rect(snareX - 5.5, snareY, 11.0, 4.6), 1.4));
+
+        var floorTomX = baseX + 12.5;
+        var floorTomY = 37.5;
+        context.DrawLine(standPen, new Point(floorTomX - 4.0, floorTomY + 7.5), new Point(floorTomX - 4.5, groundY + 1.5));
+        context.DrawLine(standPen, new Point(floorTomX + 4.0, floorTomY + 7.5), new Point(floorTomX + 4.5, groundY + 1.5));
+        context.DrawRectangle(mutedBrush, rimPen, new RoundedRect(new Rect(floorTomX - 5.2, floorTomY, 10.4, 8.2), 1.8));
+
+        context.DrawRectangle(mutedBrush, rimPen, new RoundedRect(new Rect(baseX - 4.4, 30.0, 8.8, 5.2), 1.6));
+
+        var kickR = 9.0 + kickPulse;
+        var kickCenter = new Point(baseX, groundY - kickR + 1.2);
+        context.DrawEllipse(bgBrush, new Pen(primaryBrush, 1.9), kickCenter, kickR, kickR);
+        context.DrawEllipse(null, new Pen(dimBrush, 0.9), kickCenter, kickR * 0.62, kickR * 0.62);
+        context.DrawEllipse(isRock ? accentBrush : dimBrush, null, kickCenter, 1.6, 1.6);
+
+        var armPen = new Pen(primaryBrush, 1.8, lineCap: PenLineCap.Round);
+        var stickPen = new Pen(isRock ? accentBrush : dimBrush, 1.35, lineCap: PenLineCap.Round);
+
+        var leftShoulder = new Point(leftX + 1.2, topY + bodyH * 0.56);
+        var leftHand = new Point(snareX + 1.0, 31.5 - Math.Max(0, leftHit) * (isRock ? 5.5 : 2.2));
+        var leftStickTarget = isRock
+            ? new Point(snareX - (leftHit > 0.3 ? 1.5 : 8.5), leftHit > 0.3 ? 37.5 : 30.0)
+            : new Point(hiHatX + 1.5, hiHatY - 1.0 - Math.Max(0, leftHit) * 2.2);
+
+        var rightShoulder = new Point(leftX + bodyW - 1.2, topY + bodyH * 0.56);
+        var rightHand = new Point(floorTomX - 2.0, 31.5 - Math.Max(0, rightHit) * (isRock ? 5.8 : 2.2));
+        var rightStickTarget = crashTrigger
+            ? new Point(crashX - 2.5, crashY - 0.5)
+            : new Point(snareX + 3.5 + (isRock ? 8.0 : 0), isRock ? 35.5 - Math.Max(0, rightHit) * 4.0 : snareY - Math.Max(0, rightHit) * 2.0);
+
+        context.DrawLine(armPen, leftShoulder, leftHand);
+        context.DrawLine(armPen, rightShoulder, rightHand);
+        context.DrawLine(stickPen, leftHand, leftStickTarget);
+        context.DrawLine(stickPen, rightHand, rightStickTarget);
+        context.DrawEllipse(primaryBrush, null, leftStickTarget, 1.1, 1.1);
+        context.DrawEllipse(primaryBrush, null, rightStickTarget, 1.1, 1.1);
+    }
+
+    private static void RenderBassist(
+        DrawingContext context,
+        double elapsed,
+        bool isRock,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush bgBrush,
+        IBrush shadowBrush,
+        IBrush accentBrush,
+        IBrush bassBrush)
+    {
+        var baseX = BandStagePositions.BassX;
+        const double groundY = 55.0;
+        const double scale = 0.88;
+
+        var t = isRock ? elapsed * 1.6 : elapsed * 0.75;
+        var groove = Math.Sin(t * 2.3);
+        var bounce = isRock ? Math.Max(0, Math.Sin(t * 4.6 + 0.4)) * 3.8 : Math.Abs(groove) * 0.9;
+        var sway = isRock ? Math.Sin(t * 2.3) * 2.4 : groove * 1.6;
+        var cx = baseX + sway;
+
+        var bodyW = 22.8 * scale;
+        var bodyH = (isRock ? 18.0 - Math.Max(0, Math.Sin(t * 4.6)) * 0.8 : 17.6) * scale;
+        var bottomY = groundY - bounce - 3.0;
+        var topY = bottomY - bodyH;
+        var leftX = cx - bodyW / 2.0;
+
+        context.DrawEllipse(shadowBrush, null, new Point(baseX + sway * 0.35, groundY + 1.4), 9.6 - bounce * 0.4, 2.0);
+
+        var legPen = new Pen(isRock ? primaryBrush : dimBrush, 2.35 * scale, lineCap: PenLineCap.Round);
+        var tap = isRock ? Math.Max(0, Math.Sin(t * 4.6)) * 1.8 : Math.Max(0, Math.Sin(elapsed * 3.2)) * 1.1;
+        var spread = (isRock ? 5.6 : 4.2) * scale;
+        context.DrawLine(legPen, new Point(cx - 4.0 * scale, bottomY - 0.5), new Point(cx - spread, groundY - 0.2));
+        context.DrawLine(legPen, new Point(cx + 4.0 * scale, bottomY - 0.5), new Point(cx + spread, groundY - 0.2 - tap));
+
+        var antTipX = cx + sway * 0.55;
+        var antTipY = topY - 5.2 * scale;
+        var antPen = new Pen(dimBrush, 1.7 * scale, lineCap: PenLineCap.Round);
+        context.DrawLine(antPen, new Point(cx, topY + 0.6), new Point(antTipX, antTipY));
+        context.DrawEllipse(isRock ? accentBrush : dimBrush, null, new Point(antTipX, antTipY), 2.1 * scale, 2.1 * scale);
+
+        context.DrawRectangle(primaryBrush, null, new RoundedRect(new Rect(leftX, topY, bodyW, bodyH), 5.6 * scale));
+
+        var eyeY = topY + bodyH * 0.38;
+        var isRockFace = isRock && (t % 3.8) > 2.3;
+        var isBlink = !isRockFace && (t % 3.2) > 3.0;
+        var look = isRock ? 0.6 : Math.Sin(elapsed * 1.1) * 0.8;
+        DrawRobotEyes(context, cx, eyeY, 0.84 * scale, isRockFace, isBlink, look, bgBrush);
+
+        var bassPivot = new Point(cx + 1.4 * scale, topY + bodyH * 0.72);
+        var bassAngle = (isRock ? -28.0 + Math.Sin(t * 4.6) * 7.5 : -22.0 + Math.Sin(elapsed * 2.0) * 2.5) * Math.PI / 180.0;
+        var bassScale = (isRock ? 0.96 : 0.92) * scale;
+        var pluckY = Math.Sin(isRock ? elapsed * 18.0 : elapsed * 5.2) * (isRock ? 2.6 : 1.5);
+        var fretX = 11.0 + Math.Sin(isRock ? elapsed * 5.0 : elapsed * 1.6) * 2.2;
+
+        var effectiveBassBrush = isRock ? bassBrush : WithAlpha(bassBrush, 200);
+        DrawBassGuitar(context, bassPivot, bassAngle, bassScale, effectiveBassBrush, primaryBrush, dimBrush, bgBrush);
+
+        var pluckTarget = ToWorld(bassPivot, bassAngle, bassScale, -3.0, pluckY);
+        var fretTarget = ToWorld(bassPivot, bassAngle, bassScale, fretX, 0.5);
+        var armPen = new Pen(isRock ? primaryBrush : dimBrush, 2.1 * scale, lineCap: PenLineCap.Round);
+        context.DrawLine(armPen, new Point(leftX + 1.2, topY + bodyH * 0.56), pluckTarget);
+        context.DrawLine(armPen, new Point(leftX + bodyW - 1.2, topY + bodyH * 0.54), fretTarget);
+        context.DrawEllipse(primaryBrush, null, pluckTarget, 1.0, 1.0);
+        context.DrawEllipse(primaryBrush, null, fretTarget, 1.0, 1.0);
+    }
+
+    private static void DrawBassGuitar(
+        DrawingContext context,
+        Point pivot,
+        double angleRad,
+        double scale,
+        IBrush bodyBrush,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush bgBrush)
+    {
+        using var translateState = context.PushTransform(Matrix.CreateTranslation(pivot.X, pivot.Y));
+        using var rotateState = context.PushTransform(Matrix.CreateRotation(angleRad));
+
+        Point S(double x, double y) => new(x * scale, y * scale);
+
+        var bodyGeom = new StreamGeometry();
+        using (var g = bodyGeom.Open())
+        {
+            g.BeginFigure(S(2.0, -1.4), isFilled: true);
+            g.QuadraticBezierTo(S(3.4, -4.6), S(6.6, -4.6));
+            g.QuadraticBezierTo(S(6.4, -5.8), S(1.8, -5.4));
+            g.QuadraticBezierTo(S(-0.8, -4.0), S(-2.6, -4.0));
+            g.QuadraticBezierTo(S(-5.0, -5.8), S(-7.8, -5.6));
+            g.QuadraticBezierTo(S(-11.4, -4.8), S(-10.8, -1.6));
+            g.LineTo(S(-10.6, 2.6));
+            g.QuadraticBezierTo(S(-9.8, 6.4), S(-6.0, 6.2));
+            g.QuadraticBezierTo(S(-3.2, 6.0), S(-1.0, 4.2));
+            g.QuadraticBezierTo(S(1.4, 5.0), S(4.0, 4.4));
+            g.QuadraticBezierTo(S(4.2, 3.2), S(2.0, 1.4));
+            g.EndFigure(isClosed: true);
+        }
+
+        var outlinePen = new Pen(primaryBrush, 1.25 * scale, lineCap: PenLineCap.Round) { LineJoin = PenLineJoin.Round };
+        context.DrawGeometry(bodyBrush, outlinePen, bodyGeom);
+
+        var pickguardGeom = new StreamGeometry();
+        using (var g = pickguardGeom.Open())
+        {
+            g.BeginFigure(S(1.5, -1.2), isFilled: true);
+            g.QuadraticBezierTo(S(3.2, -3.2), S(4.2, -3.6));
+            g.QuadraticBezierTo(S(1.0, -3.8), S(-2.0, -2.8));
+            g.QuadraticBezierTo(S(-6.2, -3.0), S(-6.6, -0.4));
+            g.QuadraticBezierTo(S(-6.0, 3.0), S(-2.8, 3.6));
+            g.QuadraticBezierTo(S(0.0, 3.8), S(1.5, 1.2));
+            g.EndFigure(isClosed: true);
+        }
+
+        context.DrawGeometry(bgBrush, new Pen(dimBrush, 0.5 * scale), pickguardGeom);
+
+        var pickupPen = new Pen(primaryBrush, 1.4 * scale, lineCap: PenLineCap.Round);
+        context.DrawLine(pickupPen, S(-1.8, -1.9), S(-1.8, -0.1));
+        context.DrawLine(pickupPen, S(-2.9, 0.1), S(-2.9, 1.9));
+        context.DrawLine(new Pen(dimBrush, 1.4 * scale, lineCap: PenLineCap.Round), S(-7.4, -1.8), S(-7.4, 1.8));
+
+        context.DrawLine(new Pen(primaryBrush, 2.2 * scale, lineCap: PenLineCap.Round), S(1.6, 0), S(20.5, 0));
+        context.DrawLine(new Pen(dimBrush, 0.85 * scale, lineCap: PenLineCap.Round), S(2.2, 0), S(19.8, 0));
+
+        var headstockGeom = new StreamGeometry();
+        using (var g = headstockGeom.Open())
+        {
+            g.BeginFigure(S(20.0, -1.3), isFilled: true);
+            g.QuadraticBezierTo(S(22.6, -3.2), S(25.2, -2.8));
+            g.QuadraticBezierTo(S(26.4, -1.5), S(25.4, 0.0));
+            g.QuadraticBezierTo(S(24.0, 1.3), S(22.2, 1.3));
+            g.LineTo(S(20.0, 1.2));
+            g.EndFigure(isClosed: true);
+        }
+
+        context.DrawGeometry(primaryBrush, null, headstockGeom);
+        for (var peg = 0; peg < 4; peg++)
+        {
+            context.DrawEllipse(dimBrush, null, S(21.0 + peg * 1.15, -2.5 - peg * 0.15), 0.55 * scale, 0.55 * scale);
+        }
+
+        var stringPen = new Pen(bgBrush, 0.7 * scale, lineCap: PenLineCap.Round);
+        context.DrawLine(stringPen, S(-7.2, -0.55), S(20.2, -0.55));
+        context.DrawLine(stringPen, S(-7.2, 0.55), S(20.2, 0.55));
+    }
+
+    private static void RenderKeyboardist(
+        DrawingContext context,
+        double elapsed,
+        bool isRock,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush bgBrush,
+        IBrush shadowBrush,
+        IBrush accentBrush)
+    {
+        var baseX = BandStagePositions.KeysX;
+        const double groundY = 56.0;
+        const double scale = 0.88;
+
+        var t = isRock ? elapsed * 1.6 : elapsed * 0.7;
+        var bounce = isRock ? Math.Abs(Math.Sin(t * 4.6 + 0.8)) * 3.8 : Math.Sin(t * 1.8) * 0.6;
+        var sway = isRock ? Math.Sin(t * 2.5) * 2.8 : Math.Sin(t * 1.1) * 1.8;
+        var cx = baseX + sway;
+
+        var bodyW = 22.8 * scale;
+        var bodyH = 16.8 * scale;
+        var topY = 19.5 - bounce;
+        var leftX = cx - bodyW / 2.0;
+
+        context.DrawEllipse(shadowBrush, null, new Point(baseX, groundY + 1.5), 25.0, 2.2);
+
+        var antTipX = cx + sway * 0.45;
+        var antTipY = topY - 4.8 * scale;
+        var antPen = new Pen(dimBrush, 1.65 * scale, lineCap: PenLineCap.Round);
+        context.DrawLine(antPen, new Point(cx, topY + 0.6), new Point(antTipX, antTipY));
+        context.DrawEllipse(isRock ? accentBrush : dimBrush, null, new Point(antTipX, antTipY), 2.05 * scale, 2.05 * scale);
+
+        context.DrawRectangle(primaryBrush, null, new RoundedRect(new Rect(leftX, topY, bodyW, bodyH), 5.4 * scale));
+
+        var eyeY = topY + bodyH * 0.38;
+        var isRockFace = isRock && (t % 3.2) > 1.7;
+        var isBlink = !isRockFace && (t % 3.4) > 3.1;
+        DrawRobotEyes(context, cx, eyeY, 0.82 * scale, isRockFace, isBlink, 0, bgBrush);
+
+        const double kbW = 62.0;
+        const double kbH = 9.0;
+        var kbLeft = baseX - kbW / 2.0;
+        const double kbTop = 39.0;
+
+        var standPen = new Pen(dimBrush, 1.9, lineCap: PenLineCap.Round);
+        context.DrawLine(standPen, new Point(kbLeft + 11.0, kbTop + kbH - 1.0), new Point(baseX + 20.0, groundY + 0.5));
+        context.DrawLine(standPen, new Point(kbLeft + kbW - 11.0, kbTop + kbH - 1.0), new Point(baseX - 20.0, groundY + 0.5));
+        context.DrawLine(standPen, new Point(baseX - 22.0, groundY + 0.5), new Point(baseX - 15.0, groundY + 0.5));
+        context.DrawLine(standPen, new Point(baseX + 15.0, groundY + 0.5), new Point(baseX + 22.0, groundY + 0.5));
+
+        context.DrawRectangle(primaryBrush, null, new RoundedRect(new Rect(kbLeft, kbTop, kbW, kbH), 2.2));
+
+        var keybedRect = new Rect(kbLeft + 2.5, kbTop + 2.0, kbW - 5.0, kbH - 3.5);
+        context.DrawRectangle(bgBrush, null, new RoundedRect(keybedRect, 1.0));
+
+        const int whiteCount = 10;
+        var keyW = keybedRect.Width / whiteCount;
+
+        var leftPlayOffset = isRock
+            ? Math.Sin(elapsed * 7.2) * 8.5
+            : Math.Sin(elapsed * 1.9) * 5.0;
+        var rightPlayOffset = isRock
+            ? Math.Sin(elapsed * 9.5 + 1.1) * 10.5
+            : Math.Sin(elapsed * 2.4 + 0.8) * 6.5;
+
+        var leftHandX = Math.Clamp(baseX - 14.0 + leftPlayOffset, keybedRect.X + 3.0, baseX - 3.0);
+        var rightHandX = Math.Clamp(baseX + 12.0 + rightPlayOffset, baseX + 3.0, keybedRect.Right - 3.0);
+
+        var pressBrush = isRock ? WithAlpha(accentBrush, 165) : WithAlpha(accentBrush, 95);
+        foreach (var handX in new[] { leftHandX, rightHandX })
+        {
+            var idx = Math.Clamp((int)((handX - keybedRect.X) / keyW), 0, whiteCount - 1);
+            var pressedRect = new Rect(keybedRect.X + idx * keyW, keybedRect.Y, keyW, keybedRect.Height);
+            context.DrawRectangle(pressBrush, null, pressedRect);
+        }
+
+        var dividerPen = new Pen(dimBrush, 0.55);
+        for (var k = 1; k < whiteCount; k++)
+        {
+            var kx = keybedRect.X + k * keyW;
+            context.DrawLine(dividerPen, new Point(kx, keybedRect.Y), new Point(kx, keybedRect.Bottom));
+        }
+
+        for (var k = 0; k < whiteCount - 1; k++)
+        {
+            var mod = k % 7;
+            if (mod == 2 || mod == 6)
+            {
+                continue;
+            }
+
+            var bx = keybedRect.X + (k + 1) * keyW - keyW * 0.3;
+            context.DrawRectangle(primaryBrush, null, new Rect(bx, keybedRect.Y, keyW * 0.58, keybedRect.Height * 0.58));
+        }
+
+        var leftTap = isRock ? Math.Abs(Math.Sin(elapsed * 14.0)) * 2.6 : Math.Abs(Math.Sin(elapsed * 4.0)) * 1.1;
+        var rightTap = isRock ? Math.Abs(Math.Cos(elapsed * 16.0)) * 2.8 : Math.Abs(Math.Cos(elapsed * 4.5)) * 1.2;
+
+        var leftTarget = new Point(leftHandX, keybedRect.Y + 1.8 - leftTap);
+        var rightTarget = new Point(rightHandX, keybedRect.Y + 1.8 - rightTap);
+        var armPen = new Pen(isRock ? primaryBrush : dimBrush, 2.0 * scale, lineCap: PenLineCap.Round);
+        context.DrawLine(armPen, new Point(leftX + 1.2, topY + bodyH * 0.58), leftTarget);
+        context.DrawLine(armPen, new Point(leftX + bodyW - 1.2, topY + bodyH * 0.58), rightTarget);
+        context.DrawEllipse(primaryBrush, null, leftTarget, 1.15, 1.15);
+        context.DrawEllipse(primaryBrush, null, rightTarget, 1.15, 1.15);
+    }
+
+    private static void RenderWorkingGuitarist(
         DrawingContext context,
         double elapsed,
         IBrush primaryBrush,
@@ -169,7 +556,7 @@ public sealed class WorkingMascot : Control
         IBrush shadowBrush,
         IBrush accentBrush)
     {
-        const double midX = 44.0;
+        var midX = BandStagePositions.GuitarX;
         var t = elapsed * 1.6;
         var sinCycle = Math.Sin(t * 4.6);
         var hop = Math.Max(0, sinCycle) * 8.5;
@@ -179,12 +566,12 @@ public sealed class WorkingMascot : Control
         var bodyW = 26.5 + squash * 2.2;
         var bodyH = 21.0 - squash * 1.8;
         var cx = midX + sway;
-        var bottomY = 48.0 - hop;
+        var bottomY = 55.0 - hop;
         var topY = bottomY - bodyH;
         var leftX = cx - bodyW / 2.0;
 
         var shadowRadiusX = Math.Max(5.5, 12.2 - hop * 0.65);
-        context.DrawEllipse(shadowBrush, null, new Point(midX + sway * 0.35, 51.4), shadowRadiusX, 2.4);
+        context.DrawEllipse(shadowBrush, null, new Point(midX + sway * 0.35, 58.6), shadowRadiusX, 2.4);
 
         var legPen = new Pen(primaryBrush, 2.8, lineCap: PenLineCap.Round);
         var kick = hop > 0.8 ? Math.Sin(t * 4.6 + 0.7) * 3.0 : 0;
@@ -206,25 +593,7 @@ public sealed class WorkingMascot : Control
         var eyeY = topY + bodyH * 0.38;
         var isRockFace = (t % 3.4) > 1.8 && (t % 3.4) < 3.1;
         var isBlinking = !isRockFace && (t % 2.9) > 2.75;
-        var eyePen = new Pen(bgBrush, 1.9, lineCap: PenLineCap.Round) { LineJoin = PenLineJoin.Round };
-
-        if (isRockFace)
-        {
-            context.DrawLine(eyePen, new Point(cx - 6.8, eyeY - 1.7), new Point(cx - 3.3, eyeY));
-            context.DrawLine(eyePen, new Point(cx - 6.8, eyeY + 1.7), new Point(cx - 3.3, eyeY));
-            context.DrawLine(eyePen, new Point(cx + 6.8, eyeY - 1.7), new Point(cx + 3.3, eyeY));
-            context.DrawLine(eyePen, new Point(cx + 6.8, eyeY + 1.7), new Point(cx + 3.3, eyeY));
-        }
-        else if (isBlinking)
-        {
-            context.DrawLine(eyePen, new Point(cx - 6.8, eyeY), new Point(cx - 2.8, eyeY));
-            context.DrawLine(eyePen, new Point(cx + 2.8, eyeY), new Point(cx + 6.8, eyeY));
-        }
-        else
-        {
-            context.DrawEllipse(bgBrush, null, new Point(cx - 4.9, eyeY), 1.9, 2.5);
-            context.DrawEllipse(bgBrush, null, new Point(cx + 4.9, eyeY), 1.9, 2.5);
-        }
+        DrawRobotEyes(context, cx, eyeY, 1.0, isRockFace, isBlinking, 0, bgBrush);
 
         var guitarPivot = new Point(cx + 2.0, topY + bodyH * 0.72);
         var guitarAngle = (-25.0 + Math.Sin(t * 4.8) * 11.0) * Math.PI / 180.0;
@@ -242,32 +611,13 @@ public sealed class WorkingMascot : Control
         context.DrawEllipse(bgBrush, null, strumTarget, 1.5, 1.5);
         context.DrawEllipse(primaryBrush, null, strumTarget, 1.05, 1.05);
         context.DrawEllipse(primaryBrush, null, fretTarget, 1.2, 1.2);
-
-        for (var i = 0; i < 4; i++)
-        {
-            var progress = (elapsed * 0.78 + i * 0.25) % 1.0;
-            var alpha = ComputeFadeAlpha(progress, 0.15, 0.65, 235);
-            if (alpha <= 8)
-            {
-                continue;
-            }
-
-            var originX = midX + 12.0 + (i % 2) * 6.0;
-            var originY = 28.0 - hop * 0.45;
-            var noteX = Math.Clamp(originX + progress * 30.0 + Math.Sin(progress * 9.0 + i * 1.7) * 4.0, 6.0, 104.0);
-            var noteY = Math.Clamp(originY - progress * 24.0, 5.0, 48.0);
-            var baseBrush = i % 2 == 0 ? accentBrush : primaryBrush;
-            var noteBrush = WithAlpha(baseBrush, alpha);
-            DrawMusicalNote(context, new Point(noteX, noteY), 1.95, i % 2 == 1, Math.Sin(progress * 6.0 + i) * 0.2, noteBrush);
-        }
     }
 
-    private static void RenderIdle(
+    private static void RenderIdleGuitarist(
         DrawingContext context,
         double elapsed,
         IBrush primaryBrush,
         IBrush dimBrush,
-        IBrush mutedBrush,
         IBrush bgBrush,
         IBrush shadowBrush,
         IBrush accentBrush)
@@ -308,17 +658,7 @@ public sealed class WorkingMascot : Control
         context.DrawRectangle(primaryBrush, null, bodyRect);
 
         var eyeY = topY + bodyH * 0.39;
-        if (isPaused)
-        {
-            var eyePen = new Pen(bgBrush, 1.85 * scale, lineCap: PenLineCap.Round);
-            context.DrawLine(eyePen, new Point(cx - 6.4 * scale + eyeShiftX, eyeY), new Point(cx - 2.6 * scale + eyeShiftX, eyeY));
-            context.DrawLine(eyePen, new Point(cx + 2.6 * scale + eyeShiftX, eyeY), new Point(cx + 6.4 * scale + eyeShiftX, eyeY));
-        }
-        else
-        {
-            context.DrawEllipse(bgBrush, null, new Point(cx - 4.6 * scale + eyeShiftX, eyeY), 1.75 * scale, 2.15 * scale);
-            context.DrawEllipse(bgBrush, null, new Point(cx + 4.6 * scale + eyeShiftX, eyeY), 1.75 * scale, 2.15 * scale);
-        }
+        DrawRobotEyes(context, cx, eyeY, 0.94 * scale, false, isPaused, eyeShiftX, bgBrush);
 
         var guitarPivot = new Point(cx + 1.6 * scale, topY + bodyH * 0.74);
         var guitarAngle = (-20.0 + Math.Sin(elapsed * 2.2) * 3.5) * Math.PI / 180.0;
@@ -336,27 +676,117 @@ public sealed class WorkingMascot : Control
         context.DrawLine(armPen, new Point(leftX + bodyW - 1.2, topY + bodyH * 0.56), fretTarget);
         context.DrawEllipse(dimBrush, null, strumTarget, 1.15 * scale, 1.15 * scale);
         context.DrawEllipse(dimBrush, null, fretTarget, 1.15 * scale, 1.15 * scale);
+    }
 
-        const double noteSpeed = 0.32;
-        for (var i = 0; i < 2; i++)
+    private static void RenderBandNotes(
+        DrawingContext context,
+        double elapsed,
+        bool isRock,
+        IBrush primaryBrush,
+        IBrush dimBrush,
+        IBrush mutedBrush,
+        IBrush accentBrush,
+        IBrush bassBrush)
+    {
+        var pos = BandStagePositions;
+
+        if (isRock)
         {
-            var progress = (elapsed * noteSpeed + i * 0.5) % 1.0;
-            var alpha = ComputeFadeAlpha(progress, 0.18, 0.65, 195);
-            if (alpha <= 8)
+            var origins = new[]
             {
-                continue;
+                (X: pos.GuitarX + 16.0, Y: 30.0, Brush: accentBrush, Size: 2.05),
+                (X: pos.GuitarX + 20.0, Y: 28.0, Brush: primaryBrush, Size: 1.95),
+                (X: pos.GuitarX + 10.0, Y: 26.0, Brush: accentBrush, Size: 1.85),
+                (X: pos.BassX + 12.0, Y: 30.0, Brush: bassBrush, Size: 1.7),
+                (X: pos.DrumsX + 18.0, Y: 22.0, Brush: accentBrush, Size: 1.65),
+                (X: pos.KeysX - 18.0, Y: 30.0, Brush: primaryBrush, Size: 1.75),
+                (X: pos.KeysX + 16.0, Y: 28.0, Brush: accentBrush, Size: 1.75)
+            };
+
+            for (var i = 0; i < origins.Length; i++)
+            {
+                var progress = (elapsed * 0.78 + i * 0.143) % 1.0;
+                var alpha = ComputeFadeAlpha(progress, 0.15, 0.65, 235);
+                if (alpha <= 8)
+                {
+                    continue;
+                }
+
+                var origin = origins[i];
+                var noteX = Math.Clamp(origin.X + progress * 22.0 + Math.Sin(progress * 9.0 + i * 1.7) * 4.5, 6.0, 344.0);
+                var noteY = Math.Clamp(origin.Y - progress * 24.0, 4.0, 54.0);
+                var noteBrush = WithAlpha(origin.Brush, alpha);
+                DrawMusicalNote(context, new Point(noteX, noteY), origin.Size, i % 2 == 1, Math.Sin(progress * 6.0 + i) * 0.2, noteBrush);
             }
+        }
+        else
+        {
+            const double noteSpeed = 0.30;
+            for (var i = 0; i < 4; i++)
+            {
+                var progress = (elapsed * noteSpeed + i * 0.25) % 1.0;
+                var alpha = ComputeFadeAlpha(progress, 0.18, 0.65, 190);
+                if (alpha <= 8)
+                {
+                    continue;
+                }
 
-            var spawnElapsed = elapsed - progress / noteSpeed;
-            var spawnPose = ComputeIdlePose(spawnElapsed < 0 ? 0 : spawnElapsed);
-            var originX = spawnPose.Cx + 6.0 * spawnPose.Scale;
-            var originY = spawnPose.GroundY - spawnPose.WalkBob - 13.0 * spawnPose.Scale;
+                double originX;
+                double originY;
+                if (i < 2)
+                {
+                    var spawnElapsed = elapsed - progress / noteSpeed;
+                    var spawnPose = ComputeIdlePose(spawnElapsed < 0 ? 0 : spawnElapsed);
+                    originX = spawnPose.Cx + 8.0 * spawnPose.Scale;
+                    originY = spawnPose.GroundY - spawnPose.WalkBob - 14.0 * spawnPose.Scale;
+                }
+                else if (i == 2)
+                {
+                    originX = pos.BassX + 10.0;
+                    originY = 30.0;
+                }
+                else
+                {
+                    originX = pos.KeysX + 14.0;
+                    originY = 28.0;
+                }
 
-            var noteX = Math.Clamp(originX + Math.Sin(progress * 5.0 + i * 2.1) * 5.0 + progress * 9.0, 6.0, 104.0);
-            var noteY = Math.Clamp(originY - progress * 21.0, 5.0, 48.0);
-            var baseBrush = i == 0 ? dimBrush : mutedBrush;
-            var noteBrush = WithAlpha(baseBrush, alpha);
-            DrawMusicalNote(context, new Point(noteX, noteY), 1.75, i == 1, Math.Sin(progress * 3.0 + i) * 0.12, noteBrush);
+                var noteX = Math.Clamp(originX + Math.Sin(progress * 5.0 + i * 2.1) * 5.0 + progress * 8.0, 6.0, 344.0);
+                var noteY = Math.Clamp(originY - progress * 21.0, 4.0, 54.0);
+                var baseBrush = i % 2 == 0 ? dimBrush : mutedBrush;
+                var noteBrush = WithAlpha(baseBrush, alpha);
+                DrawMusicalNote(context, new Point(noteX, noteY), i < 2 ? 1.75 : 1.5, i % 2 == 1, Math.Sin(progress * 3.0 + i) * 0.12, noteBrush);
+            }
+        }
+    }
+
+    private static void DrawRobotEyes(
+        DrawingContext context,
+        double cx,
+        double eyeY,
+        double scale,
+        bool isRockFace,
+        bool isClosed,
+        double lookOffsetX,
+        IBrush bgBrush)
+    {
+        var eyePen = new Pen(bgBrush, 1.85 * scale, lineCap: PenLineCap.Round) { LineJoin = PenLineJoin.Round };
+        if (isRockFace)
+        {
+            context.DrawLine(eyePen, new Point(cx - 6.8 * scale, eyeY - 1.7 * scale), new Point(cx - 3.3 * scale, eyeY));
+            context.DrawLine(eyePen, new Point(cx - 6.8 * scale, eyeY + 1.7 * scale), new Point(cx - 3.3 * scale, eyeY));
+            context.DrawLine(eyePen, new Point(cx + 6.8 * scale, eyeY - 1.7 * scale), new Point(cx + 3.3 * scale, eyeY));
+            context.DrawLine(eyePen, new Point(cx + 6.8 * scale, eyeY + 1.7 * scale), new Point(cx + 3.3 * scale, eyeY));
+        }
+        else if (isClosed)
+        {
+            context.DrawLine(eyePen, new Point(cx - 6.6 * scale + lookOffsetX, eyeY), new Point(cx - 2.7 * scale + lookOffsetX, eyeY));
+            context.DrawLine(eyePen, new Point(cx + 2.7 * scale + lookOffsetX, eyeY), new Point(cx + 6.6 * scale + lookOffsetX, eyeY));
+        }
+        else
+        {
+            context.DrawEllipse(bgBrush, null, new Point(cx - 4.9 * scale + lookOffsetX, eyeY), 1.9 * scale, 2.4 * scale);
+            context.DrawEllipse(bgBrush, null, new Point(cx + 4.9 * scale + lookOffsetX, eyeY), 1.9 * scale, 2.4 * scale);
         }
     }
 
