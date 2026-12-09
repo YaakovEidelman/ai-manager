@@ -673,7 +673,11 @@
   <Style Selector="Button.copy-icon-btn">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="5,4" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Padding" Value="4,3" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
@@ -689,8 +693,16 @@
   </Style>
 
   <Style Selector="Button.copy-icon-btn.compact">
-    <Setter Property="Padding" Value="3,2" />
+    <Setter Property="Padding" Value="2,1" />
     <Setter Property="Margin" Value="3,0,2,0" />
+  </Style>
+
+  <Style Selector="Border.queued-panel">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="12,8" />
   </Style>
 
   <Style Selector="Button.subagent-drawer-toggle">

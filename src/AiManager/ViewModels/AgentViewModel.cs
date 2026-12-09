@@ -22,6 +22,13 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _hasExactContextWindow;
     private bool? _autoRemoteControlPreference;
     private bool _announceNextRemoteUrl;
+    private bool _sendNextQueuedOnTurnEnd;
+    private string? _lastClaudePath;
+    private bool _lastDisableHooks = true;
+    private string? _lastDefaultPermissionMode;
+    private IReadOnlyDictionary<string, string>? _lastGlobalEnvironment;
+    private bool _lastEnableChrome = true;
+    private bool? _lastAutoRemoteControl;
 
     public AgentViewModel(
         AgentRecord record,
@@ -57,6 +64,10 @@ public sealed partial class AgentViewModel : ObservableObject
     public ObservableCollection<AgentViewModel> Forks { get; } = [];
     public ObservableCollection<BackgroundTaskViewModel> BackgroundTasks { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
+    public ObservableCollection<QueuedMessageItem> QueuedMessages { get; } = [];
+
+    public bool HasQueuedMessages => QueuedMessages.Count > 0;
+    public string QueuedHeaderText => QueuedMessages.Count == 1 ? "1 queued" : $"{QueuedMessages.Count} queued";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ExpandChevron))]
@@ -754,7 +765,8 @@ public sealed partial class AgentViewModel : ObservableObject
         string? defaultPermissionMode = null,
         IReadOnlyDictionary<string, string>? globalEnvironment = null,
         bool enableChrome = true,
-        bool? autoRemoteControl = null)
+        bool? autoRemoteControl = null,
+        bool sendImmediately = false)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -762,6 +774,97 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
+        _lastClaudePath = claudePath;
+        _lastDisableHooks = disableHooks;
+        _lastDefaultPermissionMode = defaultPermissionMode;
+        _lastGlobalEnvironment = globalEnvironment;
+        _lastEnableChrome = enableChrome;
+        _lastAutoRemoteControl = autoRemoteControl;
+
+        if (Status == AgentStatus.Working)
+        {
+            var queued = new QueuedMessageItem
+            {
+                Id = Guid.NewGuid().ToString("N")[..10],
+                Text = trimmed,
+                SendNowCallback = SendQueuedNowAsync,
+                RemoveCallback = RemoveQueuedMessage
+            };
+
+            if (sendImmediately)
+            {
+                QueuedMessages.Insert(0, queued);
+                NotifyQueueChanged();
+                _sendNextQueuedOnTurnEnd = true;
+                await InterruptAsync();
+            }
+            else
+            {
+                QueuedMessages.Add(queued);
+                NotifyQueueChanged();
+            }
+
+            return;
+        }
+
+        await DispatchMessageDirectAsync(trimmed, claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome, autoRemoteControl);
+    }
+
+    public async Task SendQueuedNowAsync(QueuedMessageItem item)
+    {
+        var idx = QueuedMessages.IndexOf(item);
+        if (idx < 0)
+        {
+            return;
+        }
+
+        if (Status == AgentStatus.Working)
+        {
+            if (idx > 0)
+            {
+                QueuedMessages.Move(idx, 0);
+            }
+
+            _sendNextQueuedOnTurnEnd = true;
+            await InterruptAsync();
+            return;
+        }
+
+        QueuedMessages.RemoveAt(idx);
+        NotifyQueueChanged();
+        await DispatchMessageDirectAsync(
+            item.Text,
+            _lastClaudePath,
+            _lastDisableHooks,
+            _lastDefaultPermissionMode,
+            _lastGlobalEnvironment,
+            _lastEnableChrome,
+            _lastAutoRemoteControl);
+    }
+
+    public void RemoveQueuedMessage(QueuedMessageItem item)
+    {
+        if (QueuedMessages.Remove(item))
+        {
+            NotifyQueueChanged();
+        }
+    }
+
+    private void NotifyQueueChanged()
+    {
+        OnPropertyChanged(nameof(HasQueuedMessages));
+        OnPropertyChanged(nameof(QueuedHeaderText));
+    }
+
+    private async Task DispatchMessageDirectAsync(
+        string trimmed,
+        string? claudePath,
+        bool disableHooks,
+        string? defaultPermissionMode,
+        IReadOnlyDictionary<string, string>? globalEnvironment,
+        bool enableChrome,
+        bool? autoRemoteControl)
+    {
         if (string.IsNullOrWhiteSpace(claudePath))
         {
             ErrorMessage = "claude CLI not found on PATH";
@@ -1225,6 +1328,31 @@ public sealed partial class AgentViewModel : ObservableObject
 
                 SyncRecord();
                 ConversationUpdated?.Invoke();
+
+                if (QueuedMessages.Count > 0)
+                {
+                    var forceSend = _sendNextQueuedOnTurnEnd;
+                    _sendNextQueuedOnTurnEnd = false;
+                    var shouldDequeue = forceSend || (!resEv.IsError && resEv.TerminalReason != "aborted_streaming");
+                    if (shouldDequeue)
+                    {
+                        var next = QueuedMessages[0];
+                        QueuedMessages.RemoveAt(0);
+                        NotifyQueueChanged();
+                        _ = DispatchMessageDirectAsync(
+                            next.Text,
+                            _lastClaudePath,
+                            _lastDisableHooks,
+                            _lastDefaultPermissionMode,
+                            _lastGlobalEnvironment,
+                            _lastEnableChrome,
+                            _lastAutoRemoteControl);
+                    }
+                }
+                else
+                {
+                    _sendNextQueuedOnTurnEnd = false;
+                }
                 break;
 
             case ToolUseEvent toolEv:

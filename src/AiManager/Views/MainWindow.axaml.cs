@@ -456,7 +456,11 @@ public sealed partial class MainWindow : Window
 
         if (MessageInput.IsFocused && e.Key == Key.Enter)
         {
-            if (shift)
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                _ = vm.SendInputNowAsync();
+            }
+            else if (shift)
             {
                 InsertNewline(MessageInput);
             }

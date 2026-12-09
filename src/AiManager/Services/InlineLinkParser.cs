@@ -90,7 +90,19 @@ public static class InlineLinkParser
                 if (end > i + 1)
                 {
                     FlushText();
-                    result.Add(new InlineSegment(InlineSegmentKind.Bold, text[(i + 2)..end]));
+                    var boldInner = text[(i + 2)..end];
+                    if (boldInner.Length >= 2 &&
+                        boldInner[0] == '`' &&
+                        boldInner[^1] == '`' &&
+                        boldInner.IndexOf('`', 1) == boldInner.Length - 1)
+                    {
+                        result.Add(new InlineSegment(InlineSegmentKind.Code, boldInner[1..^1]));
+                    }
+                    else
+                    {
+                        result.Add(new InlineSegment(InlineSegmentKind.Bold, boldInner));
+                    }
+
                     i = end + 2;
                     continue;
                 }

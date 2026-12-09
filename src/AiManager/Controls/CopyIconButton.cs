@@ -13,13 +13,18 @@ public sealed class CopyIconButton : Button
     public static readonly StyledProperty<bool> IsCompactProperty =
         AvaloniaProperty.Register<CopyIconButton, bool>(nameof(IsCompact));
 
+    public static readonly StyledProperty<string> CopyTooltipProperty =
+        AvaloniaProperty.Register<CopyIconButton, string>(nameof(CopyTooltip), "copy");
+
     private readonly CopyIconGlyph _glyph;
     private CancellationTokenSource? _resetCts;
 
     public CopyIconButton()
     {
+        MinWidth = 0;
+        MinHeight = 0;
         Classes.Add("copy-icon-btn");
-        ToolTip.SetTip(this, "copy command");
+        ToolTip.SetTip(this, CopyTooltip);
         _glyph = new CopyIconGlyph(this);
         Content = _glyph;
     }
@@ -36,6 +41,12 @@ public sealed class CopyIconButton : Button
         set => SetValue(IsCompactProperty, value);
     }
 
+    public string CopyTooltip
+    {
+        get => GetValue(CopyTooltipProperty);
+        set => SetValue(CopyTooltipProperty, value);
+    }
+
     protected override Type StyleKeyOverride => typeof(Button);
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -47,6 +58,13 @@ public sealed class CopyIconButton : Button
             var size = IsCompact ? 11.5 : 13.5;
             _glyph.Width = size;
             _glyph.Height = size;
+        }
+        else if (change.Property == CopyTooltipProperty)
+        {
+            if (!_glyph.IsCopied)
+            {
+                ToolTip.SetTip(this, CopyTooltip);
+            }
         }
         else if (change.Property == ForegroundProperty)
         {
@@ -99,7 +117,7 @@ public sealed class CopyIconButton : Button
         {
             await Task.Delay(1300, cts.Token);
             _glyph.IsCopied = false;
-            ToolTip.SetTip(this, "copy command");
+            ToolTip.SetTip(this, CopyTooltip);
         }
         catch (OperationCanceledException)
         {
@@ -145,17 +163,18 @@ public sealed class CopyIconButton : Button
 
             if (IsCopied)
             {
-                context.DrawLine(pen, new Point(2.2 * s, 7.6 * s), new Point(5.6 * s, 11.0 * s));
-                context.DrawLine(pen, new Point(5.6 * s, 11.0 * s), new Point(12.0 * s, 3.6 * s));
+                context.DrawLine(pen, new Point(2.2 * s, 7.4 * s), new Point(5.6 * s, 10.8 * s));
+                context.DrawLine(pen, new Point(5.6 * s, 10.8 * s), new Point(11.8 * s, 3.6 * s));
                 return;
             }
 
-            var frontRect = new RoundedRect(new Rect(4.4 * s, 1.6 * s, 7.8 * s, 8.6 * s), 1.4 * s);
+            var frontRect = new RoundedRect(new Rect(4.6 * s, 1.6 * s, 7.6 * s, 8.2 * s), 1.3 * s);
             context.DrawRectangle(null, pen, frontRect);
 
-            context.DrawLine(pen, new Point(2.2 * s, 4.4 * s), new Point(2.2 * s, 11.2 * s));
-            context.DrawLine(pen, new Point(2.2 * s, 11.2 * s), new Point(3.4 * s, 12.2 * s));
-            context.DrawLine(pen, new Point(3.4 * s, 12.2 * s), new Point(9.4 * s, 12.2 * s));
+            context.DrawLine(pen, new Point(2.0 * s, 4.4 * s), new Point(4.5 * s, 4.4 * s));
+            context.DrawLine(pen, new Point(2.0 * s, 4.4 * s), new Point(2.0 * s, 12.2 * s));
+            context.DrawLine(pen, new Point(2.0 * s, 12.2 * s), new Point(9.4 * s, 12.2 * s));
+            context.DrawLine(pen, new Point(9.4 * s, 12.2 * s), new Point(9.4 * s, 9.9 * s));
         }
     }
 }

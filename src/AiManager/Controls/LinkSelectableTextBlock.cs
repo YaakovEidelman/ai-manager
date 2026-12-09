@@ -103,6 +103,7 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
                     Child = new CopyIconButton
                     {
                         CopyText = CommandDetector.NormalizeForCopy(segment.Text),
+                        CopyTooltip = "copy command",
                         IsCompact = true
                     }
                 });

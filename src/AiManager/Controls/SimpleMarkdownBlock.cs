@@ -171,8 +171,9 @@ public sealed class SimpleMarkdownBlock : StackPanel
         var copyBtn = new CopyIconButton
         {
             CopyText = CommandDetector.NormalizeForCopy(code),
+            CopyTooltip = "copy command",
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(8, -2, -2, 0)
+            Margin = new Thickness(8, 0, 0, 0)
         };
 
         var grid = new Grid

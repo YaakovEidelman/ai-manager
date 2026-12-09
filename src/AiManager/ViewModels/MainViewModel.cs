@@ -89,7 +89,10 @@ public sealed partial class MainViewModel : ObservableObject
     private SubagentViewModel? _selectedSubagent;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInputText))]
     private string _inputText = string.Empty;
+
+    public bool HasInputText => !string.IsNullOrWhiteSpace(InputText);
 
     [ObservableProperty]
     private bool _isSlashPopupOpen;
@@ -565,7 +568,12 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task SendInputAsync()
+    public Task SendInputAsync() => SendInputInternalAsync(false);
+
+    [RelayCommand]
+    public Task SendInputNowAsync() => SendInputInternalAsync(true);
+
+    private async Task SendInputInternalAsync(bool sendImmediately)
     {
         var targetAgent = SelectedSubagent?.Parent ?? SelectedAgent;
         if (targetAgent is null)
@@ -620,7 +628,7 @@ public sealed partial class MainViewModel : ObservableObject
         InputText = string.Empty;
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
+        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl, sendImmediately);
         ScrollToBottomRequested?.Invoke(true);
     }
 
