@@ -44,6 +44,8 @@ public sealed partial class SubagentViewModel : ObservableObject
     public bool HasUserMessageDots => UserMessageDots.Count > 0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HeaderName))]
+    [NotifyPropertyChangedFor(nameof(HeaderNameTooltip))]
     private string _name;
 
     [ObservableProperty]
@@ -75,6 +77,8 @@ public sealed partial class SubagentViewModel : ObservableObject
     public bool IsWorking => Status == AgentStatus.Working;
     public bool IsDone => Status == AgentStatus.Done;
     public bool HasSummary => !string.IsNullOrWhiteSpace(Summary);
+    public string HeaderName => AgentViewModel.FormatHeaderName(Name);
+    public string? HeaderNameTooltip => AgentViewModel.IsHeaderNameTruncated(Name) ? Name : null;
     public string HeaderSubtitle => $"{SubagentType} \u00b7 child of {Parent.Name}";
     public Thickness IndentMargin => new(SpawnDepth > 1 ? 10 : 0, 0, 0, 0);
 

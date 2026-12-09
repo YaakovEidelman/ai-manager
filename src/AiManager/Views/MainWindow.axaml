@@ -652,7 +652,10 @@
                              Foreground="{StaticResource AccentNeedsYou}"
                              IsVisible="{Binding IsNeedsYou}"
                              VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding Name}"
+                  <TextBlock Text="{Binding HeaderName}"
+                             ToolTip.Tip="{Binding HeaderNameTooltip}"
+                             MaxWidth="300"
+                             TextTrimming="CharacterEllipsis"
                              FontSize="{StaticResource FontSizeMd}"
                              FontWeight="Medium"
                              Foreground="{StaticResource TextPrimary}"
@@ -854,7 +857,10 @@
                              Foreground="{StaticResource AccentNeedsYou}"
                              IsVisible="{Binding IsNeedsYou}"
                              VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding Name}"
+                  <TextBlock Text="{Binding HeaderName}"
+                             ToolTip.Tip="{Binding HeaderNameTooltip}"
+                             MaxWidth="300"
+                             TextTrimming="CharacterEllipsis"
                              FontSize="{StaticResource FontSizeMd}"
                              FontWeight="Medium"
                              Foreground="{StaticResource TextPrimary}"

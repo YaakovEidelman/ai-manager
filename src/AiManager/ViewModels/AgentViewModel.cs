@@ -121,6 +121,8 @@ public sealed partial class AgentViewModel : ObservableObject
     private double _totalCostUsd;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HeaderName))]
+    [NotifyPropertyChangedFor(nameof(HeaderNameTooltip))]
     private string _name;
 
     [ObservableProperty]
@@ -178,6 +180,29 @@ public sealed partial class AgentViewModel : ObservableObject
                     ? "connecting remote control..."
                     : "turn on Claude Remote Control";
     public bool HasSessionId => !string.IsNullOrWhiteSpace(SessionId);
+    public const int HeaderNameMaxLength = 32;
+
+    public string HeaderName => FormatHeaderName(Name);
+    public string? HeaderNameTooltip => IsHeaderNameTruncated(Name) ? Name : null;
+
+    public static bool IsHeaderNameTruncated(string? name) =>
+        !string.IsNullOrEmpty(name) && name.Length > HeaderNameMaxLength;
+
+    public static string FormatHeaderName(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return string.Empty;
+        }
+
+        if (name.Length <= HeaderNameMaxLength)
+        {
+            return name;
+        }
+
+        return name[..(HeaderNameMaxLength - 3)].TrimEnd() + "...";
+    }
+
     public bool IsFork => ParentAgent is not null;
     public bool HasForks => Forks.Count > 0;
     public bool HasExpandedForks => Forks.Count > 0 && IsForksExpanded;

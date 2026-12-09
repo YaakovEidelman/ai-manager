@@ -166,4 +166,33 @@ public sealed class PasteAndDoneCleanupTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void ChatHeaderName_TruncatesAfterMaxLengthAndSetsTooltipOnlyWhenTooLong()
+    {
+        var shortName = "fix-auth-bug";
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a1", Name = shortName, WorkingDirectory = "/tmp" },
+            _ => { },
+            _ => { },
+            action => action());
+
+        Assert.Equal(shortName, agent.HeaderName);
+        Assert.Null(agent.HeaderNameTooltip);
+
+        var longName = "this-is-a-very-long-session-title-that-keeps-going-forever";
+        agent.Name = longName;
+        Assert.True(agent.HeaderName.Length <= AgentViewModel.HeaderNameMaxLength);
+        Assert.EndsWith("...", agent.HeaderName, StringComparison.Ordinal);
+        Assert.Equal(longName, agent.HeaderNameTooltip);
+
+        var sub = new SubagentViewModel(agent, "tu1", "t1", longName, "Explore", 1);
+        Assert.True(sub.HeaderName.Length <= AgentViewModel.HeaderNameMaxLength);
+        Assert.EndsWith("...", sub.HeaderName, StringComparison.Ordinal);
+        Assert.Equal(longName, sub.HeaderNameTooltip);
+
+        agent.Name = "short";
+        Assert.Equal("short", agent.HeaderName);
+        Assert.Null(agent.HeaderNameTooltip);
+    }
 }
