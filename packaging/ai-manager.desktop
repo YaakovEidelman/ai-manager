@@ -3,6 +3,7 @@ Type=Application
 Name=ai-manager
 Comment=Minimal keyboard-first manager for Claude Code agents
 Exec=ai-manager
+Icon=ai-manager
 Terminal=false
 Categories=Development;Utility;
 StartupWMClass=ai-manager
