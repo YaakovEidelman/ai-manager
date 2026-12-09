@@ -5,7 +5,8 @@ namespace AiManager.Services;
 public sealed record ClaudeUserSettings(
     string? DefaultModel,
     string? DefaultPermissionMode,
-    IReadOnlyDictionary<string, string> Env);
+    IReadOnlyDictionary<string, string> Env,
+    bool RemoteControlAtStartup = false);
 
 public static class ClaudeSettingsReader
 {
@@ -13,28 +14,30 @@ public static class ClaudeSettingsReader
     {
         string? defaultModel = null;
         string? defaultMode = null;
+        var remoteControlAtStartup = false;
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
 
         var claudeRoot = string.IsNullOrWhiteSpace(claudeRootOverride)
             ? PlatformPaths.GetClaudeRootDirectory()
             : claudeRootOverride;
 
-        ReadLayer(Path.Combine(claudeRoot, "settings.json"), ref defaultModel, ref defaultMode, env);
+        ReadLayer(Path.Combine(claudeRoot, "settings.json"), ref defaultModel, ref defaultMode, ref remoteControlAtStartup, env);
 
         if (!string.IsNullOrWhiteSpace(workingDirectory))
         {
             var projectClaudeDir = Path.Combine(workingDirectory, ".claude");
-            ReadLayer(Path.Combine(projectClaudeDir, "settings.json"), ref defaultModel, ref defaultMode, env);
-            ReadLayer(Path.Combine(projectClaudeDir, "settings.local.json"), ref defaultModel, ref defaultMode, env);
+            ReadLayer(Path.Combine(projectClaudeDir, "settings.json"), ref defaultModel, ref defaultMode, ref remoteControlAtStartup, env);
+            ReadLayer(Path.Combine(projectClaudeDir, "settings.local.json"), ref defaultModel, ref defaultMode, ref remoteControlAtStartup, env);
         }
 
-        return new ClaudeUserSettings(defaultModel, defaultMode, env);
+        return new ClaudeUserSettings(defaultModel, defaultMode, env, remoteControlAtStartup);
     }
 
     private static void ReadLayer(
         string path,
         ref string? defaultModel,
         ref string? defaultMode,
+        ref bool remoteControlAtStartup,
         Dictionary<string, string> env)
     {
         if (!File.Exists(path))
@@ -72,6 +75,12 @@ public static class ClaudeSettingsReader
                 {
                     defaultMode = mode.Trim();
                 }
+            }
+
+            if (root.TryGetProperty("remoteControlAtStartup", out var rcEl) &&
+                rcEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                remoteControlAtStartup = rcEl.GetBoolean();
             }
 
             if (root.TryGetProperty("env", out var envEl) &&

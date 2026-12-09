@@ -177,6 +177,12 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _settingsEnableChrome = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsRcDefault))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsRcOn))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsRcOff))]
+    private string _settingsAutoRemoteControl = string.Empty;
+
+    [ObservableProperty]
     private bool _isSessionsManagerOpen;
 
     [ObservableProperty]
@@ -219,6 +225,9 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsDefaultModeAcceptEdits => string.Equals(SettingsPermissionMode, "acceptEdits", StringComparison.OrdinalIgnoreCase);
     public bool IsDefaultModePlan => string.Equals(SettingsPermissionMode, "plan", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsChromeOff => !SettingsEnableChrome;
+    public bool IsSettingsRcDefault => string.IsNullOrWhiteSpace(SettingsAutoRemoteControl);
+    public bool IsSettingsRcOn => string.Equals(SettingsAutoRemoteControl, "true", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsRcOff => string.Equals(SettingsAutoRemoteControl, "false", StringComparison.OrdinalIgnoreCase);
     public bool IsNewAgentStandard => !NewAgentUseBedrock;
     private bool DisableHooks => _config.DisableHooks ?? true;
     private bool EnableChrome => _config.EnableChrome ?? true;
@@ -472,7 +481,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await target.SendMessageAsync("/compact", _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
+        await target.SendMessageAsync("/compact", _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
     }
 
     public async Task SetSelectedPermissionModeAsync(string mode)
@@ -517,6 +526,36 @@ public sealed partial class MainViewModel : ObservableObject
         await target.SetModelAsync(option.Value, option.ResolvedModel);
     }
 
+    public async Task SetSelectedRemoteControlAsync(bool enabled, bool announceUrl = false)
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        await target.SetRemoteControlAsync(
+            enabled,
+            _claudePath,
+            DisableHooks,
+            _config.PermissionMode,
+            _config.Environment,
+            EnableChrome,
+            announceUrl);
+    }
+
+    public Task ToggleSelectedRemoteControlAsync(bool announceUrl = false)
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return SetSelectedRemoteControlAsync(!target.IsRemoteControlActive, announceUrl);
+    }
+
     public void JumpToForkParent()
     {
         if (SelectedAgent?.ParentAgent is { } parent)
@@ -551,6 +590,23 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (SelectedSubagent is null && TryParseRemoteControlSlashCommand(text, targetAgent, out var rcEnabled))
+        {
+            InputText = string.Empty;
+            IsSlashPopupOpen = false;
+            _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+            await targetAgent.SetRemoteControlAsync(
+                rcEnabled,
+                _claudePath,
+                DisableHooks,
+                _config.PermissionMode,
+                _config.Environment,
+                EnableChrome,
+                announceUrl: true);
+            ScrollToBottomRequested?.Invoke(true);
+            return;
+        }
+
         var outgoing = SelectedSubagent is not null
             ? $"[Regarding subagent \"{SelectedSubagent.Name}\" ({SelectedSubagent.SubagentType})]: {text}"
             : text;
@@ -564,7 +620,7 @@ public sealed partial class MainViewModel : ObservableObject
         InputText = string.Empty;
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
+        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -622,7 +678,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
-            await forked.StartForkedProcessAsync(_claudePath, source.SessionId, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
+            await forked.StartForkedProcessAsync(_claudePath, source.SessionId, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
         }
         catch (Exception ex)
         {
@@ -746,7 +802,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(firstMessage))
         {
             _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
+            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
         }
 
         FocusInputRequested?.Invoke();
@@ -819,7 +875,7 @@ public sealed partial class MainViewModel : ObservableObject
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         try
         {
-            await agent.RestartProcessAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
+            await agent.RestartProcessAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
         }
         catch (Exception ex)
         {
@@ -841,6 +897,12 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
         SettingsBedrockEnvText = EnvVarParser.Format(_config.BedrockEnvironment);
         SettingsEnableChrome = EnableChrome;
+        SettingsAutoRemoteControl = _config.AutoRemoteControl switch
+        {
+            true => "true",
+            false => "false",
+            _ => string.Empty
+        };
         IsSettingsOpen = true;
     }
 
@@ -863,12 +925,24 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void SetSettingsAutoRemoteControl(string value)
+    {
+        SettingsAutoRemoteControl = value?.Trim() ?? string.Empty;
+    }
+
+    [RelayCommand]
     public void SaveSettings()
     {
         _config.PermissionMode = string.IsNullOrWhiteSpace(SettingsPermissionMode)
             ? null
             : SettingsPermissionMode.Trim();
         _config.EnableChrome = SettingsEnableChrome;
+        _config.AutoRemoteControl = SettingsAutoRemoteControl switch
+        {
+            "true" => true,
+            "false" => false,
+            _ => null
+        };
         var parsedEnv = EnvVarParser.Parse(SettingsGlobalEnvText);
         _config.Environment = parsedEnv.Count == 0 ? null : parsedEnv;
         var parsedBedrock = EnvVarParser.Parse(SettingsBedrockEnvText);
@@ -1318,7 +1392,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             try
             {
-                await agent.EnsureProcessStartedAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
+                await agent.EnsureProcessStartedAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
             }
             catch (Exception ex)
             {
@@ -2288,6 +2362,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
             new("Switch Model", string.Empty, "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
+            new("Toggle Remote Control", string.Empty, "remote control mobile browser phone bridge", () => _ = ToggleSelectedRemoteControlAsync(announceUrl: true)),
             new("Toggle Session Notes", string.Empty, "notes memo scratchpad write", () =>
             {
                 if (SelectedAgent is not null)
@@ -2370,6 +2445,46 @@ public sealed partial class MainViewModel : ObservableObject
         return string.IsNullOrEmpty(shortcut) ? label : $"{shortcut}   {label}";
     }
 
+    private static bool TryParseRemoteControlSlashCommand(string text, AgentViewModel agent, out bool enabled)
+    {
+        enabled = true;
+        string? arg;
+        if (string.Equals(text, "/remote-control", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("/remote-control ", StringComparison.OrdinalIgnoreCase))
+        {
+            arg = text.Length > 15 ? text[15..].Trim() : string.Empty;
+        }
+        else if (string.Equals(text, "/rc", StringComparison.OrdinalIgnoreCase) ||
+                 text.StartsWith("/rc ", StringComparison.OrdinalIgnoreCase))
+        {
+            arg = text.Length > 3 ? text[3..].Trim() : string.Empty;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (string.Equals(arg, "off", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(arg, "stop", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(arg, "disable", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(arg, "disconnect", StringComparison.OrdinalIgnoreCase))
+        {
+            enabled = false;
+            return true;
+        }
+
+        if (string.Equals(arg, "on", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(arg, "start", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(arg, "enable", StringComparison.OrdinalIgnoreCase))
+        {
+            enabled = true;
+            return true;
+        }
+
+        enabled = !agent.IsRemoteControlActive || !string.IsNullOrWhiteSpace(agent.RemoteControlUrl);
+        return true;
+    }
+
     private static List<SlashCommandInfo> CreateDefaultSlashCommands() =>
     [
         new("clear", "Start a new session with empty context", "[name]"),
@@ -2380,6 +2495,7 @@ public sealed partial class MainViewModel : ObservableObject
         new("fork", "Fork conversation into a new agent", "[name]"),
         new("init", "Initialize CLAUDE.md for this codebase", string.Empty),
         new("model", "Switch Claude model", "<model>"),
+        new("remote-control", "Connect or disconnect Claude Remote Control", "[on|off]"),
         new("rename", "Rename current session", "[name]"),
         new("review", "Review current diff or PR", string.Empty),
         new("simplify", "Review changed code for simplification", string.Empty)

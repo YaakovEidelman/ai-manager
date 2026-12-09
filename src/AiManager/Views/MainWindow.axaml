@@ -656,6 +656,14 @@
                              VerticalAlignment="Center"
                              MaxWidth="300"
                              TextTrimming="CharacterEllipsis" />
+                  <Button x:Name="RemoteControlButton"
+                          Classes="remote-btn"
+                          Classes.connected="{Binding IsRemoteControlConnected}"
+                          IsVisible="{Binding !IsBedrock}"
+                          Click="RemoteControlButton_Click"
+                          ToolTip.Tip="{Binding RemoteControlTooltip}">
+                    <TextBlock Text="{Binding RemoteControlButtonLabel}" />
+                  </Button>
                   <Button Classes="flat-action"
                           Classes.active="{Binding IsNotesOpen}"
                           Click="ToggleNotes_Click"
@@ -1653,6 +1661,31 @@
                        TextWrapping="Wrap" />
           </StackPanel>
 
+          <StackPanel Spacing="8">
+            <TextBlock Text="remote control at startup" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsRcDefault}"
+                      Command="{Binding SetSettingsAutoRemoteControlCommand}"
+                      CommandParameter=""
+                      Content="claude default" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsRcOn}"
+                      Command="{Binding SetSettingsAutoRemoteControlCommand}"
+                      CommandParameter="true"
+                      Content="on" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsRcOff}"
+                      Command="{Binding SetSettingsAutoRemoteControlCommand}"
+                      CommandParameter="false"
+                      Content="off" />
+            </StackPanel>
+            <TextBlock Text="follows remoteControlAtStartup in ~/.claude/settings.json · subscription sessions only"
+                       FontSize="11"
+                       Foreground="{StaticResource TextMuted}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+
           <StackPanel Spacing="6">
             <TextBlock Text="global environment variables" FontSize="11.5" Foreground="{StaticResource TextDim}" />
             <TextBox x:Name="SettingsGlobalEnvInput"
@@ -1662,7 +1695,7 @@
                      Padding="10,8"
                      AcceptsReturn="True"
                      TextWrapping="NoWrap"
-                     Height="104" />
+                     Height="88" />
             <TextBlock Text="applied when starting or restarting agents · ANTHROPIC_API_KEY is always ignored for subscription login"
                        FontSize="11"
                        Foreground="{StaticResource TextMuted}"
@@ -1678,7 +1711,7 @@
                      Padding="10,8"
                      AcceptsReturn="True"
                      TextWrapping="NoWrap"
-                     Height="88" />
+                     Height="72" />
             <TextBlock Text="pre-filled when creating a new agent with bedrock"
                        FontSize="11"
                        Foreground="{StaticResource TextMuted}"

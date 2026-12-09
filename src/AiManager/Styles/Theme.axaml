@@ -39,6 +39,9 @@
     <SolidColorBrush x:Key="AccentNeedsYouBorder">#E6C38E</SolidColorBrush>
     <SolidColorBrush x:Key="BedrockBg">#EEF4FC</SolidColorBrush>
     <SolidColorBrush x:Key="BedrockBorder">#C4DAF5</SolidColorBrush>
+    <SolidColorBrush x:Key="RemoteOnText">#1D7A46</SolidColorBrush>
+    <SolidColorBrush x:Key="RemoteOnBg">#EAF7EF</SolidColorBrush>
+    <SolidColorBrush x:Key="RemoteOnBorder">#B9E2C9</SolidColorBrush>
   </Styles.Resources>
 
   <Style Selector="Window">
@@ -702,5 +705,34 @@
 
   <Style Selector="Button.subagent-drawer-toggle:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.remote-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="7,3" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Button.remote-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.remote-btn.connected">
+    <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource RemoteOnBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
+  </Style>
+
+  <Style Selector="Button.remote-btn.connected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
+  </Style>
+
+  <Style Selector="Button.remote-btn.connected:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
   </Style>
 </Styles>

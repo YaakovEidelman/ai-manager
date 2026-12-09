@@ -7,6 +7,7 @@ public sealed class AppConfig
     public string? LastFolder { get; set; }
     public bool? DisableHooks { get; set; }
     public bool? EnableChrome { get; set; }
+    public bool? AutoRemoteControl { get; set; }
     public string? PermissionMode { get; set; }
     public Dictionary<string, string>? Environment { get; set; }
     public Dictionary<string, string>? BedrockEnvironment { get; set; }

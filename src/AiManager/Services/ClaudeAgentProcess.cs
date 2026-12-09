@@ -174,6 +174,12 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         return SendLineAsync(ClaudeProtocol.BuildSetModelRequest(reqId, model.Trim()));
     }
 
+    public Task SendRemoteControlAsync(bool enabled)
+    {
+        var reqId = enabled ? $"rc_on_{Guid.NewGuid():N}" : $"rc_off_{Guid.NewGuid():N}";
+        return SendLineAsync(ClaudeProtocol.BuildRemoteControlRequest(reqId, enabled));
+    }
+
     public Task SendPermissionAllowAsync(PermissionPromptItem prompt, bool always)
     {
         var payload = ClaudeProtocol.BuildPermissionAllowResponse(

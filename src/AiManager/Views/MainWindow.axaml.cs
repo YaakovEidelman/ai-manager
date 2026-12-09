@@ -5,6 +5,7 @@ using AiManager.ViewModels;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -1037,6 +1038,67 @@ public sealed partial class MainWindow : Window
         {
             OnFocusNotesRequested();
         }
+    }
+
+    private void RemoteControlButton_Click(object? sender, RoutedEventArgs e)
+    {
+        var vm = ViewModel;
+        var target = vm?.SelectedSubagent?.Parent ?? vm?.SelectedAgent;
+        if (vm is null || target is null)
+        {
+            return;
+        }
+
+        if (!target.IsRemoteControlConnected && !target.IsRemoteControlConnecting)
+        {
+            _ = vm.SetSelectedRemoteControlAsync(true);
+            return;
+        }
+
+        var flyout = new MenuFlyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight
+        };
+
+        flyout.Items.Add(new MenuItem
+        {
+            Header = target.IsRemoteControlConnected ? "Remote Control connected" : "Connecting Remote Control...",
+            IsEnabled = false
+        });
+
+        if (target.HasRemoteControlUrl)
+        {
+            var url = target.RemoteControlUrl!;
+            var openItem = new MenuItem { Header = "Open in browser" };
+            openItem.Click += (_, _) => LinkLauncher.Open(url);
+            flyout.Items.Add(openItem);
+
+            var copyItem = new MenuItem { Header = "Copy remote link" };
+            copyItem.Click += async (_, _) =>
+            {
+                var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+                if (clipboard is not null)
+                {
+                    try
+                    {
+                        await clipboard.SetTextAsync(url);
+                    }
+                    catch
+                    {
+                    }
+                }
+            };
+            flyout.Items.Add(copyItem);
+        }
+
+        flyout.Items.Add(new Separator());
+
+        var disconnectItem = new MenuItem { Header = "Disconnect" };
+        disconnectItem.Classes.Add("danger");
+        disconnectItem.Click += (_, _) => _ = vm.SetSelectedRemoteControlAsync(false);
+        flyout.Items.Add(disconnectItem);
+
+        flyout.ShowAt(RemoteControlButton);
     }
 
     private void PermissionModeMenu_Click(object? sender, RoutedEventArgs e)

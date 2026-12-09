@@ -20,6 +20,8 @@ public sealed partial class AgentViewModel : ObservableObject
     private ClaudeAgentProcess? _process;
     private bool _stoppingIntentional;
     private bool _hasExactContextWindow;
+    private bool? _autoRemoteControlPreference;
+    private bool _announceNextRemoteUrl;
 
     public AgentViewModel(
         AgentRecord record,
@@ -130,10 +132,40 @@ public sealed partial class AgentViewModel : ObservableObject
     [ObservableProperty]
     private bool _isNotesOpen;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemoteControlButtonLabel))]
+    [NotifyPropertyChangedFor(nameof(RemoteControlTooltip))]
+    [NotifyPropertyChangedFor(nameof(IsRemoteControlActive))]
+    private bool _isRemoteControlConnected;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemoteControlButtonLabel))]
+    [NotifyPropertyChangedFor(nameof(RemoteControlTooltip))]
+    [NotifyPropertyChangedFor(nameof(IsRemoteControlActive))]
+    private bool _isRemoteControlConnecting;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRemoteControlUrl))]
+    [NotifyPropertyChangedFor(nameof(RemoteControlTooltip))]
+    private string? _remoteControlUrl;
+
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
     public string NotesButtonLabel => HasNotes ? "notes \u25cf" : "notes";
     public string BedrockLabel => !string.IsNullOrWhiteSpace(BedrockRegion) ? $"bedrock \u00b7 {BedrockRegion}" : "bedrock";
+    public bool HasRemoteControlUrl => !string.IsNullOrWhiteSpace(RemoteControlUrl);
+    public bool IsRemoteControlActive => IsRemoteControlConnected || IsRemoteControlConnecting;
+    public string RemoteControlButtonLabel => IsRemoteControlConnected
+        ? "remote \u25cf"
+        : IsRemoteControlConnecting ? "remote \u25d0" : "remote";
+    public string RemoteControlTooltip =>
+        IsRemoteControlConnected && HasRemoteControlUrl
+            ? $"remote control connected\n{RemoteControlUrl}\nclick to open, copy, or disconnect"
+            : IsRemoteControlConnected
+                ? "remote control connected\nclick for options"
+                : IsRemoteControlConnecting
+                    ? "connecting remote control..."
+                    : "turn on Claude Remote Control";
     public bool HasSessionId => !string.IsNullOrWhiteSpace(SessionId);
     public bool IsFork => ParentAgent is not null;
     public bool HasForks => Forks.Count > 0;
@@ -478,7 +510,8 @@ public sealed partial class AgentViewModel : ObservableObject
         bool disableHooks = true,
         string? defaultPermissionMode = null,
         IReadOnlyDictionary<string, string>? globalEnvironment = null,
-        bool enableChrome = true)
+        bool enableChrome = true,
+        bool? autoRemoteControl = null)
     {
         if (_process is { IsRunning: true })
         {
@@ -490,6 +523,7 @@ public sealed partial class AgentViewModel : ObservableObject
             throw new DirectoryNotFoundException($"Directory not found: {WorkingDirectory}");
         }
 
+        _autoRemoteControlPreference = autoRemoteControl;
         _stoppingIntentional = false;
         var proc = new ClaudeAgentProcess();
         proc.EventReceived += HandleClaudeEvent;
@@ -511,7 +545,8 @@ public sealed partial class AgentViewModel : ObservableObject
         bool disableHooks = true,
         string? defaultPermissionMode = null,
         IReadOnlyDictionary<string, string>? globalEnvironment = null,
-        bool enableChrome = true)
+        bool enableChrome = true,
+        bool? autoRemoteControl = null)
     {
         if (_process is { IsRunning: true })
         {
@@ -523,6 +558,7 @@ public sealed partial class AgentViewModel : ObservableObject
             throw new DirectoryNotFoundException($"Directory not found: {WorkingDirectory}");
         }
 
+        _autoRemoteControlPreference = autoRemoteControl;
         _stoppingIntentional = false;
         var proc = new ClaudeAgentProcess();
         proc.EventReceived += HandleClaudeEvent;
@@ -598,12 +634,103 @@ public sealed partial class AgentViewModel : ObservableObject
         bool disableHooks = true,
         string? defaultPermissionMode = null,
         IReadOnlyDictionary<string, string>? globalEnvironment = null,
-        bool enableChrome = true)
+        bool enableChrome = true,
+        bool? autoRemoteControl = null)
     {
         await StopProcessAsync();
         if (!string.IsNullOrWhiteSpace(claudePath) && !string.IsNullOrWhiteSpace(SessionId))
         {
-            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome);
+            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome, autoRemoteControl);
+        }
+    }
+
+    public async Task SetRemoteControlAsync(
+        bool enabled,
+        string? claudePath,
+        bool disableHooks = true,
+        string? defaultPermissionMode = null,
+        IReadOnlyDictionary<string, string>? globalEnvironment = null,
+        bool enableChrome = true,
+        bool announceUrl = false)
+    {
+        if (enabled && IsBedrock)
+        {
+            ErrorMessage = "Remote Control is not available on Bedrock sessions";
+            return;
+        }
+
+        if (enabled)
+        {
+            if (string.IsNullOrWhiteSpace(claudePath))
+            {
+                ErrorMessage = "claude CLI not found on PATH";
+                return;
+            }
+
+            _announceNextRemoteUrl = announceUrl;
+            ErrorMessage = null;
+
+            if (IsRemoteControlConnected)
+            {
+                if (announceUrl && !string.IsNullOrWhiteSpace(RemoteControlUrl))
+                {
+                    _announceNextRemoteUrl = false;
+                    Items.Add(new UserMessageItem
+                    {
+                        Text = $"remote control connected: {RemoteControlUrl}",
+                        IsSystemNotice = true,
+                        Timestamp = DateTimeOffset.UtcNow
+                    });
+                    ConversationUpdated?.Invoke();
+                }
+
+                return;
+            }
+
+            IsRemoteControlConnecting = true;
+            try
+            {
+                await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome, autoRemoteControl: false);
+                if (_process is { IsRunning: true })
+                {
+                    await _process.SendRemoteControlAsync(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                IsRemoteControlConnecting = false;
+                _announceNextRemoteUrl = false;
+                ErrorMessage = ex.Message;
+            }
+
+            return;
+        }
+
+        _announceNextRemoteUrl = false;
+        if (_process is { IsRunning: true })
+        {
+            try
+            {
+                await _process.SendRemoteControlAsync(false);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+            }
+        }
+
+        IsRemoteControlConnected = false;
+        IsRemoteControlConnecting = false;
+        RemoteControlUrl = null;
+        if (announceUrl)
+        {
+            Items.Add(new UserMessageItem
+            {
+                Text = "remote control disconnected",
+                IsSystemNotice = true,
+                Timestamp = DateTimeOffset.UtcNow
+            });
+            ConversationUpdated?.Invoke();
         }
     }
 
@@ -626,7 +753,8 @@ public sealed partial class AgentViewModel : ObservableObject
         bool disableHooks = true,
         string? defaultPermissionMode = null,
         IReadOnlyDictionary<string, string>? globalEnvironment = null,
-        bool enableChrome = true)
+        bool enableChrome = true,
+        bool? autoRemoteControl = null)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -662,7 +790,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         try
         {
-            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome);
+            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome, autoRemoteControl);
             if (_process is not null)
             {
                 await _process.SendUserMessageAsync(trimmed);
@@ -798,6 +926,7 @@ public sealed partial class AgentViewModel : ObservableObject
         proc.Exited -= HandleProcessExited;
         await proc.StopAsync();
         await proc.DisposeAsync();
+        ResetRemoteControlState();
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
@@ -886,6 +1015,62 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (ctrlEv.Commands.Count > 0)
                 {
                     _onSlashCommands(ctrlEv.Commands);
+                }
+                break;
+
+            case RemoteControlCapabilitiesEvent capEv:
+                var shouldAutoEnable = _autoRemoteControlPreference ?? capEv.AutoEnable;
+                if (capEv.Available &&
+                    shouldAutoEnable &&
+                    !IsBedrock &&
+                    !IsRemoteControlConnected &&
+                    !IsRemoteControlConnecting &&
+                    _process is { IsRunning: true })
+                {
+                    IsRemoteControlConnecting = true;
+                    _ = SendAutoRemoteControlAsync(_process);
+                }
+                break;
+
+            case RemoteControlStateEvent rcEv:
+                if (!string.IsNullOrWhiteSpace(rcEv.ErrorMessage))
+                {
+                    IsRemoteControlConnecting = false;
+                    IsRemoteControlConnected = false;
+                    _announceNextRemoteUrl = false;
+                    ErrorMessage = rcEv.ErrorMessage;
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(rcEv.SessionUrl))
+                    {
+                        RemoteControlUrl = rcEv.SessionUrl;
+                    }
+
+                    if (rcEv.IsConnected == true)
+                    {
+                        IsRemoteControlConnecting = false;
+                        IsRemoteControlConnected = true;
+                        if (_announceNextRemoteUrl && !string.IsNullOrWhiteSpace(RemoteControlUrl))
+                        {
+                            _announceNextRemoteUrl = false;
+                            Items.Add(new UserMessageItem
+                            {
+                                Text = $"remote control connected: {RemoteControlUrl}",
+                                IsSystemNotice = true,
+                                Timestamp = DateTimeOffset.UtcNow
+                            });
+                            ConversationUpdated?.Invoke();
+                        }
+                    }
+                    else if (rcEv.IsConnected == false)
+                    {
+                        ResetRemoteControlState();
+                    }
+                    else if (rcEv.State is "connecting" or "reconnecting")
+                    {
+                        IsRemoteControlConnecting = true;
+                    }
                 }
                 break;
 
@@ -1326,6 +1511,7 @@ public sealed partial class AgentViewModel : ObservableObject
             }
 
             _process = null;
+            ResetRemoteControlState();
             OnPropertyChanged(nameof(IsProcessRunning));
             if (Status == AgentStatus.Working)
             {
@@ -1336,6 +1522,30 @@ public sealed partial class AgentViewModel : ObservableObject
                 SyncRecord();
             }
         });
+    }
+
+    private void ResetRemoteControlState()
+    {
+        IsRemoteControlConnected = false;
+        IsRemoteControlConnecting = false;
+        RemoteControlUrl = null;
+        _announceNextRemoteUrl = false;
+    }
+
+    private async Task SendAutoRemoteControlAsync(ClaudeAgentProcess proc)
+    {
+        try
+        {
+            await proc.SendRemoteControlAsync(true);
+        }
+        catch (Exception ex)
+        {
+            _dispatch(() =>
+            {
+                IsRemoteControlConnecting = false;
+                ErrorMessage = ex.Message;
+            });
+        }
     }
 
     private BackgroundTaskViewModel? FindBackgroundTask(string? id)

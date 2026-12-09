@@ -9,6 +9,8 @@ public sealed record SessionInitEvent(string SessionId, string? Model, string? C
 public sealed record PermissionModeChangedEvent(string Mode) : ClaudeEvent;
 public sealed record ModelChangedEvent(string Model) : ClaudeEvent;
 public sealed record AvailableModelsEvent(List<ModelOptionInfo> Models) : ClaudeEvent;
+public sealed record RemoteControlCapabilitiesEvent(bool Available, bool AutoEnable) : ClaudeEvent;
+public sealed record RemoteControlStateEvent(string RequestId, bool? IsConnected, string? State, string? SessionUrl, string? ErrorMessage = null) : ClaudeEvent;
 public sealed record InitControlResponseEvent(string RequestId, List<SlashCommandInfo> Commands) : ClaudeEvent;
 public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
@@ -90,6 +92,17 @@ public static class ClaudeProtocol
             type = "control_request",
             request_id = requestId,
             request = new { subtype = "set_model", model }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildRemoteControlRequest(string requestId, bool enabled)
+    {
+        var payload = new
+        {
+            type = "control_request",
+            request_id = requestId,
+            request = new { subtype = "remote_control", enabled }
         };
         return JsonSerializer.Serialize(payload);
     }
@@ -246,8 +259,29 @@ public static class ClaudeProtocol
         }
 
         var requestId = GetString(respEnvelope, "request_id") ?? string.Empty;
+        var respSubtype = GetString(respEnvelope, "subtype");
+        if (string.Equals(respSubtype, "error", StringComparison.Ordinal))
+        {
+            if (requestId.StartsWith("rc_", StringComparison.Ordinal))
+            {
+                var errMsg = GetString(respEnvelope, "error") ?? "Remote Control request failed";
+                events.Add(new RemoteControlStateEvent(requestId, false, "error", null, errMsg));
+            }
+
+            return;
+        }
+
         if (!respEnvelope.TryGetProperty("response", out var inner) || inner.ValueKind != JsonValueKind.Object)
         {
+            if (requestId.StartsWith("rc_off_", StringComparison.Ordinal))
+            {
+                events.Add(new RemoteControlStateEvent(requestId, false, "disconnected", null));
+            }
+            else if (requestId.StartsWith("rc_on_", StringComparison.Ordinal))
+            {
+                events.Add(new RemoteControlStateEvent(requestId, true, "connected", null));
+            }
+
             return;
         }
 
@@ -314,6 +348,28 @@ public static class ClaudeProtocol
         if (!string.IsNullOrWhiteSpace(updatedModel))
         {
             events.Add(new ModelChangedEvent(updatedModel));
+        }
+
+        if (inner.TryGetProperty("remote_control_available", out _) ||
+            inner.TryGetProperty("remote_control_auto_enable", out _))
+        {
+            events.Add(new RemoteControlCapabilitiesEvent(
+                GetBool(inner, "remote_control_available"),
+                GetBool(inner, "remote_control_auto_enable")));
+        }
+
+        var sessionUrl = GetString(inner, "session_url");
+        if (!string.IsNullOrWhiteSpace(sessionUrl))
+        {
+            events.Add(new RemoteControlStateEvent(requestId, true, "connected", sessionUrl));
+        }
+        else if (requestId.StartsWith("rc_off_", StringComparison.Ordinal))
+        {
+            events.Add(new RemoteControlStateEvent(requestId, false, "disconnected", null));
+        }
+        else if (requestId.StartsWith("rc_on_", StringComparison.Ordinal))
+        {
+            events.Add(new RemoteControlStateEvent(requestId, true, "connected", null));
         }
     }
 
@@ -479,6 +535,18 @@ public static class ClaudeProtocol
             {
                 events.Add(new PermissionModeChangedEvent(mode));
             }
+        }
+        else if (subtype == "bridge_state")
+        {
+            var state = GetString(root, "state") ?? string.Empty;
+            var url = GetString(root, "session_url");
+            bool? connected = state.ToLowerInvariant() switch
+            {
+                "ready" or "connected" => true,
+                "disconnected" or "closed" or "failed" or "error" => false,
+                _ => null
+            };
+            events.Add(new RemoteControlStateEvent(string.Empty, connected, state, url));
         }
         else if (subtype == "init")
         {
