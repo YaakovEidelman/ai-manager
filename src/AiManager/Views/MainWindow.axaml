@@ -554,7 +554,7 @@
         <Grid RowDefinitions="*,Auto"
               IsVisible="{Binding HasActiveSelection}">
           <Grid Grid.Row="0"
-                RowDefinitions="Auto,*,Auto,Auto"
+                RowDefinitions="Auto,Auto,*,Auto,Auto"
                 IsVisible="{Binding IsViewingParentAgent}">
             <Border Grid.Row="0"
                     DataContext="{Binding SelectedAgent}"
@@ -598,6 +598,14 @@
                                FontSize="11"
                                Foreground="{StaticResource TextDim}" />
                   </Border>
+                  <Border Classes="tag-pill-bedrock"
+                          IsVisible="{Binding IsBedrock}"
+                          ToolTip.Tip="connected to AWS Bedrock (CLAUDE_CODE_USE_BEDROCK=1)"
+                          VerticalAlignment="Center">
+                    <TextBlock Text="{Binding BedrockLabel}"
+                               FontSize="11"
+                               Foreground="{StaticResource TextLink}" />
+                  </Border>
                   <TextBlock Text="{Binding WorkingDirectory}"
                              FontSize="{StaticResource FontSizeSm}"
                              Foreground="{StaticResource TextMuted}"
@@ -612,11 +620,52 @@
                              VerticalAlignment="Center"
                              MaxWidth="300"
                              TextTrimming="CharacterEllipsis" />
+                  <Button Classes="flat-action"
+                          Classes.active="{Binding IsNotesOpen}"
+                          Click="ToggleNotes_Click"
+                          ToolTip.Tip="session notes">
+                    <TextBlock Text="{Binding NotesButtonLabel}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextDim}" />
+                  </Button>
                 </StackPanel>
               </Grid>
             </Border>
 
-            <Grid Grid.Row="1"
+            <Border Grid.Row="1"
+                    DataContext="{Binding SelectedAgent}"
+                    IsVisible="{Binding IsNotesOpen}"
+                    Classes="notes-drawer">
+              <StackPanel Spacing="6" MaxWidth="820" HorizontalAlignment="Stretch">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="notes"
+                               FontSize="11.5"
+                               FontWeight="Medium"
+                               Foreground="{StaticResource TextDim}" />
+                    <TextBlock Text="saved with this chat"
+                               FontSize="10.5"
+                               Foreground="{StaticResource TextMuted}" />
+                  </StackPanel>
+                  <Button Grid.Column="1"
+                          Classes="flat-action"
+                          Command="{Binding ToggleNotesCommand}">
+                    <TextBlock Text="hide" FontSize="11" Foreground="{StaticResource TextMuted}" />
+                  </Button>
+                </Grid>
+                <TextBox x:Name="SessionNotesInput"
+                         Text="{Binding Notes, Mode=TwoWay}"
+                         PlaceholderText="jot down notes, links, or reminders for this session..."
+                         FontSize="{StaticResource FontSizeSm}"
+                         Padding="10,8"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         MinHeight="72"
+                         MaxHeight="160" />
+              </StackPanel>
+            </Border>
+
+            <Grid Grid.Row="2"
                   ColumnDefinitions="*,Auto"
                   DataContext="{Binding SelectedAgent}">
               <ScrollViewer Grid.Column="0"
@@ -658,7 +707,7 @@
               </Border>
             </Grid>
 
-            <Border Grid.Row="2"
+            <Border Grid.Row="3"
                     DataContext="{Binding SelectedAgent}"
                     Classes="working-indicator">
               <StackPanel Orientation="Horizontal"
@@ -681,7 +730,7 @@
               </StackPanel>
             </Border>
 
-            <Border Grid.Row="3"
+            <Border Grid.Row="4"
                     DataContext="{Binding SelectedAgent}"
                     IsVisible="{Binding IsInExternalTerminal}"
                     Classes="status-banner"
@@ -912,6 +961,14 @@
                                  VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
+                  <Border Classes="tag-pill-bedrock"
+                          IsVisible="{Binding IsBedrock}"
+                          ToolTip.Tip="{Binding BedrockLabel}"
+                          VerticalAlignment="Center">
+                    <TextBlock Text="bedrock"
+                               FontSize="10.5"
+                               Foreground="{StaticResource TextLink}" />
+                  </Border>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                   <Button Classes="flat-action"
@@ -1320,6 +1377,33 @@
                      Padding="10,8" />
           </StackPanel>
 
+          <StackPanel Spacing="8">
+            <TextBlock Text="provider" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsNewAgentStandard}"
+                      Command="{Binding SetNewAgentBedrockCommand}"
+                      CommandParameter="false"
+                      Content="claude" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding NewAgentUseBedrock}"
+                      Command="{Binding SetNewAgentBedrockCommand}"
+                      CommandParameter="true"
+                      Content="bedrock" />
+            </StackPanel>
+            <StackPanel Spacing="4" IsVisible="{Binding NewAgentUseBedrock}">
+              <TextBlock Text="bedrock session env vars" FontSize="11" Foreground="{StaticResource TextMuted}" />
+              <TextBox x:Name="NewAgentBedrockEnvInput"
+                       Text="{Binding NewAgentBedrockEnvText, Mode=TwoWay}"
+                       PlaceholderText="CLAUDE_CODE_USE_BEDROCK=1&#10;AWS_REGION=us-east-1"
+                       FontSize="{StaticResource FontSizeSm}"
+                       Padding="10,8"
+                       AcceptsReturn="True"
+                       TextWrapping="NoWrap"
+                       Height="76" />
+            </StackPanel>
+          </StackPanel>
+
           <StackPanel Spacing="6">
             <TextBlock Text="first message" FontSize="11.5" Foreground="{StaticResource TextDim}" />
             <TextBox x:Name="NewAgentMessageInput"
@@ -1336,6 +1420,17 @@
                      IsVisible="{Binding NewAgentError, Converter={x:Static ObjectConverters.IsNotNull}}"
                      FontSize="{StaticResource FontSizeSm}"
                      Foreground="{StaticResource AccentNeedsYou}" />
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="flat-action"
+                    Command="{Binding CreateAgentCommand}">
+              <TextBlock Text="create" Foreground="{StaticResource TextPrimary}" />
+            </Button>
+            <Button Classes="flat-action"
+                    Command="{Binding CloseNewAgentCommand}">
+              <TextBlock Text="cancel" Foreground="{StaticResource TextDim}" />
+            </Button>
+          </StackPanel>
 
           <TextBlock Text="enter to start · esc to cancel"
                      FontSize="11.5"
@@ -1531,8 +1626,24 @@
                      Padding="10,8"
                      AcceptsReturn="True"
                      TextWrapping="NoWrap"
-                     Height="150" />
+                     Height="104" />
             <TextBlock Text="applied when starting or restarting agents · ANTHROPIC_API_KEY is always ignored for subscription login"
+                       FontSize="11"
+                       Foreground="{StaticResource TextMuted}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="bedrock default env vars" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <TextBox x:Name="SettingsBedrockEnvInput"
+                     Text="{Binding SettingsBedrockEnvText, Mode=TwoWay}"
+                     PlaceholderText="AWS_REGION=us-east-1&#10;AWS_PROFILE=default"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Padding="10,8"
+                     AcceptsReturn="True"
+                     TextWrapping="NoWrap"
+                     Height="88" />
+            <TextBlock Text="pre-filled when creating a new agent with bedrock"
                        FontSize="11"
                        Foreground="{StaticResource TextMuted}"
                        TextWrapping="Wrap" />

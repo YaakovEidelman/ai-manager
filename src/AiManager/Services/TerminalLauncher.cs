@@ -93,7 +93,7 @@ public static class TerminalLauncher
         return new TerminalLaunchSpec(selectedTerminal, args, workingDirectory);
     }
 
-    public static Process? Start(TerminalLaunchSpec spec)
+    public static Process? Start(TerminalLaunchSpec spec, IReadOnlyDictionary<string, string>? extraEnvironment = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -105,6 +105,18 @@ public static class TerminalLauncher
         foreach (var arg in spec.Arguments)
         {
             psi.ArgumentList.Add(arg);
+        }
+
+        if (extraEnvironment is not null)
+        {
+            foreach (var (k, v) in extraEnvironment)
+            {
+                if (!string.IsNullOrWhiteSpace(k) &&
+                    !string.Equals(k, "ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
+                {
+                    psi.Environment[k] = v;
+                }
+            }
         }
 
         var keys = psi.Environment.Keys

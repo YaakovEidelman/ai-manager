@@ -14,6 +14,7 @@ public sealed class AgentRecord
     public string? PermissionMode { get; set; }
     public string? Model { get; set; }
     public string? GroupName { get; set; }
+    public string? Notes { get; set; }
     public Dictionary<string, string>? Environment { get; set; }
     public bool IsViewed { get; set; } = true;
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;

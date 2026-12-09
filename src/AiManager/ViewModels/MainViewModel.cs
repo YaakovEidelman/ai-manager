@@ -59,6 +59,7 @@ public sealed partial class MainViewModel : ObservableObject
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         LoadPersistedAgents();
+        RefreshAllAgentsStartupInfo();
         RefreshProjectSkills(SelectedAgent?.WorkingDirectory);
         RebuildSlashCommands();
     }
@@ -121,6 +122,13 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _newAgentError;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNewAgentStandard))]
+    private bool _newAgentUseBedrock;
+
+    [ObservableProperty]
+    private string _newAgentBedrockEnvText = string.Empty;
+
+    [ObservableProperty]
     private bool _isGroupModalOpen;
 
     [ObservableProperty]
@@ -160,6 +168,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private string _settingsGlobalEnvText = string.Empty;
+
+    [ObservableProperty]
+    private string _settingsBedrockEnvText = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSettingsChromeOff))]
@@ -208,6 +219,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsDefaultModeAcceptEdits => string.Equals(SettingsPermissionMode, "acceptEdits", StringComparison.OrdinalIgnoreCase);
     public bool IsDefaultModePlan => string.Equals(SettingsPermissionMode, "plan", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsChromeOff => !SettingsEnableChrome;
+    public bool IsNewAgentStandard => !NewAgentUseBedrock;
     private bool DisableHooks => _config.DisableHooks ?? true;
     private bool EnableChrome => _config.EnableChrome ?? true;
 
@@ -222,6 +234,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action<bool>? ScrollToBottomRequested;
     public event Action? OpenModelSwitcherRequested;
     public event Action? FocusGroupModalRequested;
+    public event Action? FocusNotesRequested;
 
     partial void OnInputTextChanged(string value)
     {
@@ -594,6 +607,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
 
         var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
+        forked.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         var transcriptPath = PlatformPaths.FindTranscriptPath(source.WorkingDirectory, source.SessionId);
         if (transcriptPath is not null)
         {
@@ -633,6 +647,8 @@ public sealed partial class MainViewModel : ObservableObject
         NewAgentName = string.Empty;
         NewAgentDescription = string.Empty;
         NewAgentMessage = string.Empty;
+        NewAgentUseBedrock = false;
+        NewAgentBedrockEnvText = EnvVarParser.Format(BedrockHelper.BuildBedrockEnvironment(_config.BedrockEnvironment));
         if (string.IsNullOrWhiteSpace(NewAgentFolder))
         {
             NewAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
@@ -641,6 +657,17 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         IsNewAgentOpen = true;
+    }
+
+    [RelayCommand]
+    public void SetNewAgentBedrock(string value)
+    {
+        var useBedrock = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        NewAgentUseBedrock = useBedrock;
+        if (useBedrock && string.IsNullOrWhiteSpace(NewAgentBedrockEnvText))
+        {
+            NewAgentBedrockEnvText = EnvVarParser.Format(BedrockHelper.BuildBedrockEnvironment(_config.BedrockEnvironment));
+        }
     }
 
     [RelayCommand]
@@ -672,18 +699,38 @@ public sealed partial class MainViewModel : ObservableObject
 
         var description = string.IsNullOrWhiteSpace(NewAgentDescription) ? null : NewAgentDescription.Trim();
         var firstMessage = NewAgentMessage.Trim();
+        Dictionary<string, string>? agentEnv = null;
+        if (NewAgentUseBedrock)
+        {
+            var parsedBedrock = EnvVarParser.Parse(NewAgentBedrockEnvText);
+            if (!parsedBedrock.Keys.Any(k => string.Equals(k, "CLAUDE_CODE_USE_BEDROCK", StringComparison.OrdinalIgnoreCase)))
+            {
+                parsedBedrock["CLAUDE_CODE_USE_BEDROCK"] = "1";
+            }
+
+            if (!parsedBedrock.Keys.Any(k => string.Equals(k, "AWS_REGION", StringComparison.OrdinalIgnoreCase)) &&
+                !parsedBedrock.Keys.Any(k => string.Equals(k, "AWS_DEFAULT_REGION", StringComparison.OrdinalIgnoreCase)))
+            {
+                parsedBedrock["AWS_REGION"] = BedrockHelper.GetEffectiveAwsRegion(null, _config.BedrockEnvironment) ?? "us-east-1";
+            }
+
+            agentEnv = parsedBedrock;
+        }
+
         var record = new AgentRecord
         {
             Id = Guid.NewGuid().ToString("N")[..12],
             Name = name,
             Description = description,
             WorkingDirectory = folder,
+            Environment = agentEnv,
             Status = AgentStatus.Done,
             CreatedAtUtc = DateTimeOffset.UtcNow,
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
         var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
+        vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
 
         _config.LastFolder = folder;
@@ -750,6 +797,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         var parsedEnv = EnvVarParser.Parse(EditAgentEnvText);
         agent.UpdateDetails(EditAgentName, EditAgentDescription, parsedEnv);
+        agent.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         if (!string.IsNullOrWhiteSpace(agent.SessionId))
         {
             _catalog.SaveSessionMetadata(agent.SessionId, agent.Name, agent.Description);
@@ -791,6 +839,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsGroupModalOpen = false;
         SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
+        SettingsBedrockEnvText = EnvVarParser.Format(_config.BedrockEnvironment);
         SettingsEnableChrome = EnableChrome;
         IsSettingsOpen = true;
     }
@@ -822,7 +871,10 @@ public sealed partial class MainViewModel : ObservableObject
         _config.EnableChrome = SettingsEnableChrome;
         var parsedEnv = EnvVarParser.Parse(SettingsGlobalEnvText);
         _config.Environment = parsedEnv.Count == 0 ? null : parsedEnv;
+        var parsedBedrock = EnvVarParser.Parse(SettingsBedrockEnvText);
+        _config.BedrockEnvironment = parsedBedrock.Count == 0 ? null : parsedBedrock;
         _store.SaveConfig(_config);
+        RefreshAllAgentsStartupInfo();
         RebuildSlashCommands();
         IsSettingsOpen = false;
     }
@@ -887,6 +939,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
         vm.LoadTranscriptFromDisk();
+        vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
 
         RefreshGroups();
@@ -1229,7 +1282,8 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             var launchedAt = DateTimeOffset.UtcNow;
-            var proc = TerminalLauncher.Start(spec);
+            var mergedEnv = EnvVarParser.Merge(_config.Environment, agent.Record.Environment);
+            var proc = TerminalLauncher.Start(spec, mergedEnv);
             if (proc is null)
             {
                 agent.IsInExternalTerminal = false;
@@ -1707,6 +1761,7 @@ public sealed partial class MainViewModel : ObservableObject
                 PermissionMode = a.Record.PermissionMode,
                 Model = a.Record.Model,
                 GroupName = a.Record.GroupName,
+                Notes = a.Record.Notes,
                 Environment = a.Record.Environment is { Count: > 0 }
                     ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
                     : null,
@@ -2166,6 +2221,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         _availableModels = models;
         OnPropertyChanged(nameof(AvailableModels));
+        RefreshAllAgentsStartupInfo();
         var snapshot = models.ToList();
         _ = Task.Run(() =>
         {
@@ -2177,6 +2233,14 @@ public sealed partial class MainViewModel : ObservableObject
             {
             }
         });
+    }
+
+    private void RefreshAllAgentsStartupInfo()
+    {
+        foreach (var agent in _allAgents)
+        {
+            agent.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
+        }
     }
 
     private static void DispatchToUi(Action action)
@@ -2224,6 +2288,17 @@ public sealed partial class MainViewModel : ObservableObject
             new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
             new("Switch Model", string.Empty, "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
+            new("Toggle Session Notes", string.Empty, "notes memo scratchpad write", () =>
+            {
+                if (SelectedAgent is not null)
+                {
+                    SelectedAgent.ToggleNotes();
+                    if (SelectedAgent.IsNotesOpen)
+                    {
+                        FocusNotesRequested?.Invoke();
+                    }
+                }
+            }),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())

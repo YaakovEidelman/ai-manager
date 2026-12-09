@@ -38,6 +38,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _sessionId = record.SessionId;
         _permissionMode = record.PermissionMode;
         _modelName = record.Model;
+        _notes = record.Notes ?? string.Empty;
         _isViewed = record.IsViewed;
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
         RefreshGitBranch();
@@ -113,7 +114,26 @@ public sealed partial class AgentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasDescription))]
     private string? _description;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BedrockLabel))]
+    private bool _isBedrock;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BedrockLabel))]
+    private string? _bedrockRegion;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNotes))]
+    [NotifyPropertyChangedFor(nameof(NotesButtonLabel))]
+    private string _notes = string.Empty;
+
+    [ObservableProperty]
+    private bool _isNotesOpen;
+
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+    public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
+    public string NotesButtonLabel => HasNotes ? "notes \u25cf" : "notes";
+    public string BedrockLabel => !string.IsNullOrWhiteSpace(BedrockRegion) ? $"bedrock \u00b7 {BedrockRegion}" : "bedrock";
     public bool HasSessionId => !string.IsNullOrWhiteSpace(SessionId);
     public bool IsFork => ParentAgent is not null;
     public bool HasForks => Forks.Count > 0;
@@ -227,6 +247,92 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(HasForks));
         OnPropertyChanged(nameof(HasExpandedForks));
         OnPropertyChanged(nameof(ForkCountText));
+    }
+
+    [RelayCommand]
+    public void ToggleNotes()
+    {
+        IsNotesOpen = !IsNotesOpen;
+    }
+
+    partial void OnNotesChanged(string value)
+    {
+        Record.Notes = string.IsNullOrWhiteSpace(value) ? null : value;
+        _onChanged(this);
+    }
+
+    public void ApplyStartupInfo(
+        IReadOnlyDictionary<string, string>? globalEnvironment,
+        string? defaultPermissionMode,
+        IReadOnlyList<ModelOptionInfo>? availableModels = null,
+        string? claudeRootOverride = null,
+        string? userProfileOverride = null,
+        Func<string, string?>? getProcessEnv = null)
+    {
+        var settings = ClaudeSettingsReader.Read(WorkingDirectory, claudeRootOverride);
+        IsBedrock = BedrockHelper.IsBedrockEnabled(Record.Environment, globalEnvironment, settings.Env, getProcessEnv);
+        BedrockRegion = IsBedrock
+            ? BedrockHelper.GetEffectiveAwsRegion(Record.Environment, globalEnvironment, settings.Env, getProcessEnv, userProfileOverride)
+            : null;
+
+        if (string.IsNullOrWhiteSpace(PermissionMode))
+        {
+            var effectiveMode = !string.IsNullOrWhiteSpace(Record.PermissionMode)
+                ? Record.PermissionMode
+                : (!string.IsNullOrWhiteSpace(defaultPermissionMode) ? defaultPermissionMode : settings.DefaultPermissionMode);
+            if (!string.IsNullOrWhiteSpace(effectiveMode))
+            {
+                PermissionMode = effectiveMode;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(ModelName) || IsModelAlias(ModelName))
+        {
+            var candidate = !string.IsNullOrWhiteSpace(Record.Model)
+                ? Record.Model
+                : (BedrockHelper.GetEffectiveEnvValue("ANTHROPIC_MODEL", Record.Environment, globalEnvironment, settings.Env, getProcessEnv)
+                   ?? settings.DefaultModel
+                   ?? "default");
+
+            var resolved = ResolveModelCandidate(candidate, availableModels);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                ModelName = resolved;
+                if (!_hasExactContextWindow)
+                {
+                    ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(resolved);
+                }
+            }
+        }
+    }
+
+    private static bool IsModelAlias(string model)
+    {
+        var m = model.Trim().ToLowerInvariant();
+        return m is "default" or "opus" or "sonnet" or "haiku" or "fable";
+    }
+
+    private static string? ResolveModelCandidate(string candidate, IReadOnlyList<ModelOptionInfo>? availableModels)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return null;
+        }
+
+        var trimmed = candidate.Trim();
+        if (availableModels is not null)
+        {
+            foreach (var opt in availableModels)
+            {
+                if (string.Equals(opt.Value, trimmed, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(opt.ResolvedModel, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return !string.IsNullOrWhiteSpace(opt.ResolvedModel) ? opt.ResolvedModel : opt.Value;
+                }
+            }
+        }
+
+        return string.Equals(trimmed, "default", StringComparison.OrdinalIgnoreCase) ? null : trimmed;
     }
 
     [RelayCommand]
@@ -1406,6 +1512,24 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         var shortName = model.Trim();
+        var anthropicIdx = shortName.IndexOf("anthropic.", StringComparison.OrdinalIgnoreCase);
+        if (anthropicIdx >= 0)
+        {
+            shortName = shortName[(anthropicIdx + 10)..];
+        }
+
+        var colonIdx = shortName.IndexOf(':');
+        if (colonIdx > 0)
+        {
+            shortName = shortName[..colonIdx];
+        }
+
+        var vIdx = shortName.LastIndexOf("-v", StringComparison.OrdinalIgnoreCase);
+        if (vIdx > 0 && shortName[(vIdx + 2)..].Length > 0 && shortName[(vIdx + 2)..].All(char.IsDigit))
+        {
+            shortName = shortName[..vIdx];
+        }
+
         if (shortName.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
         {
             shortName = shortName[7..];

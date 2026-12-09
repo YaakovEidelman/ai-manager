@@ -37,6 +37,8 @@
     <SolidColorBrush x:Key="AccentNeedsYou">#B86A0B</SolidColorBrush>
     <SolidColorBrush x:Key="AccentNeedsYouBg">#FDF6EB</SolidColorBrush>
     <SolidColorBrush x:Key="AccentNeedsYouBorder">#E6C38E</SolidColorBrush>
+    <SolidColorBrush x:Key="BedrockBg">#EEF4FC</SolidColorBrush>
+    <SolidColorBrush x:Key="BedrockBorder">#C4DAF5</SolidColorBrush>
   </Styles.Resources>
 
   <Style Selector="Window">
@@ -132,6 +134,10 @@
 
   <Style Selector="Button.flat-action:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.flat-action.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
   </Style>
 
   <Style Selector="Button.tool-group">
@@ -644,5 +650,20 @@
     <Setter Property="FontSize" Value="11" />
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
     <Setter Property="Margin" Value="22,2,12,2" />
+  </Style>
+
+  <Style Selector="Border.tag-pill-bedrock">
+    <Setter Property="Background" Value="{StaticResource BedrockBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BedrockBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+
+  <Style Selector="Border.notes-drawer">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="28,12" />
   </Style>
 </Styles>

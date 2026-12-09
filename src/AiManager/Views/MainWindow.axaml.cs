@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
             _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
             _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
+            _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _subscribedViewModel = null;
         }
@@ -56,6 +57,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
         _subscribedViewModel.OpenModelSwitcherRequested += OnOpenModelSwitcherRequested;
         _subscribedViewModel.FocusGroupModalRequested += OnFocusGroupModalRequested;
+        _subscribedViewModel.FocusNotesRequested += OnFocusNotesRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
@@ -79,6 +81,15 @@ public sealed partial class MainWindow : Window
         {
             GroupModalNameInput.Focus();
             GroupModalNameInput.SelectAll();
+        }, DispatcherPriority.Background);
+    }
+
+    private void OnFocusNotesRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            SessionNotesInput.Focus();
+            SessionNotesInput.CaretIndex = (SessionNotesInput.Text ?? string.Empty).Length;
         }, DispatcherPriority.Background);
     }
 
@@ -258,6 +269,11 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsNewAgentOpen)
         {
+            if (NewAgentBedrockEnvInput.IsFocused && !(e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Enter))
+            {
+                return;
+            }
+
             if (e.Key == Key.Enter && !shift)
             {
                 _ = vm.CreateAgentAsync();
@@ -596,6 +612,13 @@ public sealed partial class MainWindow : Window
         if (vm.IsMentionPopupOpen)
         {
             vm.IsMentionPopupOpen = false;
+            return true;
+        }
+
+        if (SessionNotesInput.IsFocused && vm.SelectedAgent is { IsNotesOpen: true })
+        {
+            vm.SelectedAgent.IsNotesOpen = false;
+            Focus();
             return true;
         }
 
@@ -1000,6 +1023,20 @@ public sealed partial class MainWindow : Window
     private void JumpToForkParent_Click(object? sender, RoutedEventArgs e)
     {
         ViewModel?.JumpToForkParent();
+    }
+
+    private void ToggleNotes_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel?.SelectedAgent is not { } agent)
+        {
+            return;
+        }
+
+        agent.ToggleNotes();
+        if (agent.IsNotesOpen)
+        {
+            OnFocusNotesRequested();
+        }
     }
 
     private void PermissionModeMenu_Click(object? sender, RoutedEventArgs e)
