@@ -307,18 +307,12 @@
 
   <Window.DataTemplates>
     <DataTemplate x:DataType="m:UserMessageItem">
-      <Grid ColumnDefinitions="20,*" Margin="0,4,0,0">
-        <TextBlock Grid.Column="0"
-                   Text="&gt;"
-                   FontSize="{StaticResource FontSizeBody}"
-                   Foreground="{StaticResource TextDim}" />
-        <SelectableTextBlock Grid.Column="1"
-                             Text="{Binding Text}"
-                             FontSize="{StaticResource FontSizeBody}"
-                             Foreground="{StaticResource TextPrimary}"
-                             TextWrapping="Wrap"
-                             LineHeight="21" />
-      </Grid>
+      <Border Classes="user-bubble"
+              Classes.notice="{Binding IsSystemNotice}">
+        <SelectableTextBlock Classes="user-bubble-text"
+                             Classes.notice="{Binding IsSystemNotice}"
+                             Text="{Binding Text}" />
+      </Border>
     </DataTemplate>
 
     <DataTemplate x:DataType="m:ToolActivityGroupItem">

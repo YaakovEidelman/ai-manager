@@ -21,6 +21,7 @@
     <SolidColorBrush x:Key="BgCode">#F1F2EE</SolidColorBrush>
     <SolidColorBrush x:Key="BgHover">#E8E8E3</SolidColorBrush>
     <SolidColorBrush x:Key="BgSelected">#E4E4DE</SolidColorBrush>
+    <SolidColorBrush x:Key="BgUserBubble">#ECECE6</SolidColorBrush>
     <SolidColorBrush x:Key="BgBackdrop">#40000000</SolidColorBrush>
 
     <SolidColorBrush x:Key="BorderSubtle">#E2E2DC</SolidColorBrush>
@@ -589,5 +590,34 @@
     <Setter Property="Foreground" Value="{StaticResource BgSurface}" />
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Border.user-bubble">
+    <Setter Property="Background" Value="{StaticResource BgUserBubble}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="14,10" />
+    <Setter Property="Margin" Value="0,6,0,0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="MaxWidth" Value="680" />
+  </Style>
+
+  <Style Selector="Border.user-bubble.notice">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="2,2" />
+  </Style>
+
+  <Style Selector="SelectableTextBlock.user-bubble-text">
+    <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="LineHeight" Value="21" />
+  </Style>
+
+  <Style Selector="SelectableTextBlock.user-bubble-text.notice">
+    <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
   </Style>
 </Styles>
