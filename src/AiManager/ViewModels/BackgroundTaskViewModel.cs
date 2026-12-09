@@ -20,7 +20,7 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
     {
         TaskId = taskId;
         ToolUseId = toolUseId;
-        TaskType = taskType;
+        _taskType = taskType;
         _description = description;
         _command = command;
         _outputFile = outputFile;
@@ -30,22 +30,30 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
 
     public string TaskId { get; }
     public string? ToolUseId { get; set; }
-    public string TaskType { get; set; }
+    public string? SessionId { get; set; }
     public DateTimeOffset StartedAtUtc { get; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(KindLabel))]
+    [NotifyPropertyChangedFor(nameof(TerminalHeaderLine))]
+    private string _taskType;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TabTitle))]
+    [NotifyPropertyChangedFor(nameof(PromptLine))]
     private string _description;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCommand))]
     [NotifyPropertyChangedFor(nameof(TabTitle))]
+    [NotifyPropertyChangedFor(nameof(PromptLine))]
     private string? _command;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsRunning))]
     [NotifyPropertyChangedFor(nameof(StatusSymbol))]
     [NotifyPropertyChangedFor(nameof(StatusLabel))]
+    [NotifyPropertyChangedFor(nameof(TerminalHeaderLine))]
     private string _status = "running";
 
     [ObservableProperty]
@@ -91,6 +99,8 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
     };
 
     public string StartedDisplay => StartedAtUtc.ToLocalTime().ToString("HH:mm:ss");
+    public string PromptLine => !string.IsNullOrWhiteSpace(Command) ? $"$ {Command}" : $"$ {Description}";
+    public string TerminalHeaderLine => $"[{KindLabel} \u00b7 {StatusLabel} \u00b7 {StartedDisplay}]";
 
     public string TabTitle
     {
@@ -124,6 +134,15 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
     [RelayCommand]
     public void RefreshOutput()
     {
+        if (string.IsNullOrWhiteSpace(OutputFile) || !File.Exists(OutputFile))
+        {
+            var located = TryLocateTaskOutputFile(SessionId, TaskId);
+            if (!string.IsNullOrWhiteSpace(located))
+            {
+                OutputFile = located;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(OutputFile) && File.Exists(OutputFile))
         {
             OutputPreview = ReadTail(OutputFile, 64 * 1024);
@@ -134,6 +153,62 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
         {
             OutputPreview = Summary;
         }
+    }
+
+    private static string? TryLocateTaskOutputFile(string? sessionId, string taskId)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var tempRoot = Path.GetTempPath();
+            var candidateRoots = new List<string>();
+            var defaultClaudeDir = Path.Combine(tempRoot, "claude");
+            if (Directory.Exists(defaultClaudeDir))
+            {
+                candidateRoots.Add(defaultClaudeDir);
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(tempRoot, "claude-*", SearchOption.TopDirectoryOnly))
+            {
+                candidateRoots.Add(dir);
+            }
+
+            var fileName = $"{taskId}.output";
+            foreach (var root in candidateRoots)
+            {
+                foreach (var hashDir in Directory.EnumerateDirectories(root))
+                {
+                    if (!string.IsNullOrWhiteSpace(sessionId))
+                    {
+                        var direct = Path.Combine(hashDir, sessionId, "tasks", fileName);
+                        if (File.Exists(direct))
+                        {
+                            return direct;
+                        }
+                    }
+                    else
+                    {
+                        foreach (var sessDir in Directory.EnumerateDirectories(hashDir))
+                        {
+                            var candidate = Path.Combine(sessDir, "tasks", fileName);
+                            if (File.Exists(candidate))
+                            {
+                                return candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
     }
 
     [RelayCommand]

@@ -33,7 +33,9 @@ public sealed partial class AgentViewModel : ObservableObject
         _name = record.Name;
         _description = record.Description;
         _sessionId = record.SessionId;
+        _permissionMode = record.PermissionMode;
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
+        RefreshGitBranch();
         Items.CollectionChanged += OnItemsCollectionChanged;
     }
 
@@ -44,12 +46,31 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<SubagentViewModel> Subagents { get; } = [];
+    public ObservableCollection<AgentViewModel> Forks { get; } = [];
     public ObservableCollection<BackgroundTaskViewModel> BackgroundTasks { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ExpandChevron))]
     private bool _isSubagentsExpanded;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ForksExpandChevron))]
+    [NotifyPropertyChangedFor(nameof(HasExpandedForks))]
+    private bool _isForksExpanded = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFork))]
+    [NotifyPropertyChangedFor(nameof(ForkedFromLabel))]
+    private AgentViewModel? _parentAgent;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGitBranch))]
+    private string? _gitBranch;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PermissionModeLabel))]
+    private string? _permissionMode;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ContextRemainingTokens))]
@@ -89,6 +110,15 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasSessionId => !string.IsNullOrWhiteSpace(SessionId);
+    public bool IsFork => ParentAgent is not null;
+    public bool HasForks => Forks.Count > 0;
+    public bool HasExpandedForks => Forks.Count > 0 && IsForksExpanded;
+    public string ForksExpandChevron => IsForksExpanded ? "\u25be" : "\u25b8";
+    public string ForkCountText => Forks.Count > 0 ? Forks.Count.ToString() : string.Empty;
+    public string ForkedFromLabel => ParentAgent is not null ? $"\u21b3 {ParentAgent.Name}" : string.Empty;
+    public bool HasGitBranch => !string.IsNullOrWhiteSpace(GitBranch);
+    public bool IsProcessRunning => _process is { IsRunning: true };
+    public string PermissionModeLabel => FormatPermissionMode(PermissionMode);
     public bool HasSubagents => Subagents.Count > 0;
     public bool HasBackgroundTasks => BackgroundTasks.Count > 0;
     public bool HasUserMessageDots => UserMessageDots.Count > 0;
@@ -104,19 +134,21 @@ public sealed partial class AgentViewModel : ObservableObject
                 return string.Empty;
             }
 
-            var allMonitors = BackgroundTasks.All(t => t.KindLabel == "monitor");
-            var singular = allMonitors ? "monitor" : "shell";
-            var plural = allMonitors ? "monitors" : "shells";
-            if (RunningTasksCount > 0)
+            var monitors = BackgroundTasks.Count(t => t.KindLabel == "monitor");
+            var shells = BackgroundTasks.Count - monitors;
+            var parts = new List<string>(2);
+            if (shells > 0)
             {
-                return RunningTasksCount == 1
-                    ? $"\u25d0 1 {singular}"
-                    : $"\u25d0 {RunningTasksCount} {plural}";
+                parts.Add(shells == 1 ? "1 shell" : $"{shells} shells");
             }
 
-            return BackgroundTasks.Count == 1
-                ? $"1 {singular}"
-                : $"{BackgroundTasks.Count} {plural}";
+            if (monitors > 0)
+            {
+                parts.Add(monitors == 1 ? "1 monitor" : $"{monitors} monitors");
+            }
+
+            var joined = string.Join(" \u00b7 ", parts);
+            return HasRunningTasks ? $"\u25d0 {joined}" : joined;
         }
     }
     public string ExpandChevron => IsSubagentsExpanded ? "\u25be" : "\u25b8";
@@ -169,6 +201,27 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             IsSubagentsExpanded = !IsSubagentsExpanded;
         }
+    }
+
+    [RelayCommand]
+    public void ToggleForksExpanded()
+    {
+        if (Forks.Count > 0)
+        {
+            IsForksExpanded = !IsForksExpanded;
+        }
+    }
+
+    public void RefreshGitBranch()
+    {
+        GitBranch = GitBranchReader.ReadBranch(WorkingDirectory);
+    }
+
+    public void NotifyForksChanged()
+    {
+        OnPropertyChanged(nameof(HasForks));
+        OnPropertyChanged(nameof(HasExpandedForks));
+        OnPropertyChanged(nameof(ForkCountText));
     }
 
     [RelayCommand]
@@ -226,6 +279,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         LoadTranscriptFromPath(path);
         LoadHistoricalSubagentsFromDisk(path);
+        RefreshGitBranch();
     }
 
     public void LoadTranscriptFromPath(string transcriptPath)
@@ -285,7 +339,11 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
-    public async Task EnsureProcessStartedAsync(string claudePath, bool disableHooks = true)
+    public async Task EnsureProcessStartedAsync(
+        string claudePath,
+        bool disableHooks = true,
+        string? defaultPermissionMode = null,
+        IReadOnlyDictionary<string, string>? globalEnvironment = null)
     {
         if (_process is { IsRunning: true })
         {
@@ -303,10 +361,21 @@ public sealed partial class AgentViewModel : ObservableObject
         proc.Exited += HandleProcessExited;
         _process = proc;
 
-        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks);
+        var effectiveMode = !string.IsNullOrWhiteSpace(Record.PermissionMode)
+            ? Record.PermissionMode
+            : defaultPermissionMode;
+        var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
+
+        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv);
+        OnPropertyChanged(nameof(IsProcessRunning));
     }
 
-    public async Task StartForkedProcessAsync(string claudePath, string sourceSessionId, bool disableHooks = true)
+    public async Task StartForkedProcessAsync(
+        string claudePath,
+        string sourceSessionId,
+        bool disableHooks = true,
+        string? defaultPermissionMode = null,
+        IReadOnlyDictionary<string, string>? globalEnvironment = null)
     {
         if (_process is { IsRunning: true })
         {
@@ -324,7 +393,46 @@ public sealed partial class AgentViewModel : ObservableObject
         proc.Exited += HandleProcessExited;
         _process = proc;
 
-        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, forkSession: true);
+        var effectiveMode = !string.IsNullOrWhiteSpace(Record.PermissionMode)
+            ? Record.PermissionMode
+            : defaultPermissionMode;
+        var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
+
+        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv);
+        OnPropertyChanged(nameof(IsProcessRunning));
+    }
+
+    public async Task SetPermissionModeAsync(string mode)
+    {
+        var normalized = string.IsNullOrWhiteSpace(mode) ? null : mode.Trim();
+        PermissionMode = normalized;
+        Record.PermissionMode = normalized;
+        SyncRecord();
+
+        if (_process is { IsRunning: true } && normalized is not null)
+        {
+            try
+            {
+                await _process.SendSetPermissionModeAsync(normalized);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+            }
+        }
+    }
+
+    public async Task RestartProcessAsync(
+        string? claudePath,
+        bool disableHooks = true,
+        string? defaultPermissionMode = null,
+        IReadOnlyDictionary<string, string>? globalEnvironment = null)
+    {
+        await StopProcessAsync();
+        if (!string.IsNullOrWhiteSpace(claudePath) && !string.IsNullOrWhiteSpace(SessionId))
+        {
+            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment);
+        }
     }
 
     public void RemoveSubagent(SubagentViewModel subagent)
@@ -341,7 +449,12 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
-    public async Task SendMessageAsync(string text, string? claudePath, bool disableHooks = true)
+    public async Task SendMessageAsync(
+        string text,
+        string? claudePath,
+        bool disableHooks = true,
+        string? defaultPermissionMode = null,
+        IReadOnlyDictionary<string, string>? globalEnvironment = null)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -376,7 +489,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         try
         {
-            await EnsureProcessStartedAsync(claudePath, disableHooks);
+            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment);
             if (_process is not null)
             {
                 await _process.SendUserMessageAsync(trimmed);
@@ -509,9 +622,10 @@ public sealed partial class AgentViewModel : ObservableObject
         proc.Exited -= HandleProcessExited;
         await proc.StopAsync();
         await proc.DisposeAsync();
+        OnPropertyChanged(nameof(IsProcessRunning));
     }
 
-    public void UpdateDetails(string name, string? description)
+    public void UpdateDetails(string name, string? description, Dictionary<string, string>? environment = null)
     {
         var cleanName = string.IsNullOrWhiteSpace(name) ? Name : name.Trim();
         var cleanDesc = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
@@ -519,6 +633,11 @@ public sealed partial class AgentViewModel : ObservableObject
         Description = cleanDesc;
         Record.Name = cleanName;
         Record.Description = cleanDesc;
+        if (environment is not null)
+        {
+            Record.Environment = environment.Count == 0 ? null : new Dictionary<string, string>(environment, StringComparer.Ordinal);
+        }
+
         SyncRecord();
     }
 
@@ -548,11 +667,21 @@ public sealed partial class AgentViewModel : ObservableObject
         switch (ev)
         {
             case SessionInitEvent initEv:
+                if (!string.IsNullOrWhiteSpace(initEv.PermissionMode) &&
+                    string.IsNullOrWhiteSpace(Record.PermissionMode))
+                {
+                    PermissionMode = initEv.PermissionMode;
+                }
+
                 if (!string.IsNullOrWhiteSpace(initEv.SessionId) && SessionId != initEv.SessionId)
                 {
                     SessionId = initEv.SessionId;
                     SyncRecord();
                 }
+                break;
+
+            case PermissionModeChangedEvent modeEv:
+                PermissionMode = modeEv.Mode;
                 break;
 
             case InitControlResponseEvent ctrlEv:
@@ -985,6 +1114,7 @@ public sealed partial class AgentViewModel : ObservableObject
             }
 
             _process = null;
+            OnPropertyChanged(nameof(IsProcessRunning));
             if (Status == AgentStatus.Working)
             {
                 ErrorMessage = !string.IsNullOrWhiteSpace(stderr)
@@ -1046,9 +1176,20 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (existing is not null)
         {
+            if (string.IsNullOrWhiteSpace(existing.SessionId) && !string.IsNullOrWhiteSpace(SessionId))
+            {
+                existing.SessionId = SessionId;
+            }
+
             if (!string.IsNullOrWhiteSpace(toolUseId) && string.IsNullOrWhiteSpace(existing.ToolUseId))
             {
                 existing.ToolUseId = toolUseId;
+            }
+
+            if (effectiveType.Contains("monitor", StringComparison.OrdinalIgnoreCase) &&
+                !existing.TaskType.Contains("monitor", StringComparison.OrdinalIgnoreCase))
+            {
+                existing.TaskType = effectiveType;
             }
 
             if (!string.IsNullOrWhiteSpace(description))
@@ -1081,7 +1222,10 @@ public sealed partial class AgentViewModel : ObservableObject
             resolvedCommand,
             outputFile,
             startedAtUtc,
-            StopTaskAsync);
+            StopTaskAsync)
+        {
+            SessionId = SessionId
+        };
 
         BackgroundTasks.Insert(0, created);
         return created;
@@ -1172,6 +1316,24 @@ public sealed partial class AgentViewModel : ObservableObject
         return model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
             ? model[7..]
             : model;
+    }
+
+    private static string FormatPermissionMode(string? mode)
+    {
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            return "mode: default";
+        }
+
+        return mode.Trim().ToLowerInvariant() switch
+        {
+            "auto" => "mode: auto",
+            "manual" or "default" => "mode: manual",
+            "acceptedits" => "mode: accept edits",
+            "plan" => "mode: plan",
+            "dontask" => "mode: don't ask",
+            _ => $"mode: {mode}"
+        };
     }
 
     private void SyncRecord()

@@ -5,7 +5,8 @@ namespace AiManager.Services;
 
 public abstract record ClaudeEvent;
 
-public sealed record SessionInitEvent(string SessionId, string? Model, string? Cwd) : ClaudeEvent;
+public sealed record SessionInitEvent(string SessionId, string? Model, string? Cwd, string? PermissionMode = null) : ClaudeEvent;
+public sealed record PermissionModeChangedEvent(string Mode) : ClaudeEvent;
 public sealed record InitControlResponseEvent(string RequestId, List<SlashCommandInfo> Commands) : ClaudeEvent;
 public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
@@ -65,6 +66,17 @@ public static class ClaudeProtocol
             type = "control_request",
             request_id = requestId,
             request = new { subtype = "stop_task", task_id = taskId }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildSetPermissionModeRequest(string requestId, string mode)
+    {
+        var payload = new
+        {
+            type = "control_request",
+            request_id = requestId,
+            request = new { subtype = "set_permission_mode", mode }
         };
         return JsonSerializer.Serialize(payload);
     }
@@ -174,7 +186,7 @@ public static class ClaudeProtocol
             var sessionId = GetString(root, "session_id") ?? GetString(root, "sessionId");
             if (!string.IsNullOrEmpty(sessionId) && type == "system")
             {
-                events.Add(new SessionInitEvent(sessionId, GetString(root, "model"), GetString(root, "cwd")));
+                events.Add(new SessionInitEvent(sessionId, GetString(root, "model"), GetString(root, "cwd"), GetString(root, "permissionMode")));
             }
 
             switch (type)
@@ -248,6 +260,12 @@ public static class ClaudeProtocol
             }
 
             events.Add(new InitControlResponseEvent(requestId, list));
+        }
+
+        var updatedMode = GetString(inner, "mode");
+        if (!string.IsNullOrWhiteSpace(updatedMode))
+        {
+            events.Add(new PermissionModeChangedEvent(updatedMode));
         }
     }
 
@@ -405,6 +423,14 @@ public static class ClaudeProtocol
             }
 
             events.Add(new BackgroundTasksChangedEvent(snapshots));
+        }
+        else if (subtype == "status")
+        {
+            var mode = GetString(root, "permissionMode");
+            if (!string.IsNullOrWhiteSpace(mode))
+            {
+                events.Add(new PermissionModeChangedEvent(mode));
+            }
         }
     }
 
@@ -890,6 +916,25 @@ public static class ClaudeProtocol
             if (endIdx > 0)
             {
                 taskId = rest[..endIdx];
+            }
+        }
+        else
+        {
+            const string monitorPrefix = "Monitor started (task ";
+            var monIdx = raw.IndexOf(monitorPrefix, StringComparison.Ordinal);
+            if (monIdx >= 0)
+            {
+                var rest = raw[(monIdx + monitorPrefix.Length)..];
+                var endIdx = 0;
+                while (endIdx < rest.Length && !char.IsWhiteSpace(rest[endIdx]) && rest[endIdx] != ',' && rest[endIdx] != ')')
+                {
+                    endIdx++;
+                }
+
+                if (endIdx > 0)
+                {
+                    taskId = rest[..endIdx];
+                }
             }
         }
 

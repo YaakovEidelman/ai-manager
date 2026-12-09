@@ -227,15 +227,24 @@
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
-  <Style Selector="Border.sidebar-footer">
+  <Style Selector="Border.sidebar-footer-bar">
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
-    <Setter Property="Padding" Value="16,11" />
+  </Style>
+
+  <Style Selector="Border.sidebar-footer-cell">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="12,11" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Border.sidebar-footer:pointerover">
+  <Style Selector="Border.sidebar-footer-cell:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Border.sidebar-footer-sep">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="Background" Value="{StaticResource BorderSubtle}" />
   </Style>
 
   <Style Selector="Border.manager-shell">
@@ -348,6 +357,29 @@
     <Setter Property="Background" Value="{StaticResource BgSelected}" />
   </Style>
 
+  <Style Selector="Border.fork-tree">
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
+    <Setter Property="Margin" Value="20,2,8,4" />
+    <Setter Property="Padding" Value="6,0,0,0" />
+  </Style>
+
+  <Style Selector="Border.fork-row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Border.fork-row:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Border.fork-row.selected">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  </Style>
+
   <Style Selector="TextBlock.agent-glyph">
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
@@ -427,18 +459,11 @@
     <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
   </Style>
 
-  <Style Selector="Border.shell-modal-header">
+  <Style Selector="Border.shell-tabs-header">
     <Setter Property="Background" Value="{StaticResource BgSidebar}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
-    <Setter Property="Padding" Value="20,14" />
-  </Style>
-
-  <Style Selector="Border.shell-tabs-bar">
-    <Setter Property="Background" Value="{StaticResource BgMain}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="0,0,0,1" />
-    <Setter Property="Padding" Value="16,8" />
+    <Setter Property="Padding" Value="16,10" />
   </Style>
 
   <Style Selector="Button.shell-tab">
@@ -462,16 +487,9 @@
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
   </Style>
 
-  <Style Selector="Border.shell-meta-bar">
-    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="0,0,0,1" />
-    <Setter Property="Padding" Value="20,10" />
-  </Style>
-
-  <Style Selector="Border.shell-output-pane">
+  <Style Selector="Border.shell-terminal-pane">
     <Setter Property="Background" Value="{StaticResource BgCode}" />
-    <Setter Property="Padding" Value="20,16" />
+    <Setter Property="Padding" Value="24,20" />
     <Setter Property="CornerRadius" Value="0,0,6,6" />
   </Style>
 

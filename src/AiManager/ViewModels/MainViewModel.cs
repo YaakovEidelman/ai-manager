@@ -100,6 +100,26 @@ public sealed partial class MainViewModel : ObservableObject
     private string _editAgentDescription = string.Empty;
 
     [ObservableProperty]
+    private string _editAgentEnvText = string.Empty;
+
+    [ObservableProperty]
+    private bool _editAgentIsRunning;
+
+    [ObservableProperty]
+    private bool _isSettingsOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDefaultModeClaude))]
+    [NotifyPropertyChangedFor(nameof(IsDefaultModeAuto))]
+    [NotifyPropertyChangedFor(nameof(IsDefaultModeManual))]
+    [NotifyPropertyChangedFor(nameof(IsDefaultModeAcceptEdits))]
+    [NotifyPropertyChangedFor(nameof(IsDefaultModePlan))]
+    private string _settingsPermissionMode = string.Empty;
+
+    [ObservableProperty]
+    private string _settingsGlobalEnvText = string.Empty;
+
+    [ObservableProperty]
     private bool _isSessionsManagerOpen;
 
     [ObservableProperty]
@@ -135,12 +155,18 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsViewingSubagent => SelectedSubagent is not null;
     public bool IsViewingParentAgent => SelectedAgent is not null && SelectedSubagent is null;
     public string PendingDeleteAgentName => PendingDeleteAgent?.Name ?? string.Empty;
+    public bool IsDefaultModeClaude => string.IsNullOrWhiteSpace(SettingsPermissionMode);
+    public bool IsDefaultModeAuto => string.Equals(SettingsPermissionMode, "auto", StringComparison.OrdinalIgnoreCase);
+    public bool IsDefaultModeManual => string.Equals(SettingsPermissionMode, "manual", StringComparison.OrdinalIgnoreCase);
+    public bool IsDefaultModeAcceptEdits => string.Equals(SettingsPermissionMode, "acceptEdits", StringComparison.OrdinalIgnoreCase);
+    public bool IsDefaultModePlan => string.Equals(SettingsPermissionMode, "plan", StringComparison.OrdinalIgnoreCase);
     private bool DisableHooks => _config.DisableHooks ?? true;
 
     public string EmptyHintNewAgent => FormatHint(AppAction.NewAgent, "new agent");
     public string EmptyHintSessions => FormatHint(AppAction.OpenSessionsManager, "all sessions");
     public string EmptyHintCommands => FormatHint(AppAction.CommandPalette, "commands");
     public string SidebarSessionsShortcut => Keybinds.GetDisplayShortcut(AppAction.OpenSessionsManager);
+    public string SidebarSettingsShortcut => Keybinds.GetDisplayShortcut(AppAction.OpenSettings);
 
     public event Action? FocusPermissionRequested;
     public event Action? FocusInputRequested;
@@ -255,6 +281,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
+        IsSettingsOpen = false;
         IsDeleteAgentConfirmOpen = false;
         ShellsModalAgent = target;
 
@@ -327,7 +354,46 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await target.SendMessageAsync("/compact", _claudePath, DisableHooks);
+        await target.SendMessageAsync("/compact", _claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
+    }
+
+    public async Task SetSelectedPermissionModeAsync(string mode)
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        await target.SetPermissionModeAsync(mode);
+    }
+
+    public Task CycleSelectedPermissionModeAsync()
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var current = (target.PermissionMode ?? _config.PermissionMode ?? "auto").Trim().ToLowerInvariant();
+        var next = current switch
+        {
+            "auto" => "manual",
+            "manual" or "default" => "acceptEdits",
+            "acceptedits" => "plan",
+            _ => "auto"
+        };
+
+        return target.SetPermissionModeAsync(next);
+    }
+
+    public void JumpToForkParent()
+    {
+        if (SelectedAgent?.ParentAgent is { } parent)
+        {
+            SelectAgent(parent);
+        }
     }
 
     [RelayCommand]
@@ -369,7 +435,7 @@ public sealed partial class MainViewModel : ObservableObject
         InputText = string.Empty;
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks);
+        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -401,6 +467,10 @@ public sealed partial class MainViewModel : ObservableObject
             WorkingDirectory = source.WorkingDirectory,
             SessionId = null,
             ParentAgentId = source.Id,
+            PermissionMode = source.Record.PermissionMode,
+            Environment = source.Record.Environment is { Count: > 0 }
+                ? new Dictionary<string, string>(source.Record.Environment, StringComparer.Ordinal)
+                : null,
             Status = AgentStatus.Done,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
@@ -414,13 +484,14 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _allAgents.Add(forked);
+        source.IsForksExpanded = true;
         RefreshGroups();
         SelectAgent(forked);
         SaveAgents();
 
         try
         {
-            await forked.StartForkedProcessAsync(_claudePath, source.SessionId, DisableHooks);
+            await forked.StartForkedProcessAsync(_claudePath, source.SessionId, DisableHooks, _config.PermissionMode, _config.Environment);
         }
         catch (Exception ex)
         {
@@ -437,6 +508,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         IsPaletteOpen = false;
         IsEditAgentOpen = false;
+        IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         NewAgentError = null;
@@ -509,7 +581,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(firstMessage))
         {
             _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks);
+            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
         }
 
         FocusInputRequested?.Invoke();
@@ -528,11 +600,14 @@ public sealed partial class MainViewModel : ObservableObject
     {
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
+        IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         _editingAgent = agent;
         EditAgentName = agent.Name;
         EditAgentDescription = agent.Description ?? string.Empty;
+        EditAgentEnvText = EnvVarParser.Format(agent.Record.Environment);
+        EditAgentIsRunning = agent.IsProcessRunning;
         IsEditAgentOpen = true;
     }
 
@@ -554,7 +629,8 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        agent.UpdateDetails(EditAgentName, EditAgentDescription);
+        var parsedEnv = EnvVarParser.Parse(EditAgentEnvText);
+        agent.UpdateDetails(EditAgentName, EditAgentDescription, parsedEnv);
         if (!string.IsNullOrWhiteSpace(agent.SessionId))
         {
             _catalog.SaveSessionMetadata(agent.SessionId, agent.Name, agent.Description);
@@ -564,11 +640,71 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public async Task SaveAndRestartEditAgentAsync()
+    {
+        var agent = _editingAgent ?? SelectedAgent;
+        SaveEditAgent();
+        if (agent is null)
+        {
+            return;
+        }
+
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        try
+        {
+            await agent.RestartProcessAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
+        }
+        catch (Exception ex)
+        {
+            agent.ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    public void OpenSettings()
+    {
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsShellsModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
+        IsSessionsManagerOpen = false;
+        SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
+        SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
+        IsSettingsOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseSettings()
+    {
+        IsSettingsOpen = false;
+    }
+
+    [RelayCommand]
+    public void SetSettingsPermissionMode(string mode)
+    {
+        SettingsPermissionMode = string.IsNullOrWhiteSpace(mode) ? string.Empty : mode.Trim();
+    }
+
+    [RelayCommand]
+    public void SaveSettings()
+    {
+        _config.PermissionMode = string.IsNullOrWhiteSpace(SettingsPermissionMode)
+            ? null
+            : SettingsPermissionMode.Trim();
+        var parsedEnv = EnvVarParser.Parse(SettingsGlobalEnvText);
+        _config.Environment = parsedEnv.Count == 0 ? null : parsedEnv;
+        _store.SaveConfig(_config);
+        IsSettingsOpen = false;
+    }
+
+    [RelayCommand]
     public async Task OpenSessionsManagerAsync()
     {
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
+        IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = true;
@@ -683,6 +819,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
+        IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         PaletteQuery = string.Empty;
@@ -712,16 +849,26 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void JumpToNextNeedsYou()
     {
-        if (NeedsYouAgents.Count == 0)
+        var needsYou = _allAgents
+            .Where(a => a.Status == AgentStatus.NeedsYou)
+            .OrderByDescending(a => a.Record.UpdatedAtUtc)
+            .ToList();
+        if (needsYou.Count == 0)
         {
             return;
         }
 
         IsSessionsManagerOpen = false;
 
-        var currentIdx = SelectedAgent is not null ? NeedsYouAgents.IndexOf(SelectedAgent) : -1;
-        var nextIdx = currentIdx >= 0 ? (currentIdx + 1) % NeedsYouAgents.Count : 0;
-        SelectAgent(NeedsYouAgents[nextIdx]);
+        var currentIdx = SelectedAgent is not null ? needsYou.IndexOf(SelectedAgent) : -1;
+        var nextIdx = currentIdx >= 0 ? (currentIdx + 1) % needsYou.Count : 0;
+        var target = needsYou[nextIdx];
+        for (var p = target.ParentAgent; p is not null; p = p.ParentAgent)
+        {
+            p.IsForksExpanded = true;
+        }
+
+        SelectAgent(target);
 
         if (SelectedAgent?.PendingPermission is { IsResolved: false })
         {
@@ -774,19 +921,32 @@ public sealed partial class MainViewModel : ObservableObject
     private List<object> GetVisibleSidebarNodes()
     {
         var nodes = new List<object>();
-        foreach (var agent in GetFlatAgents())
+        foreach (var root in GetRootAgentsOrdered())
         {
-            nodes.Add(agent);
-            if (agent.IsSubagentsExpanded)
-            {
-                foreach (var sub in agent.Subagents)
-                {
-                    nodes.Add(sub);
-                }
-            }
+            AppendVisibleNodes(root, nodes);
         }
 
         return nodes;
+    }
+
+    private static void AppendVisibleNodes(AgentViewModel agent, List<object> nodes)
+    {
+        nodes.Add(agent);
+        if (agent.IsSubagentsExpanded)
+        {
+            foreach (var sub in agent.Subagents)
+            {
+                nodes.Add(sub);
+            }
+        }
+
+        if (agent.IsForksExpanded)
+        {
+            foreach (var fork in agent.Forks)
+            {
+                AppendVisibleNodes(fork, nodes);
+            }
+        }
     }
 
     public void AcceptSelectedSlashCommand()
@@ -904,7 +1064,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             try
             {
-                await agent.EnsureProcessStartedAsync(_claudePath, DisableHooks);
+                await agent.EnsureProcessStartedAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
             }
             catch (Exception ex)
             {
@@ -960,6 +1120,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
+        IsSettingsOpen = false;
         IsShellsModalOpen = false;
         PendingDeleteAgent = agent;
         IsDeleteAgentConfirmOpen = true;
@@ -1021,6 +1182,11 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         await agent.StopProcessAsync();
+        foreach (var child in _allAgents.Where(a => string.Equals(a.Record.ParentAgentId, agent.Id, StringComparison.Ordinal)))
+        {
+            child.Record.ParentAgentId = agent.Record.ParentAgentId;
+        }
+
         _allAgents.Remove(agent);
         RefreshGroups();
         SaveAgents();
@@ -1073,6 +1239,10 @@ public sealed partial class MainViewModel : ObservableObject
                 ParentAgentId = a.Record.ParentAgentId,
                 ParentToolUseId = a.Record.ParentToolUseId,
                 WorktreePath = a.Record.WorktreePath,
+                PermissionMode = a.Record.PermissionMode,
+                Environment = a.Record.Environment is { Count: > 0 }
+                    ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
+                    : null,
                 CreatedAtUtc = a.Record.CreatedAtUtc,
                 UpdatedAtUtc = a.Record.UpdatedAtUtc
             })
@@ -1115,15 +1285,60 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void RefreshGroups()
     {
+        var byId = new Dictionary<string, AgentViewModel>(StringComparer.Ordinal);
+        foreach (var agent in _allAgents)
+        {
+            byId[agent.Id] = agent;
+        }
+
+        var childrenByParent = new Dictionary<string, List<AgentViewModel>>(StringComparer.Ordinal);
+        foreach (var agent in _allAgents)
+        {
+            if (!string.IsNullOrWhiteSpace(agent.Record.ParentAgentId) &&
+                byId.TryGetValue(agent.Record.ParentAgentId, out var parent) &&
+                !ReferenceEquals(parent, agent))
+            {
+                agent.ParentAgent = parent;
+                if (!childrenByParent.TryGetValue(parent.Id, out var list))
+                {
+                    list = [];
+                    childrenByParent[parent.Id] = list;
+                }
+
+                list.Add(agent);
+            }
+            else
+            {
+                agent.ParentAgent = null;
+            }
+        }
+
+        foreach (var agent in _allAgents)
+        {
+            var desiredChildren = childrenByParent.TryGetValue(agent.Id, out var list)
+                ? list.OrderByDescending(c => c.Record.UpdatedAtUtc).ToList()
+                : [];
+            SyncCollection(agent.Forks, desiredChildren);
+            if (desiredChildren.Any(c => c.Status is AgentStatus.NeedsYou or AgentStatus.Working))
+            {
+                agent.IsForksExpanded = true;
+            }
+
+            agent.NotifyForksChanged();
+        }
+
         SyncCollection(
             NeedsYouAgents,
-            _allAgents.Where(a => a.Status == AgentStatus.NeedsYou).OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
+            _allAgents.Where(a => a.ParentAgent is null && a.Status == AgentStatus.NeedsYou)
+                .OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
         SyncCollection(
             WorkingAgents,
-            _allAgents.Where(a => a.Status == AgentStatus.Working).OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
+            _allAgents.Where(a => a.ParentAgent is null && a.Status == AgentStatus.Working)
+                .OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
         SyncCollection(
             DoneAgents,
-            _allAgents.Where(a => a.Status == AgentStatus.Done).OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
+            _allAgents.Where(a => a.ParentAgent is null && a.Status == AgentStatus.Done)
+                .OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
 
         OnPropertyChanged(nameof(HasNeedsYou));
         OnPropertyChanged(nameof(HasWorking));
@@ -1131,13 +1346,33 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasAnyAgents));
     }
 
+    private List<AgentViewModel> GetRootAgentsOrdered()
+    {
+        var roots = new List<AgentViewModel>(NeedsYouAgents.Count + WorkingAgents.Count + DoneAgents.Count);
+        roots.AddRange(NeedsYouAgents);
+        roots.AddRange(WorkingAgents);
+        roots.AddRange(DoneAgents);
+        return roots;
+    }
+
     private List<AgentViewModel> GetFlatAgents()
     {
         var flat = new List<AgentViewModel>(_allAgents.Count);
-        flat.AddRange(NeedsYouAgents);
-        flat.AddRange(WorkingAgents);
-        flat.AddRange(DoneAgents);
+        foreach (var root in GetRootAgentsOrdered())
+        {
+            AppendFlatAgents(root, flat);
+        }
+
         return flat;
+    }
+
+    private static void AppendFlatAgents(AgentViewModel agent, List<AgentViewModel> flat)
+    {
+        flat.Add(agent);
+        foreach (var fork in agent.Forks)
+        {
+            AppendFlatAgents(fork, flat);
+        }
     }
 
     private void HandleActiveConversationUpdated()
@@ -1220,6 +1455,8 @@ public sealed partial class MainViewModel : ObservableObject
             new("Collapse All Tool Groups", Keybinds.GetDisplayShortcut(AppAction.CollapseAllTools), "tools fold close", () => SelectedAgent?.SetAllToolGroupsExpanded(false)),
             new("Toggle Subagents Tree", Keybinds.GetDisplayShortcut(AppAction.ToggleSubagents), "subagent children expand collapse", ToggleSelectedSubagentsExpanded),
             new("Toggle Shells & Monitors", Keybinds.GetDisplayShortcut(AppAction.ToggleTasks), "background shell bash powershell monitor tasks", ToggleSelectedTasksDrawer),
+            new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
+            new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())

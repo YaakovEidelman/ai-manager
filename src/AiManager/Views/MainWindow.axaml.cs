@@ -105,7 +105,12 @@ public sealed partial class MainWindow : Window
     {
         if (ViewModel is { IsShellsModalOpen: true, SelectedShellTask.IsRunning: true })
         {
+            var wasNearBottom = ShellOutputScroll.Offset.Y >= ShellOutputScroll.ScrollBarMaximum.Y - 60;
             ViewModel.RefreshSelectedShellOutput();
+            if (wasNearBottom)
+            {
+                Dispatcher.UIThread.Post(() => ShellOutputScroll.ScrollToEnd(), DispatcherPriority.Render);
+            }
         }
     }
 
@@ -241,7 +246,17 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsEditAgentOpen)
         {
-            if (e.Key == Key.Enter && !shift)
+            var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+            if (ctrl && e.Key == Key.S)
+            {
+                vm.SaveEditAgent();
+                e.Handled = true;
+            }
+            else if (EditAgentEnvInput.IsFocused)
+            {
+                return;
+            }
+            else if (e.Key == Key.Enter && !shift)
             {
                 vm.SaveEditAgent();
                 e.Handled = true;
@@ -249,6 +264,17 @@ public sealed partial class MainWindow : Window
             else if (e.Key == Key.Enter && shift && EditAgentDescriptionInput.IsFocused)
             {
                 InsertNewline(EditAgentDescriptionInput);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (vm.IsSettingsOpen)
+        {
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.S)
+            {
+                vm.SaveSettings();
                 e.Handled = true;
             }
 
@@ -423,6 +449,12 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.IsSettingsOpen)
+        {
+            vm.CloseSettings();
+            return true;
+        }
+
         if (vm.IsDeleteAgentConfirmOpen)
         {
             vm.CancelDeleteAgent();
@@ -579,6 +611,28 @@ public sealed partial class MainWindow : Window
 
             case AppAction.ToggleTasks:
                 vm.ToggleSelectedTasksDrawer();
+                return true;
+
+            case AppAction.OpenSettings:
+                if (vm.IsSettingsOpen)
+                {
+                    vm.CloseSettings();
+                }
+                else
+                {
+                    vm.OpenSettings();
+                    Dispatcher.UIThread.Post(() => SettingsGlobalEnvInput.Focus(), DispatcherPriority.Background);
+                }
+                return true;
+
+            case AppAction.CyclePermissionMode:
+                if (vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
+                    vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsSessionsManagerOpen)
+                {
+                    return false;
+                }
+
+                _ = vm.CycleSelectedPermissionModeAsync();
                 return true;
 
             default:
@@ -839,21 +893,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SidebarShells_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { DataContext: AgentViewModel agent })
-        {
-            e.Handled = true;
-            ViewModel?.SelectAgent(agent);
-            ViewModel?.OpenShellsModal(agent);
-        }
-    }
-
     private void ShellTab_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: BackgroundTaskViewModel task })
         {
             ViewModel?.SelectShellTask(task);
+        }
+    }
+
+    private void JumpToForkParent_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.JumpToForkParent();
+    }
+
+    private void PermissionModeMenu_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string mode } && ViewModel is not null)
+        {
+            _ = ViewModel.SetSelectedPermissionModeAsync(mode);
         }
     }
 
@@ -1062,6 +1119,7 @@ public sealed partial class MainWindow : Window
 
         ViewModel.CloseNewAgent();
         ViewModel.CloseEditAgent();
+        ViewModel.CloseSettings();
         ViewModel.ClosePalette();
         ViewModel.CloseShellsModal();
         ViewModel.CancelDeleteAgent();
@@ -1073,6 +1131,15 @@ public sealed partial class MainWindow : Window
         {
             _ = ViewModel.OpenSessionsManagerAsync();
             Dispatcher.UIThread.Post(() => SessionsSearchInput.Focus(), DispatcherPriority.Background);
+        }
+    }
+
+    private void SidebarSettings_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.OpenSettings();
+            Dispatcher.UIThread.Post(() => SettingsGlobalEnvInput.Focus(), DispatcherPriority.Background);
         }
     }
 

@@ -36,7 +36,9 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         string workingDirectory,
         string? resumeSessionId,
         bool disableHooks = true,
-        bool forkSession = false)
+        bool forkSession = false,
+        string? permissionMode = null,
+        IReadOnlyDictionary<string, string>? extraEnvironment = null)
     {
         if (IsRunning)
         {
@@ -66,8 +68,15 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         psi.ArgumentList.Add("--verbose");
         psi.ArgumentList.Add("--permission-prompt-tool");
         psi.ArgumentList.Add("stdio");
-        psi.ArgumentList.Add("--permission-mode");
-        psi.ArgumentList.Add("manual");
+        if (!string.IsNullOrWhiteSpace(permissionMode))
+        {
+            var normalizedMode = string.Equals(permissionMode, "default", StringComparison.OrdinalIgnoreCase)
+                ? "manual"
+                : permissionMode.Trim();
+            psi.ArgumentList.Add("--permission-mode");
+            psi.ArgumentList.Add(normalizedMode);
+        }
+
         psi.ArgumentList.Add("--forward-subagent-text");
 
         if (disableHooks)
@@ -87,6 +96,19 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         }
 
         SanitizeChildEnvironment(psi.Environment);
+        if (extraEnvironment is not null)
+        {
+            foreach (var (k, v) in extraEnvironment)
+            {
+                if (!string.IsNullOrWhiteSpace(k) &&
+                    !string.Equals(k, "ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
+                {
+                    psi.Environment[k] = v;
+                }
+            }
+        }
+
+        psi.Environment.Remove("ANTHROPIC_API_KEY");
 
         var process = new Process
         {
@@ -125,6 +147,15 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
     {
         var reqId = $"stop_{Guid.NewGuid():N}";
         return SendLineAsync(ClaudeProtocol.BuildStopTaskRequest(reqId, taskId));
+    }
+
+    public Task SendSetPermissionModeAsync(string mode)
+    {
+        var reqId = $"pm_{Guid.NewGuid():N}";
+        var cliMode = string.Equals(mode, "default", StringComparison.OrdinalIgnoreCase)
+            ? "manual"
+            : mode.Trim();
+        return SendLineAsync(ClaudeProtocol.BuildSetPermissionModeRequest(reqId, cliMode));
     }
 
     public Task SendPermissionAllowAsync(PermissionPromptItem prompt, bool always)

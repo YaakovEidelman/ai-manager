@@ -308,4 +308,213 @@ public sealed class TasksAndContextTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void MonitorUpdatesTaskTypeAfterSnapshotAndParsesToolResult()
+    {
+        var agent = new AgentViewModel(new AgentRecord { Id = "m1", Name = "mon", WorkingDirectory = "/repo" }, _ => { }, _ => { }, a => a());
+
+        agent.ApplyStreamEventForTesting(new ToolUseEvent("u_mon", new ToolCallEntry
+        {
+            ToolUseId = "tu_mon1",
+            ToolName = "Monitor",
+            Category = ToolCategory.Command,
+            Target = "tail -f dev.log"
+        }, DateTimeOffset.UtcNow));
+
+        agent.ApplyStreamEventForTesting(new BackgroundTasksChangedEvent([
+            new BackgroundTaskSnapshot("t_mon1", "local_bash", "Watch dev log", DateTimeOffset.UtcNow)
+        ]));
+
+        var task = Assert.Single(agent.BackgroundTasks);
+        Assert.Equal("shell", task.KindLabel);
+
+        agent.ApplyStreamEventForTesting(new BackgroundTaskStartedEvent(
+            "t_mon1",
+            "tu_mon1",
+            "local_bash",
+            "Watch dev log",
+            null,
+            null,
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal("monitor", task.KindLabel);
+        Assert.Equal("$ tail -f dev.log", task.PromptLine);
+        Assert.Equal("\u25d0 1 monitor", agent.TasksBadgeText);
+
+        agent.ApplyStreamEventForTesting(new BackgroundTaskStartedEvent(
+            "t_sh1",
+            "tu_sh1",
+            "local_bash",
+            "Build server",
+            "npm run dev",
+            null,
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal("\u25d0 1 shell \u00b7 1 monitor", agent.TasksBadgeText);
+
+        var monitorToolResult = """{"type":"user","uuid":"u_mr","message":{"role":"user","content":[{"tool_use_id":"tu_mon2","type":"tool_result","content":"Monitor started (task t_mon2, expires in 30s). You will be notified on each event."}]}}""";
+        var resEv = Assert.Single(ClaudeProtocol.ParseStreamLine(monitorToolResult).OfType<ToolResultEvent>());
+        Assert.Equal("t_mon2", resEv.BackgroundTaskId);
+    }
+
+    [Fact]
+    public void ParsesPermissionModeEventsAndBuildsSetPermissionModeRequest()
+    {
+        var reqJson = ClaudeProtocol.BuildSetPermissionModeRequest("pm_1", "auto");
+        using var reqDoc = JsonDocument.Parse(reqJson);
+        Assert.Equal("set_permission_mode", reqDoc.RootElement.GetProperty("request").GetProperty("subtype").GetString());
+        Assert.Equal("auto", reqDoc.RootElement.GetProperty("request").GetProperty("mode").GetString());
+
+        var initLine = """{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5-5","cwd":"/repo","permissionMode":"auto"}""";
+        var initEv = Assert.Single(ClaudeProtocol.ParseStreamLine(initLine).OfType<SessionInitEvent>());
+        Assert.Equal("auto", initEv.PermissionMode);
+
+        var statusLine = """{"type":"system","subtype":"status","status":null,"permissionMode":"acceptEdits"}""";
+        var statusEv = Assert.Single(ClaudeProtocol.ParseStreamLine(statusLine).OfType<PermissionModeChangedEvent>());
+        Assert.Equal("acceptEdits", statusEv.Mode);
+
+        var ctrlLine = """{"type":"control_response","response":{"subtype":"success","request_id":"pm_1","response":{"mode":"auto"}}}""";
+        var ctrlEv = Assert.Single(ClaudeProtocol.ParseStreamLine(ctrlLine).OfType<PermissionModeChangedEvent>());
+        Assert.Equal("auto", ctrlEv.Mode);
+
+        var agent = new AgentViewModel(new AgentRecord { Id = "pm", Name = "pm", WorkingDirectory = "/repo" }, _ => { }, _ => { }, a => a());
+        agent.ApplyStreamEventForTesting(initEv);
+        Assert.Equal("mode: auto", agent.PermissionModeLabel);
+
+        agent.ApplyStreamEventForTesting(statusEv);
+        Assert.Equal("mode: accept edits", agent.PermissionModeLabel);
+    }
+
+    [Fact]
+    public void EnvVarParserParsesFormatsMergesAndStripsApiKey()
+    {
+        var parsed = EnvVarParser.Parse(
+            """
+            # comment
+            FOO=bar
+            export BAZ="hello world"
+            ANTHROPIC_API_KEY=sk-should-be-dropped
+            anthropic_api_key=sk-lower
+            QUOTED='single'
+            """);
+
+        Assert.Equal(3, parsed.Count);
+        Assert.Equal("bar", parsed["FOO"]);
+        Assert.Equal("hello world", parsed["BAZ"]);
+        Assert.Equal("single", parsed["QUOTED"]);
+        Assert.False(parsed.ContainsKey("ANTHROPIC_API_KEY"));
+
+        var merged = EnvVarParser.Merge(
+            new Dictionary<string, string> { ["A"] = "1", ["SHARED"] = "global", ["ANTHROPIC_API_KEY"] = "nope" },
+            new Dictionary<string, string> { ["B"] = "2", ["SHARED"] = "agent" });
+
+        Assert.Equal("1", merged["A"]);
+        Assert.Equal("2", merged["B"]);
+        Assert.Equal("agent", merged["SHARED"]);
+        Assert.False(merged.ContainsKey("ANTHROPIC_API_KEY"));
+
+        var formatted = EnvVarParser.Format(merged);
+        Assert.Contains("A=1", formatted);
+        Assert.Contains("SHARED=agent", formatted);
+    }
+
+    [Fact]
+    public void GitBranchReaderReadsRegularDetachedAndWorktreeBranches()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-git-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            var regularRepo = Path.Combine(root, "regular");
+            var subDir = Path.Combine(regularRepo, "src", "app");
+            Directory.CreateDirectory(Path.Combine(regularRepo, ".git"));
+            Directory.CreateDirectory(subDir);
+            File.WriteAllText(Path.Combine(regularRepo, ".git", "HEAD"), "ref: refs/heads/feat/forks-and-env\n");
+            Assert.Equal("feat/forks-and-env", GitBranchReader.ReadBranch(subDir));
+
+            File.WriteAllText(Path.Combine(regularRepo, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+            Assert.Equal("0123456", GitBranchReader.ReadBranch(regularRepo));
+
+            var wtRepo = Path.Combine(root, "wt");
+            var linkedGitDir = Path.Combine(root, "realgit", "worktrees", "wt1");
+            Directory.CreateDirectory(wtRepo);
+            Directory.CreateDirectory(linkedGitDir);
+            File.WriteAllText(Path.Combine(wtRepo, ".git"), "gitdir: ../realgit/worktrees/wt1\n");
+            File.WriteAllText(Path.Combine(linkedGitDir, "HEAD"), "ref: refs/heads/wt-branch\n");
+            Assert.Equal("wt-branch", GitBranchReader.ReadBranch(wtRepo));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MainViewModelNestsForksJumpsToNeedsYouPromotesOrphansAndSavesSettings()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-fork-set-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var workDir = Path.Combine(root, "repo");
+        var archiveDir = Path.Combine(root, "archive");
+        var metaPath = Path.Combine(root, "sessions-meta.json");
+        var cachePath = Path.Combine(root, "cache.json");
+        var agentsPath = Path.Combine(root, "agents.json");
+        var configPath = Path.Combine(root, "config.json");
+
+        Directory.CreateDirectory(workDir);
+        Directory.CreateDirectory(Path.Combine(claudeRoot, "projects"));
+
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var store = new AgentStore(agentsPath, configPath);
+            store.SaveAgents(
+            [
+                new AgentRecord { Id = "parent1", Name = "main-task", WorkingDirectory = workDir, Status = AgentStatus.Done, UpdatedAtUtc = now.AddMinutes(-2) },
+                new AgentRecord { Id = "fork1", Name = "main-task (fork)", ParentAgentId = "parent1", WorkingDirectory = workDir, Status = AgentStatus.NeedsYou, UpdatedAtUtc = now }
+            ]);
+
+            var catalog = new ClaudeSessionCatalog(claudeRoot, archiveDir, metaPath, cachePath);
+            var vm = new MainViewModel(store, catalog);
+
+            var rootAgent = Assert.Single(vm.DoneAgents);
+            Assert.Equal("parent1", rootAgent.Id);
+            Assert.Empty(vm.NeedsYouAgents);
+
+            var forkAgent = Assert.Single(rootAgent.Forks);
+            Assert.Equal("fork1", forkAgent.Id);
+            Assert.Same(rootAgent, forkAgent.ParentAgent);
+            Assert.True(forkAgent.IsFork);
+
+            vm.JumpToNextNeedsYou();
+            Assert.Same(forkAgent, vm.SelectedAgent);
+
+            vm.JumpToForkParent();
+            Assert.Same(rootAgent, vm.SelectedAgent);
+
+            vm.OpenSettings();
+            Assert.True(vm.IsSettingsOpen);
+            vm.SetSettingsPermissionMode("auto");
+            vm.SettingsGlobalEnvText = "MY_VAR=123\nNODE_ENV=test";
+            vm.SaveSettings();
+            Assert.False(vm.IsSettingsOpen);
+
+            var reloadedConfig = store.LoadConfig();
+            Assert.Equal("auto", reloadedConfig.PermissionMode);
+            Assert.Equal("123", reloadedConfig.Environment?["MY_VAR"]);
+            Assert.Equal("test", reloadedConfig.Environment?["NODE_ENV"]);
+
+            await vm.CloseAgentAsync(rootAgent);
+            Assert.Single(vm.NeedsYouAgents);
+            Assert.False(forkAgent.IsFork);
+            Assert.Null(forkAgent.ParentAgent);
+        }
+        finally
+        {
+            await Task.Delay(50);
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

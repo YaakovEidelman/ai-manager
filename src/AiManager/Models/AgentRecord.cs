@@ -11,6 +11,8 @@ public sealed class AgentRecord
     public string? ParentAgentId { get; set; }
     public string? ParentToolUseId { get; set; }
     public string? WorktreePath { get; set; }
+    public string? PermissionMode { get; set; }
+    public Dictionary<string, string>? Environment { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }
