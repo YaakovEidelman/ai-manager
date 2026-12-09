@@ -776,7 +776,7 @@ public sealed class ClaudeSessionCatalog
                     break;
 
                 case "user":
-                    if (!isTail && firstPrompt is null && !GetBool(root, "isMeta") &&
+                    if (!isTail && firstPrompt is null && !GetBool(root, "isMeta") && !GetBool(root, "isSynthetic") &&
                         !TryGetString(root, "parent_tool_use_id", out _))
                     {
                         var extracted = ExtractUserPromptText(root);
@@ -841,6 +841,7 @@ public sealed class ClaudeSessionCatalog
             && !trimmed.StartsWith("<ide_selection>", StringComparison.Ordinal)
             && !trimmed.StartsWith("<local-command-", StringComparison.Ordinal)
             && !trimmed.StartsWith("<command-name>", StringComparison.Ordinal)
+            && !trimmed.StartsWith("Base directory for this skill:", StringComparison.OrdinalIgnoreCase)
             && trimmed != "[Request interrupted by user]";
     }
 

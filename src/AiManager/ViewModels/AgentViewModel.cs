@@ -1057,6 +1057,10 @@ public sealed partial class AgentViewModel : ObservableObject
             {
                 group.IsExpanded = expanded;
             }
+            else if (item is SkillPromptItem skill)
+            {
+                skill.IsExpanded = expanded;
+            }
         }
     }
 
@@ -1442,6 +1446,21 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 _builder.Apply(Items, userEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case SkillPromptEvent skillEv:
+                if (!string.IsNullOrWhiteSpace(skillEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(skillEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(skillEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, skillEv);
                 ConversationUpdated?.Invoke();
                 break;
 

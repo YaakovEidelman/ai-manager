@@ -45,6 +45,26 @@ public sealed class ConversationBuilder
                 });
                 break;
 
+            case SkillPromptEvent skillEv:
+                if (!_seenUuids.Add(skillEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && skillEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                items.Add(new SkillPromptItem
+                {
+                    SkillName = skillEv.SkillName,
+                    Content = skillEv.Content,
+                    ParentToolUseId = skillEv.ParentToolUseId,
+                    Timestamp = skillEv.Timestamp
+                });
+                break;
+
             case AssistantTextEvent textEv:
                 if (!_seenUuids.Add(textEv.Uuid))
                 {

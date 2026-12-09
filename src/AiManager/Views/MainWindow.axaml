@@ -397,6 +397,28 @@
       </StackPanel>
     </DataTemplate>
 
+    <DataTemplate x:DataType="m:SkillPromptItem">
+      <StackPanel Spacing="6">
+        <Button Classes="tool-group"
+                Command="{Binding ToggleExpandedCommand}">
+          <TextBlock Text="{Binding SummaryLine}"
+                     FontSize="12.5"
+                     Foreground="{StaticResource TextDim}" />
+        </Button>
+        <Border Classes="skill-prompt-body"
+                IsVisible="{Binding IsExpanded}">
+          <ScrollViewer MaxHeight="360"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+            <SelectableTextBlock Text="{Binding Content}"
+                                 FontSize="{StaticResource FontSizeSm}"
+                                 Foreground="{StaticResource TextDim}"
+                                 TextWrapping="Wrap" />
+          </ScrollViewer>
+        </Border>
+      </StackPanel>
+    </DataTemplate>
+
     <DataTemplate x:DataType="m:AssistantMessageItem">
       <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}" />
     </DataTemplate>

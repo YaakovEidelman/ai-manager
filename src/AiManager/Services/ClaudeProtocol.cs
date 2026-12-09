@@ -13,6 +13,7 @@ public sealed record RemoteControlCapabilitiesEvent(bool Available, bool AutoEna
 public sealed record RemoteControlStateEvent(string RequestId, bool? IsConnected, string? State, string? SessionUrl, string? ErrorMessage = null) : ClaudeEvent;
 public sealed record InitControlResponseEvent(string RequestId, List<SlashCommandInfo> Commands) : ClaudeEvent;
 public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record SkillPromptEvent(string Uuid, string SkillName, string Content, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null) : ClaudeEvent;
@@ -702,10 +703,9 @@ public static class ClaudeProtocol
 
     private static void ParseUserMessage(JsonElement root, List<ClaudeEvent> events)
     {
-        if (GetBool(root, "isMeta"))
-        {
-            return;
-        }
+        var isMeta = GetBool(root, "isMeta");
+        var isSynthetic = GetBool(root, "isSynthetic");
+        var sourceToolUseId = GetString(root, "sourceToolUseID");
 
         if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
         {
@@ -724,17 +724,7 @@ public static class ClaudeProtocol
         if (content.ValueKind == JsonValueKind.String)
         {
             var text = content.GetString();
-            if (TryParseTaskNotificationXml(text, out var taskEv))
-            {
-                events.Add(taskEv!);
-                return;
-            }
-
-            if (!IsIgnoredUserText(text))
-            {
-                events.Add(new UserTextEvent($"{uuid}:user", text!, parentToolUseId, timestamp));
-            }
-
+            EmitUserTextBlock($"{uuid}:user", text, isMeta, isSynthetic, sourceToolUseId, parentToolUseId, timestamp, events);
             return;
         }
 
@@ -767,18 +757,46 @@ public static class ClaudeProtocol
             else if (blockType == "text")
             {
                 var text = GetString(block, "text");
-                if (TryParseTaskNotificationXml(text, out var taskEv))
-                {
-                    events.Add(taskEv!);
-                }
-                else if (!IsIgnoredUserText(text))
-                {
-                    events.Add(new UserTextEvent($"{uuid}:user:{index}", text!, parentToolUseId, timestamp));
-                }
+                EmitUserTextBlock($"{uuid}:user:{index}", text, isMeta, isSynthetic, sourceToolUseId, parentToolUseId, timestamp, events);
             }
 
             index++;
         }
+    }
+
+    private static void EmitUserTextBlock(
+        string eventUuid,
+        string? text,
+        bool isMeta,
+        bool isSynthetic,
+        string? sourceToolUseId,
+        string? parentToolUseId,
+        DateTimeOffset timestamp,
+        List<ClaudeEvent> events)
+    {
+        if (TryParseTaskNotificationXml(text, out var taskEv))
+        {
+            events.Add(taskEv!);
+            return;
+        }
+
+        if (IsIgnoredUserText(text))
+        {
+            return;
+        }
+
+        if (TryParseSkillPrompt(text!, isMeta, isSynthetic, sourceToolUseId, out var skillName))
+        {
+            events.Add(new SkillPromptEvent(eventUuid, skillName, text!, parentToolUseId, timestamp));
+            return;
+        }
+
+        if (isMeta)
+        {
+            return;
+        }
+
+        events.Add(new UserTextEvent(eventUuid, text!, parentToolUseId, timestamp));
     }
 
     private static ToolCallEntry CreateToolCallEntry(string toolUseId, string? parentToolUseId, string toolName, JsonElement input)
@@ -833,6 +851,18 @@ public static class ClaudeProtocol
         if (input.ValueKind != JsonValueKind.Object)
         {
             return string.Empty;
+        }
+
+        if (toolName.Equals("Skill", StringComparison.OrdinalIgnoreCase))
+        {
+            var skill = GetString(input, "skill");
+            var args = GetString(input, "args");
+            if (!string.IsNullOrWhiteSpace(skill))
+            {
+                return string.IsNullOrWhiteSpace(args)
+                    ? Truncate(skill, 60)
+                    : Truncate($"{skill} {FirstLine(args)}", 60);
+            }
         }
 
         return category switch
@@ -987,6 +1017,66 @@ public static class ClaudeProtocol
         return trimmed.StartsWith("<system-reminder>", StringComparison.Ordinal)
             || trimmed.StartsWith("<local-command-", StringComparison.Ordinal)
             || trimmed.StartsWith("<task-notification>", StringComparison.Ordinal);
+    }
+
+    private const string SkillBaseDirPrefix = "Base directory for this skill:";
+
+    private static bool TryParseSkillPrompt(
+        string text,
+        bool isMeta,
+        bool isSynthetic,
+        string? sourceToolUseId,
+        out string skillName)
+    {
+        var trimmed = text.TrimStart();
+        if (trimmed.StartsWith(SkillBaseDirPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            skillName = ExtractSkillNameFromBaseDir(trimmed);
+            return true;
+        }
+
+        if (isSynthetic || (isMeta && !string.IsNullOrWhiteSpace(sourceToolUseId)))
+        {
+            skillName = InferSkillNameFromContent(trimmed);
+            return true;
+        }
+
+        skillName = string.Empty;
+        return false;
+    }
+
+    private static string ExtractSkillNameFromBaseDir(string text)
+    {
+        var rest = text[SkillBaseDirPrefix.Length..];
+        var newlineIdx = rest.IndexOfAny(['\r', '\n']);
+        var pathLine = (newlineIdx >= 0 ? rest[..newlineIdx] : rest).Trim().TrimEnd('/', '\\');
+        var segments = pathLine.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length > 0 ? segments[^1] : "skill";
+    }
+
+    private static string InferSkillNameFromContent(string text)
+    {
+        foreach (var rawLine in text.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            if (line.StartsWith('#'))
+            {
+                var heading = line.TrimStart('#').Trim();
+                if (!string.IsNullOrWhiteSpace(heading))
+                {
+                    return Truncate(heading, 48);
+                }
+            }
+
+            break;
+        }
+
+        return "skill";
     }
 
     private static bool TryParseTaskNotificationXml(string? text, out SubagentUpdatedEvent? ev)

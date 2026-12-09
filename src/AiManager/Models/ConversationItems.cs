@@ -229,3 +229,24 @@ public sealed partial class PermissionPromptItem : ConversationItem
     [RelayCommand]
     private Task DenyAsync() => RespondCallback?.Invoke(this, false, false) ?? Task.CompletedTask;
 }
+
+public sealed partial class SkillPromptItem : ConversationItem
+{
+    public required string SkillName { get; init; }
+    public required string Content { get; init; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PrefixSymbol))]
+    [NotifyPropertyChangedFor(nameof(SummaryLine))]
+    private bool _isExpanded;
+
+    public string PrefixSymbol => IsExpanded ? "\u25be" : "\u25b8";
+
+    public string SummaryLine => $"{PrefixSymbol} skill: {SkillName}";
+
+    [RelayCommand]
+    public void ToggleExpanded()
+    {
+        IsExpanded = !IsExpanded;
+    }
+}

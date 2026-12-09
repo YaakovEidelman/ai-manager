@@ -747,4 +747,13 @@
   <Style Selector="Button.remote-btn.connected:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
   </Style>
+
+  <Style Selector="Border.skill-prompt-body">
+    <Setter Property="Background" Value="{StaticResource BgCode}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="12,10" />
+    <Setter Property="Margin" Value="16,0,0,4" />
+  </Style>
 </Styles>
