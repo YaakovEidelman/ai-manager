@@ -54,6 +54,7 @@
                   <MenuItem Header="Fork" IsEnabled="{Binding HasSessionId}" Click="AgentMenuFork_Click" />
                   <MenuItem Header="Open in terminal" Click="AgentMenuTerminal_Click" />
                   <MenuItem Header="Shells &amp; monitors" IsVisible="{Binding HasBackgroundTasks}" Click="AgentMenuShells_Click" />
+                  <MenuItem Header="{Binding ToggleCompletedSubagentsLabel}" IsVisible="{Binding HasCompletedSubagents}" Click="AgentMenuToggleDoneSubagents_Click" />
                   <Separator />
                   <MenuItem Header="Close" Click="AgentMenuClose_Click" />
                   <MenuItem Header="Archive" IsEnabled="{Binding HasSessionId}" Click="AgentMenuArchive_Click" />
@@ -64,7 +65,7 @@
           </Grid>
         </Border>
         <Button Classes="subagent-drawer-toggle"
-                IsVisible="{Binding HasSubagents}"
+                IsVisible="{Binding HasVisibleSubagents}"
                 Command="{Binding ToggleSubagentsExpandedCommand}">
           <StackPanel Orientation="Horizontal" Spacing="5">
             <TextBlock Text="{Binding ExpandChevron}"
@@ -89,7 +90,7 @@
         </Button>
         <Border Classes="subagent-tree"
                 IsVisible="{Binding IsSubagentsExpanded}">
-          <ItemsControl ItemsSource="{Binding Subagents}">
+          <ItemsControl ItemsSource="{Binding VisibleSubagents}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:SubagentViewModel">
                 <Border Classes="subagent-row"
@@ -187,6 +188,7 @@
                           <MenuItem Header="Fork" IsEnabled="{Binding HasSessionId}" Click="AgentMenuFork_Click" />
                           <MenuItem Header="Open in terminal" Click="AgentMenuTerminal_Click" />
                           <MenuItem Header="Shells &amp; monitors" IsVisible="{Binding HasBackgroundTasks}" Click="AgentMenuShells_Click" />
+                  <MenuItem Header="{Binding ToggleCompletedSubagentsLabel}" IsVisible="{Binding HasCompletedSubagents}" Click="AgentMenuToggleDoneSubagents_Click" />
                           <Separator />
                           <MenuItem Header="Close" Click="AgentMenuClose_Click" />
                           <MenuItem Header="Archive" IsEnabled="{Binding HasSessionId}" Click="AgentMenuArchive_Click" />
@@ -252,6 +254,7 @@
                   <MenuItem Header="Fork" IsEnabled="{Binding HasSessionId}" Click="AgentMenuFork_Click" />
                   <MenuItem Header="Open in terminal" Click="AgentMenuTerminal_Click" />
                   <MenuItem Header="Shells &amp; monitors" IsVisible="{Binding HasBackgroundTasks}" Click="AgentMenuShells_Click" />
+                  <MenuItem Header="{Binding ToggleCompletedSubagentsLabel}" IsVisible="{Binding HasCompletedSubagents}" Click="AgentMenuToggleDoneSubagents_Click" />
                   <Separator />
                   <MenuItem Header="Close" Click="AgentMenuClose_Click" />
                   <MenuItem Header="Archive" IsEnabled="{Binding HasSessionId}" Click="AgentMenuArchive_Click" />
@@ -262,7 +265,7 @@
           </Grid>
         </Border>
         <Button Classes="subagent-drawer-toggle"
-                IsVisible="{Binding HasSubagents}"
+                IsVisible="{Binding HasVisibleSubagents}"
                 Command="{Binding ToggleSubagentsExpandedCommand}">
           <StackPanel Orientation="Horizontal" Spacing="5">
             <TextBlock Text="{Binding ExpandChevron}"
@@ -287,7 +290,7 @@
         </Button>
         <Border Classes="subagent-tree"
                 IsVisible="{Binding IsSubagentsExpanded}">
-          <ItemsControl ItemsSource="{Binding Subagents}">
+          <ItemsControl ItemsSource="{Binding VisibleSubagents}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:SubagentViewModel">
                 <Border Classes="subagent-row"
@@ -1152,7 +1155,7 @@
                           Command="{Binding RequestCompactCommand}">
                     <TextBlock Text="compact" FontSize="11.5" Foreground="{StaticResource AccentNeedsYou}" />
                   </Button>
-                  <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasBackgroundTasks}" VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasRunningTasks}" VerticalAlignment="Center">
                     <Button Classes="flat-action"
                             Click="OpenShellsModal_Click">
                       <Grid>
@@ -1871,7 +1874,7 @@
                             HorizontalScrollBarVisibility="Auto"
                             VerticalScrollBarVisibility="Disabled"
                             Margin="0,0,12,0">
-                <ItemsControl ItemsSource="{Binding ShellsModalAgent.BackgroundTasks}">
+                <ItemsControl ItemsSource="{Binding ShellsModalAgent.VisibleBackgroundTasks}">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                       <StackPanel Orientation="Horizontal" Spacing="6" />
@@ -1928,6 +1931,11 @@
                         IsVisible="{Binding IsRunning}"
                         Command="{Binding StopCommand}">
                   <TextBlock Text="stop" Foreground="{StaticResource AccentNeedsYou}" />
+                </Button>
+                <Button Classes="flat-action"
+                        IsVisible="{Binding ShellsModalAgent.HasCompletedBackgroundTasks, FallbackValue=False, TargetNullValue=False}"
+                        Command="{Binding ToggleShellsModalCompletedCommand}">
+                  <TextBlock Text="{Binding ShellsModalAgent.ToggleCompletedTasksLabel}" Foreground="{StaticResource TextDim}" />
                 </Button>
                 <Button Classes="flat-action"
                         IsVisible="{Binding ShellsModalAgent.HasCompletedBackgroundTasks, FallbackValue=False, TargetNullValue=False}"

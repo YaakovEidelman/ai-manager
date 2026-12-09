@@ -413,10 +413,16 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
+        if (!target.HasRunningTasks && target.HasCompletedBackgroundTasks && !target.ShowCompletedTasks)
+        {
+            target.ShowCompletedTasks = true;
+        }
+
         ShellsModalAgent = target;
 
         var pick = task
-            ?? target.BackgroundTasks.FirstOrDefault(t => t.IsRunning)
+            ?? target.VisibleBackgroundTasks.FirstOrDefault(t => t.IsRunning)
+            ?? target.VisibleBackgroundTasks.FirstOrDefault()
             ?? target.BackgroundTasks[0];
         SelectShellTask(pick);
         IsShellsModalOpen = true;
@@ -442,12 +448,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SelectAdjacentShellTask(int delta)
     {
-        if (ShellsModalAgent is null || ShellsModalAgent.BackgroundTasks.Count <= 1)
+        if (ShellsModalAgent is null || ShellsModalAgent.VisibleBackgroundTasks.Count <= 1)
         {
             return;
         }
 
-        var list = ShellsModalAgent.BackgroundTasks;
+        var list = ShellsModalAgent.VisibleBackgroundTasks;
         var currentIdx = SelectedShellTask is not null ? list.IndexOf(SelectedShellTask) : 0;
         if (currentIdx < 0)
         {
@@ -519,7 +525,8 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (owner.BackgroundTasks.Count == 0)
+        var visible = owner.VisibleBackgroundTasks;
+        if (visible.Count == 0)
         {
             SelectedShellTask = null;
             CloseShellsModal();
@@ -528,12 +535,33 @@ public sealed partial class MainViewModel : ObservableObject
 
         var needsReselect = removedTask is not null
             ? ReferenceEquals(SelectedShellTask, removedTask)
-            : SelectedShellTask is null || !owner.BackgroundTasks.Contains(SelectedShellTask);
+            : SelectedShellTask is null || !visible.Contains(SelectedShellTask);
 
         if (needsReselect)
         {
-            var next = owner.BackgroundTasks.FirstOrDefault(t => t.IsRunning) ?? owner.BackgroundTasks[0];
+            var next = visible.FirstOrDefault(t => t.IsRunning) ?? visible[0];
             SelectShellTask(next);
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleShellsModalCompleted()
+    {
+        if (ShellsModalAgent is null)
+        {
+            return;
+        }
+
+        ShellsModalAgent.ShowCompletedTasks = !ShellsModalAgent.ShowCompletedTasks;
+        SyncShellsModalSelectionAfterRemoval(ShellsModalAgent, null);
+    }
+
+    public void ToggleAgentCompletedSubagents(AgentViewModel agent)
+    {
+        agent.ShowCompletedSubagents = !agent.ShowCompletedSubagents;
+        if (agent.ShowCompletedSubagents && agent.HasVisibleSubagents)
+        {
+            agent.IsSubagentsExpanded = true;
         }
     }
 
@@ -1297,7 +1325,7 @@ public sealed partial class MainViewModel : ObservableObject
         nodes.Add(agent);
         if (agent.IsSubagentsExpanded)
         {
-            foreach (var sub in agent.Subagents)
+            foreach (var sub in agent.VisibleSubagents)
             {
                 nodes.Add(sub);
             }
@@ -1790,6 +1818,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         await RemoveAgentFromWorkspaceAsync(agent);
+        agent.CleanupChildrenOnDelete();
         if (!string.IsNullOrWhiteSpace(agent.SessionId))
         {
             _catalog.DeleteSessionById(agent.SessionId, agent.WorkingDirectory);

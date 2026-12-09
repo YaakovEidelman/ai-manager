@@ -52,6 +52,8 @@ public sealed partial class AgentViewModel : ObservableObject
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
         RefreshGitBranch();
         Items.CollectionChanged += OnItemsCollectionChanged;
+        Subagents.CollectionChanged += (_, _) => RefreshVisibleSubagents();
+        BackgroundTasks.CollectionChanged += (_, _) => RefreshVisibleBackgroundTasks();
     }
 
     public AgentRecord Record { get; }
@@ -61,10 +63,22 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<SubagentViewModel> Subagents { get; } = [];
+    public ObservableCollection<SubagentViewModel> VisibleSubagents { get; } = [];
     public ObservableCollection<AgentViewModel> Forks { get; } = [];
     public ObservableCollection<BackgroundTaskViewModel> BackgroundTasks { get; } = [];
+    public ObservableCollection<BackgroundTaskViewModel> VisibleBackgroundTasks { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
     public ObservableCollection<QueuedMessageItem> QueuedMessages { get; } = [];
+
+    [ObservableProperty]
+    private bool _showCompletedSubagents;
+
+    [ObservableProperty]
+    private bool _showCompletedTasks;
+
+    partial void OnShowCompletedSubagentsChanged(bool value) => NotifySubagentsSummaryChanged();
+
+    partial void OnShowCompletedTasksChanged(bool value) => NotifyTasksChanged();
 
     public bool HasQueuedMessages => QueuedMessages.Count > 0;
     public string QueuedHeaderText => QueuedMessages.Count == 1 ? "1 queued" : $"{QueuedMessages.Count} queued";
@@ -213,8 +227,19 @@ public sealed partial class AgentViewModel : ObservableObject
     public bool IsProcessRunning => _process is { IsRunning: true };
     public string PermissionModeLabel => FormatPermissionMode(PermissionMode);
     public bool HasSubagents => Subagents.Count > 0;
+    public int ActiveSubagentsCount => Subagents.Count(s => !s.IsDone);
+    public int CompletedSubagentsCount => Subagents.Count(s => s.IsDone);
+    public bool HasCompletedSubagents => CompletedSubagentsCount > 0;
+    public bool HasVisibleSubagents => VisibleSubagents.Count > 0;
+    public string ToggleCompletedSubagentsLabel => ShowCompletedSubagents
+        ? "Hide finished subagents"
+        : $"Show finished subagents ({CompletedSubagentsCount})";
     public bool HasBackgroundTasks => BackgroundTasks.Count > 0;
     public bool HasCompletedBackgroundTasks => BackgroundTasks.Any(t => !t.IsRunning);
+    public bool HasVisibleBackgroundTasks => VisibleBackgroundTasks.Count > 0;
+    public string ToggleCompletedTasksLabel => ShowCompletedTasks
+        ? "hide done"
+        : $"show done ({BackgroundTasks.Count(t => !t.IsRunning)})";
     public bool HasUserMessageDots => UserMessageDots.Count > 0;
     public int RunningTasksCount => BackgroundTasks.Count(t => t.IsRunning);
     public bool HasRunningTasks => RunningTasksCount > 0;
@@ -228,8 +253,12 @@ public sealed partial class AgentViewModel : ObservableObject
                 return string.Empty;
             }
 
-            var monitors = BackgroundTasks.Count(t => t.KindLabel == "monitor");
-            var shells = BackgroundTasks.Count - monitors;
+            var source = HasRunningTasks
+                ? BackgroundTasks.Where(t => t.IsRunning).ToList()
+                : BackgroundTasks.ToList();
+
+            var monitors = source.Count(t => t.KindLabel == "monitor");
+            var shells = source.Count - monitors;
             var parts = new List<string>(2);
             if (shells > 0)
             {
@@ -246,8 +275,8 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
     public string ExpandChevron => IsSubagentsExpanded ? "\u25be" : "\u25b8";
-    public string SubagentCountText => Subagents.Count > 0 ? Subagents.Count.ToString() : string.Empty;
-    public string SubagentsHeaderText => Subagents.Count == 1 ? "1 subagent" : $"{Subagents.Count} subagents";
+    public string SubagentCountText => VisibleSubagents.Count > 0 ? VisibleSubagents.Count.ToString() : string.Empty;
+    public string SubagentsHeaderText => VisibleSubagents.Count == 1 ? "1 subagent" : $"{VisibleSubagents.Count} subagents";
     public bool HasWorkingSubagent => Subagents.Any(s => s.IsWorking);
     public bool HasNeedsYouSubagent => Subagents.Any(s => s.IsNeedsYou);
 
@@ -813,6 +842,42 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         return removed;
+    }
+
+    public void CleanupChildrenOnDelete()
+    {
+        var tempRoot = Path.GetFullPath(Path.GetTempPath());
+        var outputPaths = BackgroundTasks
+            .Select(t => t.OutputFile)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var path in outputPaths)
+        {
+            try
+            {
+                var full = Path.GetFullPath(path);
+                if (full.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                {
+                    File.Delete(full);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        BackgroundTasks.Clear();
+        VisibleBackgroundTasks.Clear();
+        Subagents.Clear();
+        VisibleSubagents.Clear();
+        ShowCompletedTasks = false;
+        ShowCompletedSubagents = false;
+        IsSubagentsExpanded = false;
+        NotifyTasksChanged();
+        NotifySubagentsSummaryChanged();
     }
 
     public async Task SendMessageAsync(
@@ -1624,9 +1689,61 @@ public sealed partial class AgentViewModel : ObservableObject
         return created;
     }
 
+    private void RefreshVisibleSubagents()
+    {
+        var desired = Subagents.Where(s => ShowCompletedSubagents || !s.IsDone).ToList();
+        SyncFilteredCollection(VisibleSubagents, desired);
+        if (VisibleSubagents.Count == 0 && IsSubagentsExpanded)
+        {
+            IsSubagentsExpanded = false;
+        }
+    }
+
+    private void RefreshVisibleBackgroundTasks()
+    {
+        var desired = BackgroundTasks.Where(t => ShowCompletedTasks || t.IsRunning).ToList();
+        SyncFilteredCollection(VisibleBackgroundTasks, desired);
+    }
+
+    private static void SyncFilteredCollection<T>(ObservableCollection<T> target, List<T> desired)
+    {
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(target[i]))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var item = desired[i];
+            if (i < target.Count && ReferenceEquals(target[i], item))
+            {
+                continue;
+            }
+
+            var existingIndex = target.IndexOf(item);
+            if (existingIndex >= 0)
+            {
+                target.Move(existingIndex, i);
+            }
+            else
+            {
+                target.Insert(i, item);
+            }
+        }
+    }
+
     private void NotifySubagentsSummaryChanged()
     {
+        RefreshVisibleSubagents();
         OnPropertyChanged(nameof(HasSubagents));
+        OnPropertyChanged(nameof(ActiveSubagentsCount));
+        OnPropertyChanged(nameof(CompletedSubagentsCount));
+        OnPropertyChanged(nameof(HasCompletedSubagents));
+        OnPropertyChanged(nameof(HasVisibleSubagents));
+        OnPropertyChanged(nameof(ToggleCompletedSubagentsLabel));
         OnPropertyChanged(nameof(SubagentCountText));
         OnPropertyChanged(nameof(SubagentsHeaderText));
         OnPropertyChanged(nameof(HasWorkingSubagent));
@@ -1705,6 +1822,8 @@ public sealed partial class AgentViewModel : ObservableObject
             sub.TranscriptFilePath = filePath;
             sub.Status = AgentStatus.Done;
         }
+
+        NotifySubagentsSummaryChanged();
     }
 
     private void HandleProcessExited(int exitCode, string? stderr)
@@ -1895,8 +2014,11 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void NotifyTasksChanged()
     {
+        RefreshVisibleBackgroundTasks();
         OnPropertyChanged(nameof(HasBackgroundTasks));
         OnPropertyChanged(nameof(HasCompletedBackgroundTasks));
+        OnPropertyChanged(nameof(HasVisibleBackgroundTasks));
+        OnPropertyChanged(nameof(ToggleCompletedTasksLabel));
         OnPropertyChanged(nameof(RunningTasksCount));
         OnPropertyChanged(nameof(HasRunningTasks));
         OnPropertyChanged(nameof(TasksBadgeText));

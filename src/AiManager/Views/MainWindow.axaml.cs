@@ -1329,6 +1329,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void AgentMenuToggleDoneSubagents_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            ViewModel.ToggleAgentCompletedSubagents(agent);
+        }
+    }
+
     private void AgentMenuClose_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
