@@ -632,7 +632,7 @@
   </Style>
 
   <Style Selector="Border.working-indicator">
-    <Setter Property="Padding" Value="28,4,28,10" />
+    <Setter Property="Padding" Value="28,2,28,6" />
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
