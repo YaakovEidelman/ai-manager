@@ -485,6 +485,244 @@
         </Grid>
       </Border>
     </DataTemplate>
+
+    <DataTemplate x:DataType="m:AskUserQuestionPromptItem">
+      <Border Classes="question-card"
+              Classes.resolved="{Binding IsResolved}">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto"
+                IsVisible="{Binding IsResolved}">
+            <TextBlock Grid.Column="0"
+                       Text="{Binding ResolutionSummary}"
+                       FontSize="{StaticResource FontSizeSm}"
+                       Foreground="{StaticResource TextDim}"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1"
+                       Text="&#10003; answered"
+                       FontSize="11.5"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center"
+                       Margin="12,0,0,0" />
+          </Grid>
+
+          <StackPanel Spacing="12"
+                      IsVisible="{Binding !IsResolved}">
+            <Grid ColumnDefinitions="*,Auto">
+              <WrapPanel Grid.Column="0"
+                         Orientation="Horizontal"
+                         VerticalAlignment="Center">
+                <ItemsControl ItemsSource="{Binding Questions}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="m:QuestionStepItem">
+                      <Button Classes="question-tab"
+                              Classes.active="{Binding IsActiveTab}"
+                              Command="{Binding ActivateTabCommand}"
+                              Margin="0,0,6,4">
+                        <TextBlock Text="{Binding TabDisplay}" />
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Classes="question-tab"
+                        Classes.active="{Binding IsOnReviewStep}"
+                        IsVisible="{Binding HasMultipleQuestions}"
+                        Command="{Binding GoToReviewCommand}"
+                        Margin="0,0,6,4">
+                  <TextBlock Text="review" />
+                </Button>
+              </WrapPanel>
+              <TextBlock Grid.Column="1"
+                         Text="{Binding StepCounterText}"
+                         FontSize="11.5"
+                         Foreground="{StaticResource AccentNeedsYou}"
+                         VerticalAlignment="Center" />
+            </Grid>
+
+            <ContentControl Content="{Binding CurrentQuestion}"
+                            IsVisible="{Binding IsOnQuestionStep}">
+              <ContentControl.ContentTemplate>
+                <DataTemplate x:DataType="m:QuestionStepItem">
+                  <StackPanel Spacing="10">
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="{Binding Question}"
+                                 FontSize="{StaticResource FontSizeBody}"
+                                 FontWeight="Medium"
+                                 Foreground="{StaticResource TextPrimary}"
+                                 TextWrapping="Wrap" />
+                      <TextBlock Text="{Binding SelectionHint}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextMuted}" />
+                    </StackPanel>
+
+                    <ItemsControl ItemsSource="{Binding Options}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="6" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="m:QuestionOptionItem">
+                          <Button Classes="question-option"
+                                  Classes.selected="{Binding IsSelected}"
+                                  Command="{Binding SelectCommand}">
+                            <Grid ColumnDefinitions="20,Auto,*" RowDefinitions="Auto,Auto">
+                              <TextBlock Grid.Column="0"
+                                         Grid.Row="0"
+                                         Text="{Binding IndicatorGlyph}"
+                                         FontSize="12"
+                                         Foreground="{StaticResource AccentNeedsYou}"
+                                         VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1"
+                                         Grid.Row="0"
+                                         Text="{Binding Number, StringFormat='{}{0}.'}"
+                                         FontSize="{StaticResource FontSizeSm}"
+                                         Foreground="{StaticResource TextMuted}"
+                                         Margin="0,0,8,0"
+                                         VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2"
+                                         Grid.Row="0"
+                                         Text="{Binding Label}"
+                                         FontSize="{StaticResource FontSizeBase}"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextWrapping="Wrap"
+                                         VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2"
+                                         Grid.Row="1"
+                                         Text="{Binding Description}"
+                                         IsVisible="{Binding HasDescription}"
+                                         FontSize="{StaticResource FontSizeSm}"
+                                         Foreground="{StaticResource TextDim}"
+                                         TextWrapping="Wrap"
+                                         Margin="0,3,0,0" />
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Classes="question-preview"
+                            IsVisible="{Binding HasActiveMarkdown}">
+                      <ScrollViewer MaxHeight="220"
+                                    HorizontalScrollBarVisibility="Auto"
+                                    VerticalScrollBarVisibility="Auto">
+                        <SelectableTextBlock Text="{Binding ActiveOptionMarkdown}"
+                                             FontSize="{StaticResource FontSizeSm}"
+                                             Foreground="{StaticResource TextCode}"
+                                             TextWrapping="Wrap" />
+                      </ScrollViewer>
+                    </Border>
+
+                    <Border Classes="question-option"
+                            Padding="10,7"
+                            Background="{StaticResource BgSurface}"
+                            BorderBrush="{StaticResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource RadiusMd}">
+                      <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                        <Button Grid.Column="0"
+                                Classes="flat-action"
+                                Padding="2,1"
+                                Command="{Binding ToggleCustomOptionCommand}">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding CustomIndicatorGlyph}"
+                                       FontSize="12"
+                                       Foreground="{StaticResource AccentNeedsYou}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CustomNumberText}"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="other:"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       Foreground="{StaticResource TextDim}"
+                                       VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <TextBox Grid.Column="2"
+                                 Classes="question-custom-input"
+                                 Text="{Binding CustomAnswer, Mode=TwoWay}"
+                                 PlaceholderText="type a custom answer..."
+                                 FontSize="{StaticResource FontSizeBase}"
+                                 Padding="8,5"
+                                 AcceptsReturn="False" />
+                      </Grid>
+                    </Border>
+                  </StackPanel>
+                </DataTemplate>
+              </ContentControl.ContentTemplate>
+            </ContentControl>
+
+            <ItemsControl ItemsSource="{Binding Questions}"
+                          IsVisible="{Binding IsOnReviewStep}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="6" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="m:QuestionStepItem">
+                  <Button Classes="question-review-row"
+                          Command="{Binding ActivateTabCommand}">
+                    <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto" ColumnSpacing="10">
+                      <TextBlock Grid.Column="0"
+                                 Grid.Row="0"
+                                 Text="{Binding Header}"
+                                 FontSize="{StaticResource FontSizeSm}"
+                                 FontWeight="Medium"
+                                 Foreground="{StaticResource AccentNeedsYou}"
+                                 TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1"
+                                 Grid.Row="0"
+                                 Text="{Binding ReviewAnswerText}"
+                                 FontSize="{StaticResource FontSizeBase}"
+                                 Foreground="{StaticResource TextPrimary}"
+                                 TextWrapping="Wrap" />
+                      <TextBlock Grid.Column="1"
+                                 Grid.Row="1"
+                                 Text="{Binding Question}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextTrimming="CharacterEllipsis"
+                                 Margin="0,2,0,0" />
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+              <Button Grid.Column="0"
+                      Classes="flat-action"
+                      IsVisible="{Binding CanGoPrevious}"
+                      Command="{Binding PreviousStepCommand}">
+                <TextBlock Text="&#8592; back"
+                           Foreground="{StaticResource TextDim}" />
+              </Button>
+              <Button Grid.Column="2"
+                      Classes="flat-action"
+                      Command="{Binding CancelCommand}">
+                <TextBlock Text="[esc] cancel"
+                           Foreground="{StaticResource TextDim}" />
+              </Button>
+              <Button Grid.Column="3"
+                      Classes="flat-action"
+                      Command="{Binding ContinueOrSubmitCommand}">
+                <TextBlock Text="{Binding PrimaryActionLabel}"
+                           FontWeight="Medium"
+                           Foreground="{StaticResource AccentNeedsYou}" />
+              </Button>
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Grid>

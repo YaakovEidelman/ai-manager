@@ -18,6 +18,7 @@ public sealed record AssistantTextEvent(string Uuid, string Text, string? Parent
 public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null) : ClaudeEvent;
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
+public sealed record AskUserQuestionEvent(AskUserQuestionPromptItem Prompt) : ClaudeEvent;
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
 public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null) : ClaudeEvent;
@@ -181,6 +182,39 @@ public static class ClaudeProtocol
                 {
                     behavior = "deny",
                     message = reason
+                }
+            }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildAskUserQuestionAllowResponse(
+        string requestId,
+        JsonElement originalInput,
+        IReadOnlyDictionary<string, string> answers)
+    {
+        var updatedInput = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (originalInput.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in originalInput.EnumerateObject())
+            {
+                updatedInput[prop.Name] = prop.Value.Clone();
+            }
+        }
+
+        updatedInput["answers"] = answers;
+
+        var payload = new
+        {
+            type = "control_response",
+            response = new
+            {
+                subtype = "success",
+                request_id = requestId,
+                response = new
+                {
+                    behavior = "allow",
+                    updatedInput
                 }
             }
         };
@@ -398,6 +432,13 @@ public static class ClaudeProtocol
         var parentToolUseId = GetString(req, "parent_tool_use_id") ?? GetString(root, "parent_tool_use_id") ?? GetString(req, "agent_id") ?? GetString(root, "agent_id");
         var description = GetString(req, "description");
         var rawInput = req.TryGetProperty("input", out var inputEl) ? inputEl.Clone() : default;
+        if (string.Equals(toolName, "AskUserQuestion", StringComparison.Ordinal) &&
+            TryParseAskUserQuestionPrompt(requestId, toolUseId, parentToolUseId, rawInput, out var questionPrompt))
+        {
+            events.Add(new AskUserQuestionEvent(questionPrompt!));
+            return;
+        }
+
         JsonElement? suggestions = req.TryGetProperty("permission_suggestions", out var sugEl) && sugEl.ValueKind == JsonValueKind.Array
             ? sugEl.Clone()
             : null;
@@ -865,6 +906,26 @@ public static class ClaudeProtocol
             }
         }
 
+        if (toolName.Equals("AskUserQuestion", StringComparison.OrdinalIgnoreCase) &&
+            input.TryGetProperty("questions", out var qArr) &&
+            qArr.ValueKind == JsonValueKind.Array &&
+            qArr.GetArrayLength() > 0)
+        {
+            var count = qArr.GetArrayLength();
+            var first = qArr[0];
+            var header = first.ValueKind == JsonValueKind.Object
+                ? (GetString(first, "header") ?? GetString(first, "question"))
+                : null;
+            if (!string.IsNullOrWhiteSpace(header))
+            {
+                return count > 1
+                    ? Truncate($"{header} (+{count - 1})", 60)
+                    : Truncate(header, 60);
+            }
+
+            return count == 1 ? "1 question" : $"{count} questions";
+        }
+
         return category switch
         {
             ToolCategory.Read or ToolCategory.Edit =>
@@ -927,6 +988,101 @@ public static class ClaudeProtocol
         }
 
         return $"wants to use: {toolName}";
+    }
+
+    private static bool TryParseAskUserQuestionPrompt(
+        string requestId,
+        string? toolUseId,
+        string? parentToolUseId,
+        JsonElement rawInput,
+        out AskUserQuestionPromptItem? prompt)
+    {
+        prompt = null;
+        if (rawInput.ValueKind != JsonValueKind.Object ||
+            !rawInput.TryGetProperty("questions", out var questionsEl) ||
+            questionsEl.ValueKind != JsonValueKind.Array ||
+            questionsEl.GetArrayLength() == 0)
+        {
+            return false;
+        }
+
+        var item = new AskUserQuestionPromptItem
+        {
+            RequestId = requestId,
+            ToolUseId = toolUseId,
+            ParentToolUseId = parentToolUseId,
+            RawInput = rawInput,
+            Timestamp = DateTimeOffset.UtcNow
+        };
+
+        var qIdx = 0;
+        foreach (var qEl in questionsEl.EnumerateArray())
+        {
+            if (qEl.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var questionText = GetString(qEl, "question");
+            if (string.IsNullOrWhiteSpace(questionText))
+            {
+                continue;
+            }
+
+            var header = GetString(qEl, "header");
+            if (string.IsNullOrWhiteSpace(header))
+            {
+                header = $"Q{qIdx + 1}";
+            }
+
+            var multiSelect = GetBool(qEl, "multiSelect");
+            var step = new QuestionStepItem
+            {
+                Index = qIdx,
+                Question = questionText,
+                Header = header,
+                MultiSelect = multiSelect
+            };
+
+            if (qEl.TryGetProperty("options", out var optsEl) && optsEl.ValueKind == JsonValueKind.Array)
+            {
+                var optNum = 1;
+                foreach (var optEl in optsEl.EnumerateArray())
+                {
+                    if (optEl.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var label = GetString(optEl, "label");
+                    if (string.IsNullOrWhiteSpace(label))
+                    {
+                        continue;
+                    }
+
+                    step.Options.Add(new QuestionOptionItem
+                    {
+                        Number = optNum++,
+                        Label = label,
+                        Description = GetString(optEl, "description") ?? string.Empty,
+                        MarkdownPreview = GetString(optEl, "markdown"),
+                        MultiSelect = multiSelect
+                    });
+                }
+            }
+
+            item.Questions.Add(step);
+            qIdx++;
+        }
+
+        if (item.Questions.Count == 0)
+        {
+            return false;
+        }
+
+        item.InitializeSteps();
+        prompt = item;
+        return true;
     }
 
     public static (int Added, int Removed) CountLineDiff(string? oldText, string? newText)

@@ -465,6 +465,13 @@ public sealed partial class AgentViewModel : ObservableObject
     private PermissionPromptItem? _pendingPermission;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPendingQuestion))]
+    [NotifyPropertyChangedFor(nameof(StatusSymbol))]
+    private AskUserQuestionPromptItem? _pendingQuestion;
+
+    public bool HasPendingQuestion => PendingQuestion is { IsResolved: false };
+
+    [ObservableProperty]
     private bool _isInExternalTerminal;
 
     [ObservableProperty]
@@ -475,7 +482,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public string StatusSymbol => Status switch
     {
-        AgentStatus.NeedsYou => "\u25cf",
+        AgentStatus.NeedsYou => HasPendingQuestion ? "?" : "\u25cf",
         AgentStatus.Working => "\u25d0",
         _ => IsViewed ? "\u25cb" : "\u2713"
     };
@@ -1080,6 +1087,100 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
+    public async Task RespondQuestionSubmitAsync(AskUserQuestionPromptItem prompt, Dictionary<string, string> answers)
+    {
+        if (prompt.IsResolved)
+        {
+            return;
+        }
+
+        prompt.IsResolved = true;
+        prompt.ResolutionSummary = prompt.BuildSummaryText(cancelled: false);
+
+        if (ReferenceEquals(PendingQuestion, prompt))
+        {
+            PendingQuestion = null;
+        }
+
+        ClearSubagentPendingQuestion(prompt.ParentToolUseId);
+
+        Status = AgentStatus.Working;
+        IsViewed = false;
+        SyncRecord();
+        ConversationUpdated?.Invoke();
+
+        if (_process is not null && _process.IsRunning)
+        {
+            try
+            {
+                await _process.SendAskUserQuestionResponseAsync(prompt, answers);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+                Status = AgentStatus.NeedsYou;
+                SyncRecord();
+            }
+        }
+    }
+
+    public async Task RespondQuestionCancelAsync(AskUserQuestionPromptItem prompt)
+    {
+        if (prompt.IsResolved)
+        {
+            return;
+        }
+
+        prompt.IsResolved = true;
+        prompt.ResolutionSummary = prompt.BuildSummaryText(cancelled: true);
+
+        if (ReferenceEquals(PendingQuestion, prompt))
+        {
+            PendingQuestion = null;
+        }
+
+        ClearSubagentPendingQuestion(prompt.ParentToolUseId);
+
+        Status = AgentStatus.Working;
+        IsViewed = false;
+        SyncRecord();
+        ConversationUpdated?.Invoke();
+
+        if (_process is not null && _process.IsRunning)
+        {
+            try
+            {
+                await _process.SendAskUserQuestionCancelAsync(prompt);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+                Status = AgentStatus.NeedsYou;
+                SyncRecord();
+            }
+        }
+    }
+
+    private void ClearSubagentPendingQuestion(string? parentToolUseId)
+    {
+        if (string.IsNullOrWhiteSpace(parentToolUseId))
+        {
+            return;
+        }
+
+        var sub = FindSubagent(parentToolUseId);
+        if (sub is not null)
+        {
+            sub.HasPendingQuestion = false;
+            if (sub.Status == AgentStatus.NeedsYou)
+            {
+                sub.Status = AgentStatus.Working;
+            }
+
+            NotifySubagentsSummaryChanged();
+        }
+    }
+
     public async Task InterruptAsync()
     {
         if (_process is { IsRunning: true } && Status == AgentStatus.Working)
@@ -1423,6 +1524,29 @@ public sealed partial class AgentViewModel : ObservableObject
                 ConversationUpdated?.Invoke();
                 break;
 
+            case AskUserQuestionEvent questionEv:
+                questionEv.Prompt.SubmitCallback = RespondQuestionSubmitAsync;
+                questionEv.Prompt.CancelCallback = RespondQuestionCancelAsync;
+                _builder.Apply(Items, questionEv);
+                if (!string.IsNullOrWhiteSpace(questionEv.Prompt.ParentToolUseId))
+                {
+                    var qSub = FindSubagent(questionEv.Prompt.ParentToolUseId);
+                    if (qSub is not null)
+                    {
+                        qSub.HasPendingQuestion = true;
+                        qSub.Status = AgentStatus.NeedsYou;
+                        qSub.ApplyEvent(questionEv);
+                        NotifySubagentsSummaryChanged();
+                        SubagentConversationUpdated?.Invoke(qSub);
+                    }
+                }
+
+                PendingQuestion = questionEv.Prompt;
+                Status = AgentStatus.NeedsYou;
+                SyncRecord();
+                ConversationUpdated?.Invoke();
+                break;
+
             case TurnResultEvent resEv:
                 if (!string.IsNullOrWhiteSpace(resEv.SessionId) && SessionId != resEv.SessionId)
                 {
@@ -1430,6 +1554,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 PendingPermission = null;
+                PendingQuestion = null;
                 foreach (var sub in Subagents)
                 {
                     if (!sub.IsBackground && sub.Status != AgentStatus.Done)

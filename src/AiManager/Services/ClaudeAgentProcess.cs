@@ -197,6 +197,25 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         return SendLineAsync(payload);
     }
 
+    public Task SendAskUserQuestionResponseAsync(
+        AskUserQuestionPromptItem prompt,
+        IReadOnlyDictionary<string, string> answers)
+    {
+        var payload = ClaudeProtocol.BuildAskUserQuestionAllowResponse(
+            prompt.RequestId,
+            prompt.RawInput,
+            answers);
+        return SendLineAsync(payload);
+    }
+
+    public Task SendAskUserQuestionCancelAsync(
+        AskUserQuestionPromptItem prompt,
+        string reason = "User cancelled the question prompt")
+    {
+        var payload = ClaudeProtocol.BuildPermissionDenyResponse(prompt.RequestId, reason);
+        return SendLineAsync(payload);
+    }
+
     public async Task StopAsync()
     {
         var process = _process;

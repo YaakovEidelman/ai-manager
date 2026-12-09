@@ -66,9 +66,13 @@ public sealed partial class SubagentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasSummary))]
     private string? _summary;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusSymbol))]
+    private bool _hasPendingQuestion;
+
     public string StatusSymbol => Status switch
     {
-        AgentStatus.NeedsYou => "\u25cf",
+        AgentStatus.NeedsYou => HasPendingQuestion ? "?" : "\u25cf",
         AgentStatus.Working => "\u25d0",
         _ => "\u2713"
     };

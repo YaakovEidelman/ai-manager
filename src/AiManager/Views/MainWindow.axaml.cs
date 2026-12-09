@@ -473,7 +473,20 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!MessageInput.IsFocused)
+        var focusedElement = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        var isQuestionCustomFocused = focusedElement is TextBox { Classes: var tbClasses } && tbClasses.Contains("question-custom-input");
+        var isAnyTextBoxFocused = focusedElement is TextBox;
+
+        if (isQuestionCustomFocused &&
+            e.Key == Key.Enter &&
+            vm.SelectedAgent?.PendingQuestion is { IsResolved: false } activeCustomQuestion)
+        {
+            _ = activeCustomQuestion.ContinueOrSubmitAsync();
+            e.Handled = true;
+            return;
+        }
+
+        if (!isAnyTextBoxFocused)
         {
             if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
             {
@@ -497,6 +510,53 @@ public sealed partial class MainWindow : Window
 
                     e.Handled = true;
                     return;
+                }
+            }
+
+            if (vm.SelectedAgent?.PendingQuestion is { IsResolved: false } pendingQ)
+            {
+                if (e.KeyModifiers == KeyModifiers.None)
+                {
+                    var number = e.Key switch
+                    {
+                        Key.D1 or Key.NumPad1 => 1,
+                        Key.D2 or Key.NumPad2 => 2,
+                        Key.D3 or Key.NumPad3 => 3,
+                        Key.D4 or Key.NumPad4 => 4,
+                        Key.D5 or Key.NumPad5 => 5,
+                        Key.D6 or Key.NumPad6 => 6,
+                        Key.D7 or Key.NumPad7 => 7,
+                        Key.D8 or Key.NumPad8 => 8,
+                        Key.D9 or Key.NumPad9 => 9,
+                        _ => 0
+                    };
+                    if (number > 0)
+                    {
+                        pendingQ.SelectOptionByNumber(number);
+                        e.Handled = true;
+                        return;
+                    }
+
+                    if (e.Key == Key.Left && pendingQ.CanGoPrevious)
+                    {
+                        pendingQ.PreviousStep();
+                        e.Handled = true;
+                        return;
+                    }
+
+                    if (e.Key == Key.Right)
+                    {
+                        pendingQ.GoToStep(pendingQ.CurrentStepIndex + 1);
+                        e.Handled = true;
+                        return;
+                    }
+
+                    if (e.Key == Key.Enter)
+                    {
+                        _ = pendingQ.ContinueOrSubmitAsync();
+                        e.Handled = true;
+                        return;
+                    }
                 }
             }
 
@@ -627,9 +687,22 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox focusedTextBox &&
+            focusedTextBox.Classes.Contains("question-custom-input"))
+        {
+            Focus();
+            return true;
+        }
+
         if (MessageInput.IsFocused && vm.SelectedAgent is not { IsWorking: true })
         {
             Focus();
+            return true;
+        }
+
+        if (vm.SelectedAgent?.PendingQuestion is { IsResolved: false } pendingQuestion)
+        {
+            _ = pendingQuestion.CancelAsync();
             return true;
         }
 

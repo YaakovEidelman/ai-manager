@@ -250,3 +250,324 @@ public sealed partial class SkillPromptItem : ConversationItem
         IsExpanded = !IsExpanded;
     }
 }
+
+public sealed partial class QuestionOptionItem : ObservableObject
+{
+    public int Number { get; init; }
+    public required string Label { get; init; }
+    public string Description { get; init; } = string.Empty;
+    public string? MarkdownPreview { get; init; }
+    public bool MultiSelect { get; init; }
+
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+    public bool HasMarkdownPreview => !string.IsNullOrWhiteSpace(MarkdownPreview);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IndicatorGlyph))]
+    private bool _isSelected;
+
+    public string IndicatorGlyph => MultiSelect
+        ? (IsSelected ? "\u2611" : "\u2610")
+        : (IsSelected ? "\u25cf" : "\u25cb");
+
+    public Action<QuestionOptionItem>? SelectCallback { get; set; }
+
+    [RelayCommand]
+    private void Select() => SelectCallback?.Invoke(this);
+}
+
+public sealed partial class QuestionStepItem : ObservableObject
+{
+    public int Index { get; init; }
+    public required string Question { get; init; }
+    public required string Header { get; init; }
+    public bool MultiSelect { get; init; }
+    public ObservableCollection<QuestionOptionItem> Options { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CustomIndicatorGlyph))]
+    [NotifyPropertyChangedFor(nameof(HasAnswer))]
+    [NotifyPropertyChangedFor(nameof(EffectiveAnswer))]
+    [NotifyPropertyChangedFor(nameof(TabDisplay))]
+    [NotifyPropertyChangedFor(nameof(ReviewAnswerText))]
+    private bool _isCustomSelected;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAnswer))]
+    [NotifyPropertyChangedFor(nameof(EffectiveAnswer))]
+    [NotifyPropertyChangedFor(nameof(TabDisplay))]
+    [NotifyPropertyChangedFor(nameof(ReviewAnswerText))]
+    private string _customAnswer = string.Empty;
+
+    [ObservableProperty]
+    private bool _isActiveTab;
+
+    public string SelectionHint => MultiSelect ? "select all that apply" : "choose one";
+    public string CustomNumberText => $"{Options.Count + 1}.";
+    public string CustomIndicatorGlyph => MultiSelect
+        ? (IsCustomSelected ? "\u2611" : "\u2610")
+        : (IsCustomSelected ? "\u25cf" : "\u25cb");
+    public string TabDisplay => HasAnswer ? $"\u2713 {Header}" : Header;
+
+    public string? ActiveOptionMarkdown =>
+        Options.FirstOrDefault(o => o.IsSelected && o.HasMarkdownPreview)?.MarkdownPreview
+        ?? Options.FirstOrDefault(o => o.HasMarkdownPreview)?.MarkdownPreview;
+
+    public bool HasActiveMarkdown => !string.IsNullOrWhiteSpace(ActiveOptionMarkdown);
+
+    public string EffectiveAnswer
+    {
+        get
+        {
+            if (!MultiSelect)
+            {
+                if (IsCustomSelected)
+                {
+                    return CustomAnswer.Trim();
+                }
+
+                return Options.FirstOrDefault(o => o.IsSelected)?.Label ?? string.Empty;
+            }
+
+            var selected = Options.Where(o => o.IsSelected).Select(o => o.Label).ToList();
+            if (IsCustomSelected && !string.IsNullOrWhiteSpace(CustomAnswer))
+            {
+                selected.Add(CustomAnswer.Trim());
+            }
+
+            return string.Join(", ", selected);
+        }
+    }
+
+    public bool HasAnswer => !string.IsNullOrWhiteSpace(EffectiveAnswer);
+    public string ReviewAnswerText => HasAnswer ? EffectiveAnswer : "(unanswered)";
+
+    public Action<QuestionStepItem>? TabSelectedCallback { get; set; }
+    public Action? SelectionChangedCallback { get; set; }
+
+    partial void OnCustomAnswerChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            if (!MultiSelect)
+            {
+                foreach (var opt in Options)
+                {
+                    opt.IsSelected = false;
+                }
+            }
+
+            IsCustomSelected = true;
+        }
+
+        SelectionChangedCallback?.Invoke();
+    }
+
+    partial void OnIsCustomSelectedChanged(bool value)
+    {
+        SelectionChangedCallback?.Invoke();
+    }
+
+    public void ToggleOrSelectOption(QuestionOptionItem option)
+    {
+        if (MultiSelect)
+        {
+            option.IsSelected = !option.IsSelected;
+        }
+        else
+        {
+            foreach (var opt in Options)
+            {
+                opt.IsSelected = ReferenceEquals(opt, option);
+            }
+
+            IsCustomSelected = false;
+        }
+
+        OnPropertyChanged(nameof(HasAnswer));
+        OnPropertyChanged(nameof(EffectiveAnswer));
+        OnPropertyChanged(nameof(TabDisplay));
+        OnPropertyChanged(nameof(ReviewAnswerText));
+        OnPropertyChanged(nameof(ActiveOptionMarkdown));
+        OnPropertyChanged(nameof(HasActiveMarkdown));
+        SelectionChangedCallback?.Invoke();
+    }
+
+    [RelayCommand]
+    public void ToggleCustomOption()
+    {
+        if (MultiSelect)
+        {
+            IsCustomSelected = !IsCustomSelected;
+        }
+        else
+        {
+            foreach (var opt in Options)
+            {
+                opt.IsSelected = false;
+            }
+
+            IsCustomSelected = true;
+        }
+
+        OnPropertyChanged(nameof(HasAnswer));
+        OnPropertyChanged(nameof(EffectiveAnswer));
+        OnPropertyChanged(nameof(TabDisplay));
+        OnPropertyChanged(nameof(ReviewAnswerText));
+        OnPropertyChanged(nameof(ActiveOptionMarkdown));
+        OnPropertyChanged(nameof(HasActiveMarkdown));
+        SelectionChangedCallback?.Invoke();
+    }
+
+    [RelayCommand]
+    private void ActivateTab() => TabSelectedCallback?.Invoke(this);
+}
+
+public sealed partial class AskUserQuestionPromptItem : ConversationItem
+{
+    public required string RequestId { get; init; }
+    public string? ToolUseId { get; init; }
+    public JsonElement RawInput { get; init; }
+    public ObservableCollection<QuestionStepItem> Questions { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentQuestion))]
+    [NotifyPropertyChangedFor(nameof(IsOnReviewStep))]
+    [NotifyPropertyChangedFor(nameof(IsOnQuestionStep))]
+    [NotifyPropertyChangedFor(nameof(CanGoPrevious))]
+    [NotifyPropertyChangedFor(nameof(PrimaryActionLabel))]
+    [NotifyPropertyChangedFor(nameof(StepCounterText))]
+    private int _currentStepIndex;
+
+    [ObservableProperty]
+    private bool _isResolved;
+
+    [ObservableProperty]
+    private string? _resolutionSummary;
+
+    public bool HasMultipleQuestions => Questions.Count > 1;
+    public int ReviewStepIndex => HasMultipleQuestions ? Questions.Count : -1;
+    public bool IsOnReviewStep => HasMultipleQuestions && CurrentStepIndex >= Questions.Count;
+    public bool IsOnQuestionStep => !IsOnReviewStep && CurrentStepIndex >= 0 && CurrentStepIndex < Questions.Count;
+    public QuestionStepItem? CurrentQuestion => IsOnQuestionStep ? Questions[CurrentStepIndex] : null;
+    public bool CanGoPrevious => CurrentStepIndex > 0;
+    public string StepCounterText => IsOnReviewStep
+        ? "review & submit"
+        : HasMultipleQuestions
+            ? $"{CurrentStepIndex + 1} / {Questions.Count}"
+            : "question";
+    public string PrimaryActionLabel => IsOnReviewStep || !HasMultipleQuestions
+        ? "submit"
+        : CurrentStepIndex == Questions.Count - 1
+            ? "review \u2192"
+            : "continue \u2192";
+
+    public Func<AskUserQuestionPromptItem, Dictionary<string, string>, Task>? SubmitCallback { get; set; }
+    public Func<AskUserQuestionPromptItem, Task>? CancelCallback { get; set; }
+
+    public void InitializeSteps()
+    {
+        foreach (var q in Questions)
+        {
+            q.TabSelectedCallback = step => GoToStep(step.Index);
+            foreach (var opt in q.Options)
+            {
+                opt.SelectCallback = selected => q.ToggleOrSelectOption(selected);
+            }
+        }
+
+        GoToStep(0);
+    }
+
+    public void GoToStep(int index)
+    {
+        var maxIndex = HasMultipleQuestions ? Questions.Count : Math.Max(0, Questions.Count - 1);
+        CurrentStepIndex = Math.Clamp(index, 0, maxIndex);
+        for (var i = 0; i < Questions.Count; i++)
+        {
+            Questions[i].IsActiveTab = !IsOnReviewStep && i == CurrentStepIndex;
+        }
+    }
+
+    public Dictionary<string, string> BuildAnswersMap()
+    {
+        var answers = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var q in Questions)
+        {
+            if (q.HasAnswer)
+            {
+                answers[q.Question] = q.EffectiveAnswer;
+            }
+        }
+
+        return answers;
+    }
+
+    public string BuildSummaryText(bool cancelled)
+    {
+        if (cancelled)
+        {
+            return "cancelled";
+        }
+
+        var parts = Questions
+            .Where(q => q.HasAnswer)
+            .Select(q => $"{q.Header}: {q.EffectiveAnswer}")
+            .ToList();
+
+        return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : "submitted (no answers selected)";
+    }
+
+    public void SelectOptionByNumber(int number)
+    {
+        if (CurrentQuestion is not { } q || number < 1)
+        {
+            return;
+        }
+
+        if (number <= q.Options.Count)
+        {
+            q.ToggleOrSelectOption(q.Options[number - 1]);
+        }
+        else if (number == q.Options.Count + 1)
+        {
+            q.ToggleCustomOption();
+        }
+    }
+
+    [RelayCommand]
+    public void PreviousStep()
+    {
+        if (CanGoPrevious)
+        {
+            GoToStep(CurrentStepIndex - 1);
+        }
+    }
+
+    [RelayCommand]
+    public void GoToReview()
+    {
+        if (HasMultipleQuestions)
+        {
+            GoToStep(Questions.Count);
+        }
+    }
+
+    [RelayCommand]
+    public Task ContinueOrSubmitAsync()
+    {
+        if (IsOnReviewStep || !HasMultipleQuestions)
+        {
+            return SubmitAsync();
+        }
+
+        GoToStep(CurrentStepIndex + 1);
+        return Task.CompletedTask;
+    }
+
+    [RelayCommand]
+    public Task SubmitAsync() => SubmitCallback?.Invoke(this, BuildAnswersMap()) ?? Task.CompletedTask;
+
+    [RelayCommand]
+    public Task CancelAsync() => CancelCallback?.Invoke(this) ?? Task.CompletedTask;
+}

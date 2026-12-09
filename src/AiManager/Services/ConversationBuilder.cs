@@ -130,6 +130,10 @@ public sealed class ConversationBuilder
             case PermissionControlRequestEvent permEv:
                 items.Add(permEv.Prompt);
                 break;
+
+            case AskUserQuestionEvent questionEv:
+                items.Add(questionEv.Prompt);
+                break;
         }
     }
 }
