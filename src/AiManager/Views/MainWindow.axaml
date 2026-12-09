@@ -482,7 +482,7 @@
         <Grid RowDefinitions="*,Auto"
               IsVisible="{Binding HasActiveSelection}">
           <Grid Grid.Row="0"
-                RowDefinitions="Auto,*,Auto"
+                RowDefinitions="Auto,*,Auto,Auto"
                 IsVisible="{Binding IsViewingParentAgent}">
             <Border Grid.Row="0"
                     DataContext="{Binding SelectedAgent}"
@@ -588,6 +588,28 @@
 
             <Border Grid.Row="2"
                     DataContext="{Binding SelectedAgent}"
+                    IsVisible="{Binding IsWorking}"
+                    Classes="working-indicator">
+              <StackPanel Orientation="Horizontal"
+                          Spacing="10"
+                          MaxWidth="820"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Center">
+                <ctrl:WorkingMascot IsActive="{Binding IsWorking}" />
+                <TextBlock Text="working"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextDim}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="esc to interrupt"
+                           FontSize="11"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center"
+                           Margin="4,0,0,0" />
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Row="3"
+                    DataContext="{Binding SelectedAgent}"
                     IsVisible="{Binding IsInExternalTerminal}"
                     Classes="status-banner"
                     Margin="28,0,28,10">
@@ -598,7 +620,7 @@
           </Grid>
 
           <Grid Grid.Row="0"
-                RowDefinitions="Auto,*"
+                RowDefinitions="Auto,*,Auto"
                 IsVisible="{Binding IsViewingSubagent}">
             <Border Grid.Row="0"
                     DataContext="{Binding SelectedSubagent}"
@@ -690,6 +712,23 @@
                 </ItemsControl>
               </Border>
             </Grid>
+
+            <Border Grid.Row="2"
+                    DataContext="{Binding SelectedSubagent}"
+                    IsVisible="{Binding IsWorking}"
+                    Classes="working-indicator">
+              <StackPanel Orientation="Horizontal"
+                          Spacing="10"
+                          MaxWidth="820"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Center">
+                <ctrl:WorkingMascot IsActive="{Binding IsWorking}" />
+                <TextBlock Text="working"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextDim}"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+            </Border>
           </Grid>
 
           <Grid Grid.Row="1"
