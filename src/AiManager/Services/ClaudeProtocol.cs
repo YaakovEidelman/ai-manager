@@ -7,6 +7,8 @@ public abstract record ClaudeEvent;
 
 public sealed record SessionInitEvent(string SessionId, string? Model, string? Cwd, string? PermissionMode = null) : ClaudeEvent;
 public sealed record PermissionModeChangedEvent(string Mode) : ClaudeEvent;
+public sealed record ModelChangedEvent(string Model) : ClaudeEvent;
+public sealed record AvailableModelsEvent(List<ModelOptionInfo> Models) : ClaudeEvent;
 public sealed record InitControlResponseEvent(string RequestId, List<SlashCommandInfo> Commands) : ClaudeEvent;
 public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
@@ -77,6 +79,17 @@ public static class ClaudeProtocol
             type = "control_request",
             request_id = requestId,
             request = new { subtype = "set_permission_mode", mode }
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public static string BuildSetModelRequest(string requestId, string model)
+    {
+        var payload = new
+        {
+            type = "control_request",
+            request_id = requestId,
+            request = new { subtype = "set_model", model }
         };
         return JsonSerializer.Serialize(payload);
     }
@@ -262,10 +275,45 @@ public static class ClaudeProtocol
             events.Add(new InitControlResponseEvent(requestId, list));
         }
 
+        if (inner.TryGetProperty("models", out var modelsEl) && modelsEl.ValueKind == JsonValueKind.Array)
+        {
+            var models = new List<ModelOptionInfo>();
+            foreach (var item in modelsEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var value = GetString(item, "value");
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    continue;
+                }
+
+                var resolvedModel = GetString(item, "resolvedModel") ?? value;
+                var displayName = GetString(item, "displayName") ?? value;
+                var description = GetString(item, "description") ?? string.Empty;
+                var isOverflow = GetBool(item, "overflow");
+                models.Add(new ModelOptionInfo(value, resolvedModel, displayName, description, isOverflow));
+            }
+
+            if (models.Count > 0)
+            {
+                events.Add(new AvailableModelsEvent(models));
+            }
+        }
+
         var updatedMode = GetString(inner, "mode");
         if (!string.IsNullOrWhiteSpace(updatedMode))
         {
             events.Add(new PermissionModeChangedEvent(updatedMode));
+        }
+
+        var updatedModel = GetString(inner, "model");
+        if (!string.IsNullOrWhiteSpace(updatedModel))
+        {
+            events.Add(new ModelChangedEvent(updatedModel));
         }
     }
 

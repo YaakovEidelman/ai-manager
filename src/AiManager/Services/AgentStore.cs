@@ -16,12 +16,18 @@ public sealed class AgentStore
     private readonly string _agentsFilePath;
     private readonly string _configFilePath;
     private readonly string _slashCacheFilePath;
+    private readonly string _modelsCacheFilePath;
 
-    public AgentStore(string? agentsFilePath = null, string? configFilePath = null, string? slashCacheFilePath = null)
+    public AgentStore(
+        string? agentsFilePath = null,
+        string? configFilePath = null,
+        string? slashCacheFilePath = null,
+        string? modelsCacheFilePath = null)
     {
         _agentsFilePath = agentsFilePath ?? PlatformPaths.GetAgentsFilePath();
         _configFilePath = configFilePath ?? PlatformPaths.GetConfigFilePath();
         _slashCacheFilePath = slashCacheFilePath ?? PlatformPaths.GetSlashCommandsCacheFilePath();
+        _modelsCacheFilePath = modelsCacheFilePath ?? PlatformPaths.GetModelsCacheFilePath();
     }
 
     public List<AgentRecord> LoadAgents()
@@ -52,6 +58,16 @@ public sealed class AgentStore
     public void SaveCachedSlashCommands(IReadOnlyList<SlashCommandInfo> commands)
     {
         SaveJsonAtomic(_slashCacheFilePath, commands);
+    }
+
+    public List<ModelOptionInfo> LoadCachedModels()
+    {
+        return LoadJson<List<ModelOptionInfo>>(_modelsCacheFilePath) ?? [];
+    }
+
+    public void SaveCachedModels(IReadOnlyList<ModelOptionInfo> models)
+    {
+        SaveJsonAtomic(_modelsCacheFilePath, models);
     }
 
     private static T? LoadJson<T>(string path)

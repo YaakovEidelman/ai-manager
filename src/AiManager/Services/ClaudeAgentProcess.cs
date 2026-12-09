@@ -39,7 +39,8 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         bool forkSession = false,
         string? permissionMode = null,
         IReadOnlyDictionary<string, string>? extraEnvironment = null,
-        bool enableChrome = true)
+        bool enableChrome = true,
+        string? model = null)
     {
         if (IsRunning)
         {
@@ -77,6 +78,13 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
                 : permissionMode.Trim();
             psi.ArgumentList.Add("--permission-mode");
             psi.ArgumentList.Add(normalizedMode);
+        }
+
+        if (!string.IsNullOrWhiteSpace(model) &&
+            !string.Equals(model.Trim(), "default", StringComparison.OrdinalIgnoreCase))
+        {
+            psi.ArgumentList.Add("--model");
+            psi.ArgumentList.Add(model.Trim());
         }
 
         psi.ArgumentList.Add("--forward-subagent-text");
@@ -158,6 +166,12 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             ? "manual"
             : mode.Trim();
         return SendLineAsync(ClaudeProtocol.BuildSetPermissionModeRequest(reqId, cliMode));
+    }
+
+    public Task SendSetModelAsync(string model)
+    {
+        var reqId = $"mdl_{Guid.NewGuid():N}";
+        return SendLineAsync(ClaudeProtocol.BuildSetModelRequest(reqId, model.Trim()));
     }
 
     public Task SendPermissionAllowAsync(PermissionPromptItem prompt, bool always)

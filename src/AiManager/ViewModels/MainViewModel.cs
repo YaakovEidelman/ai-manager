@@ -17,7 +17,15 @@ public sealed partial class MainViewModel : ObservableObject
     private List<SlashCommandInfo> _userSkills = [];
     private List<SlashCommandInfo> _projectSkills = [];
     private List<SlashCommandInfo> _allSlashCommands = [];
+    private List<ModelOptionInfo> _availableModels = [];
     private string? _lastProjectSkillDir;
+    private string? _cachedMentionDir;
+    private DateTimeOffset _cachedMentionAt;
+    private List<FileMentionItem> _cachedMentionEntries = [];
+    private int _mentionLoadVersion;
+    private int _inputCaretIndex;
+    private bool _hasExternalCaretSync;
+    private MentionSpan? _activeMentionSpan;
     private string? _claudePath;
     private Task _pendingSaveTask = Task.CompletedTask;
     private AgentViewModel? _editingAgent;
@@ -40,6 +48,8 @@ public sealed partial class MainViewModel : ObservableObject
         _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         _liveSlashCommands = _store.LoadCachedSlashCommands();
         _userSkills = SkillDiscoveryService.DiscoverUserSkills();
+        var cachedModels = _store.LoadCachedModels();
+        _availableModels = cachedModels.Count > 0 ? cachedModels : CreateDefaultModels();
         _newAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
             ? _config.LastFolder
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -56,7 +66,9 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<AgentViewModel> WorkingAgents { get; } = [];
     public ObservableCollection<AgentViewModel> DoneAgents { get; } = [];
     public ObservableCollection<SlashCommandInfo> FilteredSlashCommands { get; } = [];
+    public ObservableCollection<FileMentionItem> FilteredFileMentions { get; } = [];
     public ObservableCollection<CommandPaletteItem> FilteredPaletteItems { get; } = [];
+    public IReadOnlyList<ModelOptionInfo> AvailableModels => _availableModels;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
@@ -78,6 +90,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private int _selectedSlashIndex;
+
+    [ObservableProperty]
+    private bool _isMentionPopupOpen;
+
+    [ObservableProperty]
+    private int _selectedMentionIndex;
 
     [ObservableProperty]
     private bool _isNewAgentOpen;
@@ -184,10 +202,51 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? FocusPermissionRequested;
     public event Action? FocusInputRequested;
     public event Action<bool>? ScrollToBottomRequested;
+    public event Action? OpenModelSwitcherRequested;
 
     partial void OnInputTextChanged(string value)
     {
+        if (string.IsNullOrEmpty(value))
+        {
+            _inputCaretIndex = 0;
+            _activeMentionSpan = null;
+            IsSlashPopupOpen = false;
+            IsMentionPopupOpen = false;
+            return;
+        }
+
+        if (!_hasExternalCaretSync)
+        {
+            _inputCaretIndex = value.Length;
+        }
+        else
+        {
+            _inputCaretIndex = Math.Clamp(_inputCaretIndex, 0, value.Length);
+        }
+
         UpdateSlashPopup(value);
+        if (IsSlashPopupOpen)
+        {
+            _activeMentionSpan = null;
+            IsMentionPopupOpen = false;
+            return;
+        }
+
+        UpdateMentionPopup(value, _inputCaretIndex);
+    }
+
+    public void UpdateInputContext(string text, int caretIndex)
+    {
+        _hasExternalCaretSync = true;
+        _inputCaretIndex = Math.Clamp(caretIndex, 0, text.Length);
+        if (IsSlashPopupOpen)
+        {
+            _activeMentionSpan = null;
+            IsMentionPopupOpen = false;
+            return;
+        }
+
+        UpdateMentionPopup(text, _inputCaretIndex);
     }
 
     partial void OnPaletteQueryChanged(string value)
@@ -216,6 +275,13 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         RefreshProjectSkills(newValue?.WorkingDirectory);
+        _activeMentionSpan = null;
+        IsMentionPopupOpen = false;
+        if (!string.IsNullOrEmpty(InputText) && !IsSlashPopupOpen)
+        {
+            UpdateMentionPopup(InputText, _inputCaretIndex);
+        }
+
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -407,6 +473,17 @@ public sealed partial class MainViewModel : ObservableObject
         return target.SetPermissionModeAsync(next);
     }
 
+    public async Task SetSelectedModelAsync(ModelOptionInfo option)
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        await target.SetModelAsync(option.Value, option.ResolvedModel);
+    }
+
     public void JumpToForkParent()
     {
         if (SelectedAgent?.ParentAgent is { } parent)
@@ -487,6 +564,7 @@ public sealed partial class MainViewModel : ObservableObject
             SessionId = null,
             ParentAgentId = source.Id,
             PermissionMode = source.Record.PermissionMode,
+            Model = source.Record.Model,
             Environment = source.Record.Environment is { Count: > 0 }
                 ? new Dictionary<string, string>(source.Record.Environment, StringComparer.Ordinal)
                 : null,
@@ -495,7 +573,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = now
         };
 
-        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
         var transcriptPath = PlatformPaths.FindTranscriptPath(source.WorkingDirectory, source.SessionId);
         if (transcriptPath is not null)
         {
@@ -584,7 +662,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
         _allAgents.Add(vm);
 
         _config.LastFolder = folder;
@@ -783,7 +861,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
         vm.LoadTranscriptFromDisk();
         _allAgents.Add(vm);
 
@@ -998,6 +1076,44 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         SelectedSlashIndex = (SelectedSlashIndex + delta + FilteredSlashCommands.Count) % FilteredSlashCommands.Count;
+    }
+
+    public void MoveMentionSelection(int delta)
+    {
+        if (FilteredFileMentions.Count == 0)
+        {
+            return;
+        }
+
+        SelectedMentionIndex = (SelectedMentionIndex + delta + FilteredFileMentions.Count) % FilteredFileMentions.Count;
+    }
+
+    public int AcceptSelectedMention()
+    {
+        if (!IsMentionPopupOpen || FilteredFileMentions.Count == 0 || _activeMentionSpan is null)
+        {
+            return _inputCaretIndex;
+        }
+
+        var idx = Math.Clamp(SelectedMentionIndex, 0, FilteredFileMentions.Count - 1);
+        var item = FilteredFileMentions[idx];
+        var (newText, newCaret) = FileMentionService.ApplyMention(InputText, _activeMentionSpan, item);
+
+        _hasExternalCaretSync = true;
+        _inputCaretIndex = newCaret;
+        InputText = newText;
+
+        if (item.IsDirectory)
+        {
+            UpdateMentionPopup(newText, newCaret);
+        }
+        else
+        {
+            _activeMentionSpan = null;
+            IsMentionPopupOpen = false;
+        }
+
+        return newCaret;
     }
 
     public void MovePaletteSelection(int delta)
@@ -1239,7 +1355,7 @@ public sealed partial class MainViewModel : ObservableObject
         var records = _store.LoadAgents();
         foreach (var record in records)
         {
-            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands);
+            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
             vm.LoadTranscriptFromDisk();
             _allAgents.Add(vm);
         }
@@ -1269,6 +1385,7 @@ public sealed partial class MainViewModel : ObservableObject
                 ParentToolUseId = a.Record.ParentToolUseId,
                 WorktreePath = a.Record.WorktreePath,
                 PermissionMode = a.Record.PermissionMode,
+                Model = a.Record.Model,
                 Environment = a.Record.Environment is { Count: > 0 }
                     ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
                     : null,
@@ -1570,6 +1687,122 @@ public sealed partial class MainViewModel : ObservableObject
         IsSlashPopupOpen = FilteredSlashCommands.Count > 0;
     }
 
+    private void UpdateMentionPopup(string text, int caretIndex)
+    {
+        var targetAgent = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (IsSlashPopupOpen || targetAgent is null)
+        {
+            _activeMentionSpan = null;
+            IsMentionPopupOpen = false;
+            return;
+        }
+
+        if (!FileMentionService.TryFindActiveMention(text, caretIndex, out var span))
+        {
+            _activeMentionSpan = null;
+            IsMentionPopupOpen = false;
+            return;
+        }
+
+        _activeMentionSpan = span;
+        var dir = targetAgent.WorkingDirectory;
+        var cacheValid = string.Equals(_cachedMentionDir, dir, StringComparison.OrdinalIgnoreCase) &&
+                         (DateTimeOffset.UtcNow - _cachedMentionAt) < TimeSpan.FromSeconds(15);
+
+        if (cacheValid)
+        {
+            PopulateFilteredMentions(_cachedMentionEntries, span.Query);
+            return;
+        }
+
+        var version = ++_mentionLoadVersion;
+        _ = Task.Run(() =>
+        {
+            var entries = FileMentionService.ListWorkspaceEntries(dir);
+            DispatchToUi(() =>
+            {
+                if (version != _mentionLoadVersion)
+                {
+                    return;
+                }
+
+                _cachedMentionDir = dir;
+                _cachedMentionAt = DateTimeOffset.UtcNow;
+                _cachedMentionEntries = entries;
+
+                var latestAgent = SelectedSubagent?.Parent ?? SelectedAgent;
+                if (latestAgent is null ||
+                    !string.Equals(latestAgent.WorkingDirectory, dir, StringComparison.OrdinalIgnoreCase) ||
+                    IsSlashPopupOpen)
+                {
+                    return;
+                }
+
+                if (FileMentionService.TryFindActiveMention(InputText, _inputCaretIndex, out var latestSpan))
+                {
+                    _activeMentionSpan = latestSpan;
+                    PopulateFilteredMentions(entries, latestSpan.Query);
+                }
+            });
+        });
+    }
+
+    private void PopulateFilteredMentions(IReadOnlyList<FileMentionItem> entries, string query)
+    {
+        var matches = FileMentionService.FilterEntries(entries, query, 60);
+        FilteredFileMentions.Clear();
+        foreach (var match in matches)
+        {
+            FilteredFileMentions.Add(match);
+        }
+
+        SelectedMentionIndex = 0;
+        IsMentionPopupOpen = FilteredFileMentions.Count > 0;
+    }
+
+    private void MergeAvailableModels(List<ModelOptionInfo> models)
+    {
+        if (models.Count == 0)
+        {
+            return;
+        }
+
+        _availableModels = models;
+        OnPropertyChanged(nameof(AvailableModels));
+        var snapshot = models.ToList();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _store.SaveCachedModels(snapshot);
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    private static void DispatchToUi(Action action)
+    {
+        if (Avalonia.Application.Current is not null)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    private static List<ModelOptionInfo> CreateDefaultModels() =>
+    [
+        new("default", "claude-opus-5-5", "Default (recommended)", "Opus 5.5 · Best for everyday, complex tasks"),
+        new("opus", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks"),
+        new("fable", "claude-fable-5-2", "Fable 5.2", "For your toughest challenges"),
+        new("sonnet", "claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks"),
+        new("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers")
+    ];
+
     private void RebuildPaletteItems()
     {
         var all = new List<CommandPaletteItem>
@@ -1592,6 +1825,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Toggle Shells & Monitors", Keybinds.GetDisplayShortcut(AppAction.ToggleTasks), "background shell bash powershell monitor tasks", ToggleSelectedTasksDrawer),
             new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
+            new("Switch Model", string.Empty, "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())

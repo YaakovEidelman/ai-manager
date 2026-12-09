@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:AiManager.ViewModels"
         xmlns:m="using:AiManager.Models"
+        xmlns:s="using:AiManager.Services"
         xmlns:ctrl="using:AiManager.Controls"
         x:Class="AiManager.Views.MainWindow"
         x:DataType="vm:MainViewModel"
@@ -767,9 +768,44 @@
                 </ListBox>
               </Border>
 
+              <Border IsVisible="{Binding IsMentionPopupOpen}"
+                      Classes="popup-surface"
+                      MaxHeight="280">
+                <ListBox x:Name="MentionList"
+                         Classes="minimal-list"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ItemsSource="{Binding FilteredFileMentions}"
+                         SelectedIndex="{Binding SelectedMentionIndex, Mode=TwoWay}"
+                         PointerReleased="MentionList_PointerReleased">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="s:FileMentionItem">
+                      <Grid ColumnDefinitions="18,Auto,*">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding KindGlyph}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding DisplayName}"
+                                   FontSize="12.5"
+                                   Foreground="{StaticResource TextPrimary}"
+                                   Margin="0,0,12,0"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding DirectoryPath}"
+                                   FontSize="{StaticResource FontSizeSm}"
+                                   Foreground="{StaticResource TextMuted}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+
               <TextBox x:Name="MessageInput"
                        Text="{Binding InputText, Mode=TwoWay}"
-                       PlaceholderText="message claude... (/ for commands, enter to send, shift+enter for newline)"
+                       PlaceholderText="message claude... (/ commands, @ files, enter to send, shift+enter for newline)"
                        FontSize="{StaticResource FontSizeBody}"
                        Padding="14,11"
                        AcceptsReturn="False"
@@ -789,10 +825,21 @@
                              FontSize="11.5"
                              Foreground="{StaticResource TextDim}"
                              VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding ShortModelLabel}"
-                             FontSize="11"
-                             Foreground="{StaticResource TextMuted}"
-                             VerticalAlignment="Center" />
+                  <Button x:Name="ModelSwitcherButton"
+                          Classes="flat-action"
+                          ToolTip.Tip="switch model"
+                          Click="ModelSwitcherButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <TextBlock Text="{Binding ShortModelLabel}"
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextDim}"
+                                 VerticalAlignment="Center" />
+                      <TextBlock Text="&#9662;"
+                                 FontSize="10"
+                                 Foreground="{StaticResource TextMuted}"
+                                 VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                   <Button Classes="flat-action"

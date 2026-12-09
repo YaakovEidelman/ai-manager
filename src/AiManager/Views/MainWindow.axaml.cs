@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        MessageInput.PropertyChanged += MessageInput_PropertyChanged;
         DataContextChanged += OnDataContextChanged;
         Closed += OnWindowClosed;
     }
@@ -36,6 +37,7 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.FocusPermissionRequested -= OnFocusPermissionRequested;
             _subscribedViewModel.FocusInputRequested -= OnFocusInputRequested;
             _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _subscribedViewModel = null;
         }
@@ -51,7 +53,22 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusPermissionRequested += OnFocusPermissionRequested;
         _subscribedViewModel.FocusInputRequested += OnFocusInputRequested;
         _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+        _subscribedViewModel.OpenModelSwitcherRequested += OnOpenModelSwitcherRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void MessageInput_PropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if ((e.Property == TextBox.CaretIndexProperty || e.Property == TextBox.TextProperty) &&
+            ViewModel is not null)
+        {
+            ViewModel.UpdateInputContext(MessageInput.Text ?? string.Empty, MessageInput.CaretIndex);
+        }
+    }
+
+    private void OnOpenModelSwitcherRequested()
+    {
+        Dispatcher.UIThread.Post(ShowModelSwitcherFlyout, DispatcherPriority.Background);
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
@@ -363,6 +380,41 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        if (MessageInput.IsFocused && vm.IsMentionPopupOpen)
+        {
+            if (e.Key == Key.Up)
+            {
+                vm.MoveMentionSelection(-1);
+                if (MentionList.SelectedItem is not null)
+                {
+                    MentionList.ScrollIntoView(MentionList.SelectedItem);
+                }
+
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Down)
+            {
+                vm.MoveMentionSelection(1);
+                if (MentionList.SelectedItem is not null)
+                {
+                    MentionList.ScrollIntoView(MentionList.SelectedItem);
+                }
+
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Tab || e.Key == Key.Enter)
+            {
+                var caret = vm.AcceptSelectedMention();
+                MessageInput.CaretIndex = caret;
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (MessageInput.IsFocused && e.Key == Key.Enter)
         {
             if (shift)
@@ -510,6 +562,12 @@ public sealed partial class MainWindow : Window
         if (vm.IsSlashPopupOpen)
         {
             vm.IsSlashPopupOpen = false;
+            return true;
+        }
+
+        if (vm.IsMentionPopupOpen)
+        {
+            vm.IsMentionPopupOpen = false;
             return true;
         }
 
@@ -924,6 +982,83 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ModelSwitcherButton_Click(object? sender, RoutedEventArgs e)
+    {
+        ShowModelSwitcherFlyout();
+    }
+
+    private void ShowModelSwitcherFlyout()
+    {
+        var vm = ViewModel;
+        var target = vm?.SelectedSubagent?.Parent ?? vm?.SelectedAgent;
+        if (vm is null || target is null)
+        {
+            return;
+        }
+
+        var flyout = new MenuFlyout
+        {
+            Placement = PlacementMode.TopEdgeAlignedLeft
+        };
+
+        var primary = vm.AvailableModels.Where(m => !m.IsOverflow).ToList();
+        var overflow = vm.AvailableModels.Where(m => m.IsOverflow).ToList();
+
+        foreach (var option in primary)
+        {
+            flyout.Items.Add(CreateModelMenuItem(vm, target, option));
+        }
+
+        if (overflow.Count > 0)
+        {
+            flyout.Items.Add(new Separator());
+            var moreItem = new MenuItem { Header = "More models" };
+            foreach (var option in overflow)
+            {
+                moreItem.Items.Add(CreateModelMenuItem(vm, target, option));
+            }
+
+            flyout.Items.Add(moreItem);
+        }
+
+        flyout.ShowAt(ModelSwitcherButton);
+    }
+
+    private static MenuItem CreateModelMenuItem(MainViewModel vm, AgentViewModel agent, ModelOptionInfo option)
+    {
+        var active = IsActiveModel(agent, option);
+        var label = active ? $"\u2713 {option.DisplayName}" : $"  {option.DisplayName}";
+        var item = new MenuItem
+        {
+            Header = label
+        };
+        if (!string.IsNullOrWhiteSpace(option.Description))
+        {
+            ToolTip.SetTip(item, option.Description);
+        }
+
+        item.Click += (_, _) => _ = vm.SetSelectedModelAsync(option);
+        return item;
+    }
+
+    private static bool IsActiveModel(AgentViewModel agent, ModelOptionInfo option)
+    {
+        var configured = agent.Record.Model;
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            if (string.Equals(option.Value, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return !string.IsNullOrWhiteSpace(agent.ModelName) &&
+                   string.Equals(agent.ModelName, option.ResolvedModel, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(configured, option.Value, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(configured, option.ResolvedModel, StringComparison.OrdinalIgnoreCase);
+    }
+
     private void AgentMenuEdit_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
@@ -1112,6 +1247,16 @@ public sealed partial class MainWindow : Window
             ViewModel.AcceptSelectedSlashCommand();
             MessageInput.Focus();
             MessageInput.CaretIndex = ViewModel.InputText.Length;
+        }
+    }
+
+    private void MentionList_PointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            var caret = ViewModel.AcceptSelectedMention();
+            MessageInput.Focus();
+            MessageInput.CaretIndex = caret;
         }
     }
 

@@ -114,7 +114,7 @@ public sealed class TasksAndContextTests
             Assert.Equal(249_000, agent.ContextRemainingTokens);
             Assert.Equal(75, agent.ContextUsedPercent);
             Assert.True(agent.IsContextHigh);
-            Assert.Equal("opus-5-5", agent.ShortModelLabel);
+            Assert.Equal("opus 5.5", agent.ShortModelLabel);
             Assert.Contains("249k left", agent.ContextShortText);
         }
         finally

@@ -15,6 +15,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Action<Action> _dispatch;
     private readonly Action<AgentViewModel> _onChanged;
     private readonly Action<List<SlashCommandInfo>> _onSlashCommands;
+    private readonly Action<List<ModelOptionInfo>>? _onAvailableModels;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private ClaudeAgentProcess? _process;
     private bool _stoppingIntentional;
@@ -24,16 +25,19 @@ public sealed partial class AgentViewModel : ObservableObject
         AgentRecord record,
         Action<AgentViewModel> onChanged,
         Action<List<SlashCommandInfo>> onSlashCommands,
-        Action<Action>? dispatch = null)
+        Action<Action>? dispatch = null,
+        Action<List<ModelOptionInfo>>? onAvailableModels = null)
     {
         Record = record;
         _onChanged = onChanged;
         _onSlashCommands = onSlashCommands;
+        _onAvailableModels = onAvailableModels;
         _dispatch = dispatch ?? (action => Dispatcher.UIThread.Post(action));
         _name = record.Name;
         _description = record.Description;
         _sessionId = record.SessionId;
         _permissionMode = record.PermissionMode;
+        _modelName = record.Model;
         _isViewed = record.IsViewed;
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
         RefreshGitBranch();
@@ -388,7 +392,7 @@ public sealed partial class AgentViewModel : ObservableObject
             : defaultPermissionMode;
         var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv, enableChrome);
+        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv, enableChrome, Record.Model);
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
@@ -421,7 +425,7 @@ public sealed partial class AgentViewModel : ObservableObject
             : defaultPermissionMode;
         var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv, enableChrome);
+        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv, enableChrome, Record.Model);
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
@@ -437,6 +441,41 @@ public sealed partial class AgentViewModel : ObservableObject
             try
             {
                 await _process.SendSetPermissionModeAsync(normalized);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+            }
+        }
+    }
+
+    public async Task SetModelAsync(string modelValue, string? resolvedModel = null)
+    {
+        if (string.IsNullOrWhiteSpace(modelValue))
+        {
+            return;
+        }
+
+        var cleanValue = modelValue.Trim();
+        var isDefault = string.Equals(cleanValue, "default", StringComparison.OrdinalIgnoreCase);
+        Record.Model = isDefault ? null : cleanValue;
+        ModelName = !string.IsNullOrWhiteSpace(resolvedModel)
+            ? resolvedModel
+            : (isDefault ? null : cleanValue);
+
+        if (!string.IsNullOrWhiteSpace(ModelName))
+        {
+            _hasExactContextWindow = false;
+            ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
+        }
+
+        SyncRecord();
+
+        if (_process is { IsRunning: true })
+        {
+            try
+            {
+                await _process.SendSetModelAsync(cleanValue);
             }
             catch (Exception ex)
             {
@@ -694,6 +733,15 @@ public sealed partial class AgentViewModel : ObservableObject
         switch (ev)
         {
             case SessionInitEvent initEv:
+                if (!string.IsNullOrWhiteSpace(initEv.Model))
+                {
+                    ModelName = initEv.Model;
+                    if (!_hasExactContextWindow)
+                    {
+                        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(initEv.Model);
+                    }
+                }
+
                 if (!string.IsNullOrWhiteSpace(initEv.PermissionMode) &&
                     string.IsNullOrWhiteSpace(Record.PermissionMode))
                 {
@@ -709,6 +757,19 @@ public sealed partial class AgentViewModel : ObservableObject
 
             case PermissionModeChangedEvent modeEv:
                 PermissionMode = modeEv.Mode;
+                break;
+
+            case ModelChangedEvent modelEv:
+                ModelName = modelEv.Model;
+                _hasExactContextWindow = false;
+                ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(modelEv.Model);
+                break;
+
+            case AvailableModelsEvent modelsEv:
+                if (modelsEv.Models.Count > 0)
+                {
+                    _onAvailableModels?.Invoke(modelsEv.Models);
+                }
                 break;
 
             case InitControlResponseEvent ctrlEv:
@@ -1338,14 +1399,33 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private static string FormatShortModel(string? model)
     {
-        if (string.IsNullOrWhiteSpace(model))
+        if (string.IsNullOrWhiteSpace(model) ||
+            string.Equals(model.Trim(), "default", StringComparison.OrdinalIgnoreCase))
         {
-            return string.Empty;
+            return "model: default";
         }
 
-        return model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
-            ? model[7..]
-            : model;
+        var shortName = model.Trim();
+        if (shortName.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
+        {
+            shortName = shortName[7..];
+        }
+
+        var parts = shortName.Split('-', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 3 &&
+            int.TryParse(parts[1], out _) &&
+            int.TryParse(parts[2], out _) &&
+            (parts.Length == 3 || parts[3].Length == 8))
+        {
+            return $"{parts[0]} {parts[1]}.{parts[2]}";
+        }
+
+        if (parts.Length >= 2 && int.TryParse(parts[1], out _) && parts.Length == 2)
+        {
+            return $"{parts[0]} {parts[1]}";
+        }
+
+        return shortName;
     }
 
     private static string FormatPermissionMode(string? mode)
