@@ -9,8 +9,8 @@ public sealed class WorkingMascotTests
     public void WorkingMascot_ConstructsWithLargerGuitarStageAndTogglesIsActive()
     {
         var mascot = new WorkingMascot();
-        Assert.True(mascot.Width >= 80);
-        Assert.True(mascot.Height >= 40);
+        Assert.True(mascot.Width >= 108);
+        Assert.True(mascot.Height >= 52);
         Assert.False(mascot.IsActive);
 
         mascot.IsActive = true;
@@ -31,13 +31,13 @@ public sealed class WorkingMascotTests
         Assert.False(walkMid.IsPaused);
         Assert.True(paused.IsPaused);
 
-        Assert.InRange(walkStart.Cx, 15.0, 65.0);
-        Assert.InRange(walkMid.Cx, 15.0, 65.0);
-        Assert.InRange(paused.Cx, 15.0, 65.0);
+        Assert.InRange(walkStart.Cx, 20.0, 80.0);
+        Assert.InRange(walkMid.Cx, 20.0, 80.0);
+        Assert.InRange(paused.Cx, 20.0, 80.0);
 
-        Assert.InRange(walkStart.GroundY, 30.0, 42.0);
-        Assert.InRange(walkMid.GroundY, 30.0, 42.0);
-        Assert.InRange(paused.GroundY, 30.0, 42.0);
+        Assert.InRange(walkStart.GroundY, 40.0, 53.0);
+        Assert.InRange(walkMid.GroundY, 40.0, 53.0);
+        Assert.InRange(paused.GroundY, 40.0, 53.0);
 
         Assert.NotEqual(walkStart.Cx, walkMid.Cx);
         Assert.Equal(0, paused.StepPhase);

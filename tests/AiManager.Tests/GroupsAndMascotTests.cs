@@ -100,8 +100,8 @@ public sealed class GroupsAndMascotTests
     {
         var mascot = new WorkingMascot();
         Assert.False(mascot.IsActive);
-        Assert.Equal(88, mascot.Width);
-        Assert.Equal(44, mascot.Height);
+        Assert.Equal(112, mascot.Width);
+        Assert.Equal(56, mascot.Height);
 
         mascot.IsActive = true;
         Assert.True(mascot.IsActive);

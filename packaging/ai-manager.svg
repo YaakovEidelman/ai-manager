@@ -1,31 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <rect x="10" y="10" width="236" height="236" rx="54" fill="#FAFAF8" stroke="#E2E2DC" stroke-width="4" />
-  <line x1="128" y1="82" x2="128" y2="56" stroke="#1B1E23" stroke-width="6" stroke-linecap="round" />
-  <circle cx="128" cy="50" r="10" fill="#B86A0B" />
-  <line x1="94" y1="128" x2="72" y2="150" stroke="#1B1E23" stroke-width="14" stroke-linecap="round" />
-  <line x1="162" y1="128" x2="176" y2="150" stroke="#1B1E23" stroke-width="14" stroke-linecap="round" />
-  <rect x="100" y="164" width="16" height="28" rx="8" fill="#1B1E23" />
-  <rect x="140" y="164" width="16" height="28" rx="8" fill="#1B1E23" />
-  <rect x="84" y="80" width="88" height="94" rx="28" fill="#1B1E23" />
-  <rect x="103" y="103" width="11" height="17" rx="5.5" fill="#FAFAF8" />
-  <rect x="142" y="103" width="11" height="17" rx="5.5" fill="#FAFAF8" />
-  <g transform="translate(132 146) rotate(-28)">
-    <line x1="10" y1="0" x2="54" y2="0" stroke="#1B1E23" stroke-width="8" stroke-linecap="round" />
-    <rect x="52" y="-6" width="12" height="12" rx="3" fill="#1B1E23" />
-    <ellipse cx="-20" cy="1" rx="18" ry="15" fill="#B86A0B" stroke="#1B1E23" stroke-width="3.5" />
-    <ellipse cx="0" cy="0" rx="13" ry="11" fill="#B86A0B" stroke="#1B1E23" stroke-width="3.5" />
-    <ellipse cx="-20" cy="1" rx="16" ry="13" fill="#B86A0B" />
-    <ellipse cx="0" cy="0" rx="11" ry="9" fill="#B86A0B" />
-    <circle cx="-8" cy="0.5" r="4.5" fill="#1B1E23" />
-    <line x1="-22" y1="-5" x2="-22" y2="6" stroke="#1B1E23" stroke-width="3.5" stroke-linecap="round" />
-    <line x1="-18" y1="0" x2="50" y2="0" stroke="#FAFAF8" stroke-width="1.6" stroke-linecap="round" />
+  <line x1="126" y1="74" x2="126" y2="48" stroke="#1B1E23" stroke-width="6.5" stroke-linecap="round" />
+  <circle cx="126" cy="42" r="10.5" fill="#B86A0B" />
+  <line x1="88" y1="126" x2="66" y2="148" stroke="#1B1E23" stroke-width="15" stroke-linecap="round" />
+  <line x1="164" y1="126" x2="178" y2="148" stroke="#1B1E23" stroke-width="15" stroke-linecap="round" />
+  <rect x="96" y="168" width="18" height="30" rx="9" fill="#1B1E23" />
+  <rect x="138" y="168" width="18" height="30" rx="9" fill="#1B1E23" />
+  <rect x="78" y="74" width="96" height="104" rx="30" fill="#1B1E23" />
+  <rect x="99" y="99" width="12" height="19" rx="6" fill="#FAFAF8" />
+  <rect x="141" y="99" width="12" height="19" rx="6" fill="#FAFAF8" />
+  <g transform="translate(130 148) rotate(-26)">
+    <path d="M 8,-5 Q 11,-15 21,-16 Q 23,-20 8,-19 Q -1,-14 -7,-14 Q -15,-20 -24,-20 Q -37,-18 -36,-7 L -36,9 Q -34,23 -22,22 Q -12,21 -4,15 Q 6,19 15,17 Q 16,12 8,5 Z" fill="#B86A0B" stroke="#1B1E23" stroke-width="4" stroke-linejoin="round" />
+    <path d="M 6,-5 Q 13,-12 16,-14 Q 6,-15 -5,-11 Q -20,-12 -23,-4 Q -22,10 -11,13 Q -1,15 6,5 Z" fill="#FAFAF8" stroke="#1B1E23" stroke-width="1.5" stroke-linejoin="round" />
+    <line x1="2" y1="-6" x2="2" y2="6" stroke="#1B1E23" stroke-width="3.8" stroke-linecap="round" />
+    <line x1="-7" y1="-6" x2="-7" y2="6" stroke="#1B1E23" stroke-width="3.8" stroke-linecap="round" />
+    <line x1="-15" y1="-6" x2="-18" y2="6" stroke="#1B1E23" stroke-width="3.8" stroke-linecap="round" />
+    <line x1="-24" y1="-6" x2="-24" y2="6" stroke="#1B1E23" stroke-width="4" stroke-linecap="round" />
+    <line x1="7" y1="0" x2="58" y2="0" stroke="#1B1E23" stroke-width="8" stroke-linecap="round" />
+    <path d="M 56,-4 Q 64,-11 73,-10 Q 79,-7 76,-2 Q 72,4 65,4.5 L 56,4 Z" fill="#1B1E23" />
+    <line x1="-22" y1="-1.2" x2="56" y2="-1.2" stroke="#FAFAF8" stroke-width="1.4" stroke-linecap="round" />
+    <line x1="-22" y1="1.2" x2="56" y2="1.2" stroke="#FAFAF8" stroke-width="1.4" stroke-linecap="round" />
   </g>
-  <g transform="translate(178 72)">
+  <g transform="translate(184 68)">
     <ellipse cx="0" cy="14" rx="6.5" ry="4.8" transform="rotate(-20 0 14)" fill="#B86A0B" />
     <line x1="5" y1="12" x2="5" y2="-8" stroke="#B86A0B" stroke-width="3.2" stroke-linecap="round" />
     <line x1="5" y1="-8" x2="15" y2="-1" stroke="#B86A0B" stroke-width="3.2" stroke-linecap="round" />
   </g>
-  <g transform="translate(198 92)">
+  <g transform="translate(204 88)">
     <ellipse cx="0" cy="12" rx="5.8" ry="4.2" transform="rotate(-20 0 12)" fill="#1B1E23" />
     <line x1="4.5" y1="10" x2="4.5" y2="-7" stroke="#1B1E23" stroke-width="2.8" stroke-linecap="round" />
     <line x1="4.5" y1="-7" x2="13" y2="-1" stroke="#1B1E23" stroke-width="2.8" stroke-linecap="round" />
