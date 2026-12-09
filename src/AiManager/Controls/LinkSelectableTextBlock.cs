@@ -1,0 +1,264 @@
+using AiManager.Services;
+using AiManager.ViewModels;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.VisualTree;
+
+namespace AiManager.Controls;
+
+public sealed class LinkSelectableTextBlock : SelectableTextBlock
+{
+    public static readonly StyledProperty<string> PlainLinkTextProperty =
+        AvaloniaProperty.Register<LinkSelectableTextBlock, string>(nameof(PlainLinkText), string.Empty);
+
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor IBeamCursor = new(StandardCursorType.Ibeam);
+
+    private readonly List<(int Start, int Length, string Target)> _links = [];
+    private string? _pressedLinkTarget;
+    private Point _pressPoint;
+
+    public string PlainLinkText
+    {
+        get => GetValue(PlainLinkTextProperty);
+        set => SetValue(PlainLinkTextProperty, value);
+    }
+
+    protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == PlainLinkTextProperty)
+        {
+            RenderPlainLinkText();
+        }
+    }
+
+    public void SetInlineRuns(
+        IEnumerable<InlineSegment> segments,
+        IBrush codeFgBrush,
+        IBrush codeBgBrush,
+        IBrush dimBrush,
+        IBrush linkBrush)
+    {
+        var inlines = Inlines;
+        if (inlines is null)
+        {
+            return;
+        }
+
+        inlines.Clear();
+        _links.Clear();
+        var offset = 0;
+
+        foreach (var segment in segments)
+        {
+            if (string.IsNullOrEmpty(segment.Text))
+            {
+                continue;
+            }
+
+            Run run = segment.Kind switch
+            {
+                InlineSegmentKind.Code => new Run(segment.Text)
+                {
+                    Foreground = codeFgBrush,
+                    Background = codeBgBrush
+                },
+                InlineSegmentKind.Bold => new Run(segment.Text)
+                {
+                    FontWeight = FontWeight.Bold
+                },
+                InlineSegmentKind.Italic => new Run(segment.Text)
+                {
+                    FontStyle = FontStyle.Italic,
+                    Foreground = dimBrush
+                },
+                InlineSegmentKind.Link => new Run(segment.Text)
+                {
+                    Foreground = linkBrush,
+                    TextDecorations = global::Avalonia.Media.TextDecorations.Underline
+                },
+                _ => new Run(segment.Text)
+            };
+
+            if (segment.Kind == InlineSegmentKind.Link && !string.IsNullOrWhiteSpace(segment.Target))
+            {
+                _links.Add((offset, segment.Text.Length, segment.Target));
+            }
+
+            inlines.Add(run);
+            offset += segment.Text.Length;
+        }
+    }
+
+    private void RenderPlainLinkText()
+    {
+        var text = PlainLinkText;
+        var inlines = Inlines;
+        if (inlines is null)
+        {
+            Text = text;
+            return;
+        }
+
+        inlines.Clear();
+        _links.Clear();
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var linkBrush = ResolveBrush("TextLink", "#1A62C6");
+        var segments = InlineLinkParser.ParsePlainTextLinks(text);
+        var offset = 0;
+
+        foreach (var segment in segments)
+        {
+            if (string.IsNullOrEmpty(segment.Text))
+            {
+                continue;
+            }
+
+            if (segment.Kind == InlineSegmentKind.Link && !string.IsNullOrWhiteSpace(segment.Target))
+            {
+                inlines.Add(new Run(segment.Text)
+                {
+                    Foreground = linkBrush,
+                    TextDecorations = global::Avalonia.Media.TextDecorations.Underline
+                });
+                _links.Add((offset, segment.Text.Length, segment.Target));
+            }
+            else
+            {
+                inlines.Add(new Run(segment.Text));
+            }
+
+            offset += segment.Text.Length;
+        }
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        var target = HitTestLink(e.GetPosition(this));
+        if (target is not null)
+        {
+            Cursor = HandCursor;
+            ToolTip.SetTip(this, target);
+        }
+        else
+        {
+            Cursor = IBeamCursor;
+            ToolTip.SetTip(this, null);
+        }
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        Cursor = IBeamCursor;
+        ToolTip.SetTip(this, null);
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            _pressPoint = e.GetPosition(this);
+            _pressedLinkTarget = HitTestLink(_pressPoint);
+        }
+        else
+        {
+            _pressedLinkTarget = null;
+        }
+
+        base.OnPointerPressed(e);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        var candidate = _pressedLinkTarget;
+        _pressedLinkTarget = null;
+        base.OnPointerReleased(e);
+
+        if (candidate is null || e.InitialPressMouseButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(SelectedText))
+        {
+            return;
+        }
+
+        var releasePoint = e.GetPosition(this);
+        var dx = releasePoint.X - _pressPoint.X;
+        var dy = releasePoint.Y - _pressPoint.Y;
+        if (dx * dx + dy * dy > 25)
+        {
+            return;
+        }
+
+        var hitTarget = HitTestLink(releasePoint);
+        if (string.Equals(hitTarget, candidate, StringComparison.Ordinal))
+        {
+            var baseDir = (this.FindAncestorOfType<Window>()?.DataContext as MainViewModel)?.SelectedAgent?.WorkingDirectory;
+            LinkLauncher.Open(candidate, baseDir);
+        }
+    }
+
+    private string? HitTestLink(Point point)
+    {
+        if (_links.Count == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            var layout = TextLayout;
+            if (layout is null)
+            {
+                return null;
+            }
+
+            var adjusted = new Point(point.X - Padding.Left, point.Y - Padding.Top);
+            var hit = layout.HitTestPoint(adjusted);
+            if (!hit.IsInside)
+            {
+                return null;
+            }
+
+            var pos = hit.TextPosition;
+            foreach (var (start, length, target) in _links)
+            {
+                if (pos >= start && pos < start + length)
+                {
+                    return target;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private IBrush ResolveBrush(string key, string fallbackHex)
+    {
+        if (Application.Current is not null &&
+            Application.Current.TryFindResource(key, ActualThemeVariant, out var resource) &&
+            resource is IBrush brush)
+        {
+            return brush;
+        }
+
+        return Brush.Parse(fallbackHex);
+    }
+}

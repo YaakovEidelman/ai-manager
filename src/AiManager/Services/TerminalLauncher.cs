@@ -29,13 +29,19 @@ public static class TerminalLauncher
         string? configuredTerminal = null,
         bool? isWindows = null,
         Func<string, string?>? getEnv = null,
-        Func<string, string?>? resolveExecutable = null)
+        Func<string, string?>? resolveExecutable = null,
+        bool enableChrome = false)
     {
         var win = isWindows ?? OperatingSystem.IsWindows();
         var env = getEnv ?? Environment.GetEnvironmentVariable;
         var resolve = resolveExecutable ?? (name => FindOnPath(name, win, env));
 
         var claudeArgs = new List<string> { claudePath };
+        if (enableChrome)
+        {
+            claudeArgs.Add("--chrome");
+        }
+
         if (!string.IsNullOrWhiteSpace(sessionId))
         {
             claudeArgs.Add("--resume");

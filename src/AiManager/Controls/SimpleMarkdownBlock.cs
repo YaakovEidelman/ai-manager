@@ -1,7 +1,6 @@
-using System.Text;
+using AiManager.Services;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -54,6 +53,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
         var dimBrush = ResolveBrush("TextDim", "#666D76");
         var codeBgBrush = ResolveBrush("BgCode", "#F1F2EE");
         var codeFgBrush = ResolveBrush("TextCode", "#24292F");
+        var linkBrush = ResolveBrush("TextLink", "#1A62C6");
 
         var lines = text.Replace("\r\n", "\n").Split('\n');
         var paragraph = new List<string>();
@@ -66,7 +66,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
             if (trimmed.StartsWith("```", StringComparison.Ordinal))
             {
-                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
                 var codeLines = new List<string>();
                 i++;
                 while (i < lines.Length && !lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal))
@@ -82,23 +82,23 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
             if (string.IsNullOrWhiteSpace(line))
             {
-                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
                 i++;
                 continue;
             }
 
             if (TryParseHeading(trimmed, out var level, out var headingText))
             {
-                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
-                Children.Add(CreateHeading(level, headingText, primaryBrush, dimBrush, codeBgBrush, codeFgBrush));
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
+                Children.Add(CreateHeading(level, headingText, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush));
                 i++;
                 continue;
             }
 
             if (IsBulletLine(trimmed, out var bulletText))
             {
-                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
-                Children.Add(CreateBulletLine(bulletText, primaryBrush, dimBrush, codeBgBrush, codeFgBrush));
+                FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
+                Children.Add(CreateBulletLine(bulletText, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush));
                 i++;
                 continue;
             }
@@ -107,7 +107,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
             i++;
         }
 
-        FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+        FlushParagraph(paragraph, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
     }
 
     private void FlushParagraph(
@@ -115,7 +115,8 @@ public sealed class SimpleMarkdownBlock : StackPanel
         IBrush primaryBrush,
         IBrush dimBrush,
         IBrush codeBgBrush,
-        IBrush codeFgBrush)
+        IBrush codeFgBrush,
+        IBrush linkBrush)
     {
         if (lines.Count == 0)
         {
@@ -124,7 +125,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
         var joined = string.Join('\n', lines);
         lines.Clear();
-        var tb = CreateInlineTextBlock(joined, 13.5, FontWeight.Normal, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+        var tb = CreateInlineTextBlock(joined, 13.5, FontWeight.Normal, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
         Children.Add(tb);
     }
 
@@ -134,7 +135,8 @@ public sealed class SimpleMarkdownBlock : StackPanel
         IBrush primaryBrush,
         IBrush dimBrush,
         IBrush codeBgBrush,
-        IBrush codeFgBrush)
+        IBrush codeFgBrush,
+        IBrush linkBrush)
     {
         var size = level switch
         {
@@ -142,7 +144,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
             2 => 14.5,
             _ => 13.5
         };
-        var tb = CreateInlineTextBlock(text, size, FontWeight.SemiBold, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+        var tb = CreateInlineTextBlock(text, size, FontWeight.SemiBold, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
         tb.Margin = new Thickness(0, 4, 0, 0);
         return tb;
     }
@@ -152,9 +154,10 @@ public sealed class SimpleMarkdownBlock : StackPanel
         IBrush primaryBrush,
         IBrush dimBrush,
         IBrush codeBgBrush,
-        IBrush codeFgBrush)
+        IBrush codeFgBrush,
+        IBrush linkBrush)
     {
-        return CreateInlineTextBlock($"  \u2022 {text}", 13.5, FontWeight.Normal, primaryBrush, dimBrush, codeBgBrush, codeFgBrush);
+        return CreateInlineTextBlock($"  \u2022 {text}", 13.5, FontWeight.Normal, primaryBrush, dimBrush, codeBgBrush, codeFgBrush, linkBrush);
     }
 
     private static Control CreateCodeBlock(string code)
@@ -180,9 +183,10 @@ public sealed class SimpleMarkdownBlock : StackPanel
         IBrush defaultBrush,
         IBrush dimBrush,
         IBrush codeBgBrush,
-        IBrush codeFgBrush)
+        IBrush codeFgBrush,
+        IBrush linkBrush)
     {
-        var tb = new SelectableTextBlock
+        var tb = new LinkSelectableTextBlock
         {
             FontSize = fontSize,
             FontWeight = defaultWeight,
@@ -191,80 +195,8 @@ public sealed class SimpleMarkdownBlock : StackPanel
             LineHeight = fontSize * 1.55
         };
 
-        var inlines = tb.Inlines;
-        if (inlines is null)
-        {
-            tb.Text = text;
-            return tb;
-        }
-
-        var sb = new StringBuilder();
-        var i = 0;
-
-        void FlushNormal()
-        {
-            if (sb.Length > 0)
-            {
-                inlines.Add(new Run(sb.ToString()));
-                sb.Clear();
-            }
-        }
-
-        while (i < text.Length)
-        {
-            if (text[i] == '`')
-            {
-                var end = text.IndexOf('`', i + 1);
-                if (end > i)
-                {
-                    FlushNormal();
-                    var code = text[(i + 1)..end];
-                    inlines.Add(new Run(code)
-                    {
-                        Foreground = codeFgBrush,
-                        Background = codeBgBrush
-                    });
-                    i = end + 1;
-                    continue;
-                }
-            }
-
-            if (i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*')
-            {
-                var end = text.IndexOf("**", i + 2, StringComparison.Ordinal);
-                if (end > i + 1)
-                {
-                    FlushNormal();
-                    inlines.Add(new Run(text[(i + 2)..end])
-                    {
-                        FontWeight = FontWeight.Bold
-                    });
-                    i = end + 2;
-                    continue;
-                }
-            }
-
-            if (text[i] == '*' && (i + 1 < text.Length && text[i + 1] != ' '))
-            {
-                var end = text.IndexOf('*', i + 1);
-                if (end > i + 1)
-                {
-                    FlushNormal();
-                    inlines.Add(new Run(text[(i + 1)..end])
-                    {
-                        FontStyle = FontStyle.Italic,
-                        Foreground = dimBrush
-                    });
-                    i = end + 1;
-                    continue;
-                }
-            }
-
-            sb.Append(text[i]);
-            i++;
-        }
-
-        FlushNormal();
+        var segments = InlineLinkParser.ParseMarkdownInlines(text);
+        tb.SetInlineRuns(segments, codeFgBrush, codeBgBrush, dimBrush, linkBrush);
         return tb;
     }
 

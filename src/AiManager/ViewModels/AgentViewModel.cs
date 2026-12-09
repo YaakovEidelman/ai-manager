@@ -364,7 +364,8 @@ public sealed partial class AgentViewModel : ObservableObject
         string claudePath,
         bool disableHooks = true,
         string? defaultPermissionMode = null,
-        IReadOnlyDictionary<string, string>? globalEnvironment = null)
+        IReadOnlyDictionary<string, string>? globalEnvironment = null,
+        bool enableChrome = true)
     {
         if (_process is { IsRunning: true })
         {
@@ -387,7 +388,7 @@ public sealed partial class AgentViewModel : ObservableObject
             : defaultPermissionMode;
         var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv);
+        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv, enableChrome);
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
@@ -396,7 +397,8 @@ public sealed partial class AgentViewModel : ObservableObject
         string sourceSessionId,
         bool disableHooks = true,
         string? defaultPermissionMode = null,
-        IReadOnlyDictionary<string, string>? globalEnvironment = null)
+        IReadOnlyDictionary<string, string>? globalEnvironment = null,
+        bool enableChrome = true)
     {
         if (_process is { IsRunning: true })
         {
@@ -419,7 +421,7 @@ public sealed partial class AgentViewModel : ObservableObject
             : defaultPermissionMode;
         var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv);
+        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv, enableChrome);
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
@@ -447,12 +449,13 @@ public sealed partial class AgentViewModel : ObservableObject
         string? claudePath,
         bool disableHooks = true,
         string? defaultPermissionMode = null,
-        IReadOnlyDictionary<string, string>? globalEnvironment = null)
+        IReadOnlyDictionary<string, string>? globalEnvironment = null,
+        bool enableChrome = true)
     {
         await StopProcessAsync();
         if (!string.IsNullOrWhiteSpace(claudePath) && !string.IsNullOrWhiteSpace(SessionId))
         {
-            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment);
+            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome);
         }
     }
 
@@ -475,7 +478,8 @@ public sealed partial class AgentViewModel : ObservableObject
         string? claudePath,
         bool disableHooks = true,
         string? defaultPermissionMode = null,
-        IReadOnlyDictionary<string, string>? globalEnvironment = null)
+        IReadOnlyDictionary<string, string>? globalEnvironment = null,
+        bool enableChrome = true)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -511,7 +515,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         try
         {
-            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment);
+            await EnsureProcessStartedAsync(claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome);
             if (_process is not null)
             {
                 await _process.SendUserMessageAsync(trimmed);

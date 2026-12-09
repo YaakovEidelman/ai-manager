@@ -13,7 +13,11 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly AppConfig _config;
     private readonly List<AgentViewModel> _allAgents = [];
     private readonly SemaphoreSlim _saveLock = new(1, 1);
-    private List<SlashCommandInfo> _allSlashCommands;
+    private List<SlashCommandInfo> _liveSlashCommands = [];
+    private List<SlashCommandInfo> _userSkills = [];
+    private List<SlashCommandInfo> _projectSkills = [];
+    private List<SlashCommandInfo> _allSlashCommands = [];
+    private string? _lastProjectSkillDir;
     private string? _claudePath;
     private Task _pendingSaveTask = Task.CompletedTask;
     private AgentViewModel? _editingAgent;
@@ -34,12 +38,15 @@ public sealed partial class MainViewModel : ObservableObject
             ApplySessionMetadataToActiveAgent,
             OpenSessionFromManagerAsync);
         _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        _allSlashCommands = CreateDefaultSlashCommands();
+        _liveSlashCommands = _store.LoadCachedSlashCommands();
+        _userSkills = SkillDiscoveryService.DiscoverUserSkills();
         _newAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
             ? _config.LastFolder
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         LoadPersistedAgents();
+        RefreshProjectSkills(SelectedAgent?.WorkingDirectory);
+        RebuildSlashCommands();
     }
 
     public KeybindRegistry Keybinds { get; }
@@ -120,6 +127,10 @@ public sealed partial class MainViewModel : ObservableObject
     private string _settingsGlobalEnvText = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsChromeOff))]
+    private bool _settingsEnableChrome = true;
+
+    [ObservableProperty]
     private bool _isSessionsManagerOpen;
 
     [ObservableProperty]
@@ -160,7 +171,9 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsDefaultModeManual => string.Equals(SettingsPermissionMode, "manual", StringComparison.OrdinalIgnoreCase);
     public bool IsDefaultModeAcceptEdits => string.Equals(SettingsPermissionMode, "acceptEdits", StringComparison.OrdinalIgnoreCase);
     public bool IsDefaultModePlan => string.Equals(SettingsPermissionMode, "plan", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsChromeOff => !SettingsEnableChrome;
     private bool DisableHooks => _config.DisableHooks ?? true;
+    private bool EnableChrome => _config.EnableChrome ?? true;
 
     public string EmptyHintNewAgent => FormatHint(AppAction.NewAgent, "new agent");
     public string EmptyHintSessions => FormatHint(AppAction.OpenSessionsManager, "all sessions");
@@ -202,6 +215,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
+        RefreshProjectSkills(newValue?.WorkingDirectory);
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -359,7 +373,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await target.SendMessageAsync("/compact", _claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
+        await target.SendMessageAsync("/compact", _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
     }
 
     public async Task SetSelectedPermissionModeAsync(string mode)
@@ -440,7 +454,7 @@ public sealed partial class MainViewModel : ObservableObject
         InputText = string.Empty;
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
+        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -496,7 +510,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
-            await forked.StartForkedProcessAsync(_claudePath, source.SessionId, DisableHooks, _config.PermissionMode, _config.Environment);
+            await forked.StartForkedProcessAsync(_claudePath, source.SessionId, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
         }
         catch (Exception ex)
         {
@@ -586,7 +600,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(firstMessage))
         {
             _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
+            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
         }
 
         FocusInputRequested?.Invoke();
@@ -657,7 +671,7 @@ public sealed partial class MainViewModel : ObservableObject
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         try
         {
-            await agent.RestartProcessAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
+            await agent.RestartProcessAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
         }
         catch (Exception ex)
         {
@@ -676,6 +690,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSessionsManagerOpen = false;
         SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
+        SettingsEnableChrome = EnableChrome;
         IsSettingsOpen = true;
     }
 
@@ -692,14 +707,22 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void SetSettingsEnableChrome(string value)
+    {
+        SettingsEnableChrome = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [RelayCommand]
     public void SaveSettings()
     {
         _config.PermissionMode = string.IsNullOrWhiteSpace(SettingsPermissionMode)
             ? null
             : SettingsPermissionMode.Trim();
+        _config.EnableChrome = SettingsEnableChrome;
         var parsedEnv = EnvVarParser.Parse(SettingsGlobalEnvText);
         _config.Environment = parsedEnv.Count == 0 ? null : parsedEnv;
         _store.SaveConfig(_config);
+        RebuildSlashCommands();
         IsSettingsOpen = false;
     }
 
@@ -1018,7 +1041,8 @@ public sealed partial class MainViewModel : ObservableObject
             agent.WorkingDirectory,
             agent.SessionId,
             _claudePath,
-            _config.Terminal);
+            _config.Terminal,
+            enableChrome: EnableChrome);
 
         if (spec is null)
         {
@@ -1069,7 +1093,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             try
             {
-                await agent.EnsureProcessStartedAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment);
+                await agent.EnsureProcessStartedAsync(_claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome);
             }
             catch (Exception ex)
             {
@@ -1399,15 +1423,71 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void MergeSlashCommands(List<SlashCommandInfo> commands)
     {
-        var merged = new Dictionary<string, SlashCommandInfo>(StringComparer.OrdinalIgnoreCase);
-        foreach (var cmd in CreateDefaultSlashCommands())
+        var byName = new Dictionary<string, SlashCommandInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cmd in _liveSlashCommands)
         {
-            merged[cmd.Name] = cmd;
+            UpsertSlashCommand(byName, cmd);
         }
 
         foreach (var cmd in commands)
         {
-            merged[cmd.Name] = cmd;
+            UpsertSlashCommand(byName, cmd);
+        }
+
+        _liveSlashCommands = byName.Values.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var snapshot = _liveSlashCommands.ToList();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _store.SaveCachedSlashCommands(snapshot);
+            }
+            catch
+            {
+            }
+        });
+
+        RebuildSlashCommands();
+    }
+
+    private void RefreshProjectSkills(string? workingDirectory)
+    {
+        if (string.Equals(_lastProjectSkillDir, workingDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _lastProjectSkillDir = workingDirectory;
+        _projectSkills = SkillDiscoveryService.DiscoverProjectSkills(workingDirectory);
+        RebuildSlashCommands();
+    }
+
+    private void RebuildSlashCommands()
+    {
+        var merged = new Dictionary<string, SlashCommandInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cmd in CreateDefaultSlashCommands())
+        {
+            UpsertSlashCommand(merged, cmd);
+        }
+
+        if (EnableChrome)
+        {
+            UpsertSlashCommand(merged, new SlashCommandInfo("claude-in-chrome", "Use Claude in Chrome browser tools", string.Empty));
+        }
+
+        foreach (var cmd in _userSkills)
+        {
+            UpsertSlashCommand(merged, cmd);
+        }
+
+        foreach (var cmd in _projectSkills)
+        {
+            UpsertSlashCommand(merged, cmd);
+        }
+
+        foreach (var cmd in _liveSlashCommands)
+        {
+            UpsertSlashCommand(merged, cmd);
         }
 
         _allSlashCommands = merged.Values.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
@@ -1415,6 +1495,25 @@ public sealed partial class MainViewModel : ObservableObject
         {
             UpdateSlashPopup(InputText);
         }
+    }
+
+    private static void UpsertSlashCommand(Dictionary<string, SlashCommandInfo> target, SlashCommandInfo incoming)
+    {
+        var cleanName = incoming.Name.Trim().TrimStart('/');
+        if (string.IsNullOrWhiteSpace(cleanName))
+        {
+            return;
+        }
+
+        if (!target.TryGetValue(cleanName, out var existing))
+        {
+            target[cleanName] = new SlashCommandInfo(cleanName, incoming.Description, incoming.ArgumentHint);
+            return;
+        }
+
+        var desc = !string.IsNullOrWhiteSpace(incoming.Description) ? incoming.Description : existing.Description;
+        var hint = !string.IsNullOrWhiteSpace(incoming.ArgumentHint) ? incoming.ArgumentHint : existing.ArgumentHint;
+        target[cleanName] = new SlashCommandInfo(existing.Name, desc, hint);
     }
 
     private void UpdateSlashPopup(string text)
@@ -1426,10 +1525,40 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var query = text[1..];
-        var matches = _allSlashCommands
-            .Where(c => string.IsNullOrEmpty(query) || c.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Take(8)
-            .ToList();
+        List<SlashCommandInfo> matches;
+        if (string.IsNullOrEmpty(query))
+        {
+            matches = _allSlashCommands.Take(100).ToList();
+        }
+        else
+        {
+            matches = _allSlashCommands
+                .Select(c =>
+                {
+                    if (c.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (Cmd: c, Rank: 0);
+                    }
+
+                    if (c.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (Cmd: c, Rank: 1);
+                    }
+
+                    if (c.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (Cmd: c, Rank: 2);
+                    }
+
+                    return (Cmd: c, Rank: -1);
+                })
+                .Where(x => x.Rank >= 0)
+                .OrderBy(x => x.Rank)
+                .ThenBy(x => x.Cmd.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(x => x.Cmd)
+                .Take(100)
+                .ToList();
+        }
 
         FilteredSlashCommands.Clear();
         foreach (var match in matches)

@@ -333,6 +333,11 @@ public sealed partial class MainWindow : Window
             if (e.Key == Key.Up)
             {
                 vm.MoveSlashSelection(-1);
+                if (SlashCommandList.SelectedItem is not null)
+                {
+                    SlashCommandList.ScrollIntoView(SlashCommandList.SelectedItem);
+                }
+
                 e.Handled = true;
                 return;
             }
@@ -340,6 +345,11 @@ public sealed partial class MainWindow : Window
             if (e.Key == Key.Down)
             {
                 vm.MoveSlashSelection(1);
+                if (SlashCommandList.SelectedItem is not null)
+                {
+                    SlashCommandList.ScrollIntoView(SlashCommandList.SelectedItem);
+                }
+
                 e.Handled = true;
                 return;
             }

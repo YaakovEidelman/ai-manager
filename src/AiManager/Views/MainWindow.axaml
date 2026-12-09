@@ -309,9 +309,9 @@
     <DataTemplate x:DataType="m:UserMessageItem">
       <Border Classes="user-bubble"
               Classes.notice="{Binding IsSystemNotice}">
-        <SelectableTextBlock Classes="user-bubble-text"
-                             Classes.notice="{Binding IsSystemNotice}"
-                             Text="{Binding Text}" />
+        <ctrl:LinkSelectableTextBlock Classes="user-bubble-text"
+                                      Classes.notice="{Binding IsSystemNotice}"
+                                      PlainLinkText="{Binding Text}" />
       </Border>
     </DataTemplate>
 
@@ -736,19 +736,21 @@
             <StackPanel Spacing="8" MaxWidth="820" HorizontalAlignment="Stretch">
               <Border IsVisible="{Binding IsSlashPopupOpen}"
                       Classes="popup-surface"
-                      MaxHeight="240">
+                      MaxHeight="280">
                 <ListBox x:Name="SlashCommandList"
                          Classes="minimal-list"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
                          ItemsSource="{Binding FilteredSlashCommands}"
                          SelectedIndex="{Binding SelectedSlashIndex, Mode=TwoWay}"
                          PointerReleased="SlashCommandList_PointerReleased">
                   <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="m:SlashCommandInfo">
-                      <Grid ColumnDefinitions="180,140,*">
+                      <Grid ColumnDefinitions="220,120,*">
                         <TextBlock Grid.Column="0"
                                    Text="{Binding Name, StringFormat='/{0}'}"
                                    FontSize="12.5"
-                                   Foreground="{StaticResource TextPrimary}" />
+                                   Foreground="{StaticResource TextPrimary}"
+                                   TextTrimming="CharacterEllipsis" />
                         <TextBlock Grid.Column="1"
                                    Text="{Binding ArgumentHint}"
                                    FontSize="{StaticResource FontSizeSm}"
@@ -1379,6 +1381,26 @@
                       CommandParameter="plan"
                       Content="plan" />
             </StackPanel>
+          </StackPanel>
+
+          <StackPanel Spacing="8">
+            <TextBlock Text="claude in chrome" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding SettingsEnableChrome}"
+                      Command="{Binding SetSettingsEnableChromeCommand}"
+                      CommandParameter="true"
+                      Content="on" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsChromeOff}"
+                      Command="{Binding SetSettingsEnableChromeCommand}"
+                      CommandParameter="false"
+                      Content="off" />
+            </StackPanel>
+            <TextBlock Text="enabled on new or restarted agents · requires the Claude in Chrome browser extension"
+                       FontSize="11"
+                       Foreground="{StaticResource TextMuted}"
+                       TextWrapping="Wrap" />
           </StackPanel>
 
           <StackPanel Spacing="6">

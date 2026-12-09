@@ -66,6 +66,8 @@ public static class PlatformPaths
 
     public static string GetSessionCacheFilePath() => Path.Combine(GetDataDirectory(), "session-index-cache.json");
 
+    public static string GetSlashCommandsCacheFilePath() => Path.Combine(GetDataDirectory(), "slash-commands-cache.json");
+
     public static string GetArchiveDirectory() => Path.Combine(GetDataDirectory(), "archive");
 
     public static string GetClaudeRootDirectory(string? userProfile = null)

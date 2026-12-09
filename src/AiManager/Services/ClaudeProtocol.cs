@@ -432,6 +432,40 @@ public static class ClaudeProtocol
                 events.Add(new PermissionModeChangedEvent(mode));
             }
         }
+        else if (subtype == "init")
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<SlashCommandInfo>();
+
+            void ReadNameArray(string propName)
+            {
+                if (!root.TryGetProperty(propName, out var arr) || arr.ValueKind != JsonValueKind.Array)
+                {
+                    return;
+                }
+
+                foreach (var el in arr.EnumerateArray())
+                {
+                    var name = el.ValueKind == JsonValueKind.String ? el.GetString() : GetString(el, "name");
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        var clean = name.Trim().TrimStart('/');
+                        if (seen.Add(clean))
+                        {
+                            list.Add(new SlashCommandInfo(clean, string.Empty, string.Empty));
+                        }
+                    }
+                }
+            }
+
+            ReadNameArray("skills");
+            ReadNameArray("slash_commands");
+
+            if (list.Count > 0)
+            {
+                events.Add(new InitControlResponseEvent("system_init", list));
+            }
+        }
     }
 
     private static void ParseResultUsage(JsonElement root, List<ClaudeEvent> events)

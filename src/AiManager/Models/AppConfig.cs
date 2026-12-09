@@ -6,6 +6,7 @@ public sealed class AppConfig
     public string? ClaudePath { get; set; }
     public string? LastFolder { get; set; }
     public bool? DisableHooks { get; set; }
+    public bool? EnableChrome { get; set; }
     public string? PermissionMode { get; set; }
     public Dictionary<string, string>? Environment { get; set; }
     public Dictionary<string, string>? Keybindings { get; set; }

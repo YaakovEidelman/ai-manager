@@ -38,7 +38,8 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         bool disableHooks = true,
         bool forkSession = false,
         string? permissionMode = null,
-        IReadOnlyDictionary<string, string>? extraEnvironment = null)
+        IReadOnlyDictionary<string, string>? extraEnvironment = null,
+        bool enableChrome = true)
     {
         if (IsRunning)
         {
@@ -68,6 +69,7 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         psi.ArgumentList.Add("--verbose");
         psi.ArgumentList.Add("--permission-prompt-tool");
         psi.ArgumentList.Add("stdio");
+        psi.ArgumentList.Add(enableChrome ? "--chrome" : "--no-chrome");
         if (!string.IsNullOrWhiteSpace(permissionMode))
         {
             var normalizedMode = string.Equals(permissionMode, "default", StringComparison.OrdinalIgnoreCase)

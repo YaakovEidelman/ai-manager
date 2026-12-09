@@ -15,11 +15,13 @@ public sealed class AgentStore
 
     private readonly string _agentsFilePath;
     private readonly string _configFilePath;
+    private readonly string _slashCacheFilePath;
 
-    public AgentStore(string? agentsFilePath = null, string? configFilePath = null)
+    public AgentStore(string? agentsFilePath = null, string? configFilePath = null, string? slashCacheFilePath = null)
     {
         _agentsFilePath = agentsFilePath ?? PlatformPaths.GetAgentsFilePath();
         _configFilePath = configFilePath ?? PlatformPaths.GetConfigFilePath();
+        _slashCacheFilePath = slashCacheFilePath ?? PlatformPaths.GetSlashCommandsCacheFilePath();
     }
 
     public List<AgentRecord> LoadAgents()
@@ -40,6 +42,16 @@ public sealed class AgentStore
     public void SaveConfig(AppConfig config)
     {
         SaveJsonAtomic(_configFilePath, config);
+    }
+
+    public List<SlashCommandInfo> LoadCachedSlashCommands()
+    {
+        return LoadJson<List<SlashCommandInfo>>(_slashCacheFilePath) ?? [];
+    }
+
+    public void SaveCachedSlashCommands(IReadOnlyList<SlashCommandInfo> commands)
+    {
+        SaveJsonAtomic(_slashCacheFilePath, commands);
     }
 
     private static T? LoadJson<T>(string path)

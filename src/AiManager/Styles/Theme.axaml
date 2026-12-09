@@ -32,6 +32,7 @@
     <SolidColorBrush x:Key="TextCode">#24292F</SolidColorBrush>
     <SolidColorBrush x:Key="TextDim">#666D76</SolidColorBrush>
     <SolidColorBrush x:Key="TextMuted">#9298A0</SolidColorBrush>
+    <SolidColorBrush x:Key="TextLink">#1A62C6</SolidColorBrush>
 
     <SolidColorBrush x:Key="AccentNeedsYou">#B86A0B</SolidColorBrush>
     <SolidColorBrush x:Key="AccentNeedsYouBg">#FDF6EB</SolidColorBrush>
