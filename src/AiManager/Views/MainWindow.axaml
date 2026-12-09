@@ -954,6 +954,13 @@
                     <TextBlock Text="{Binding RemoteControlButtonLabel}" />
                   </Button>
                   <Button Classes="flat-action"
+                          Click="OpenPromptInspector_Click"
+                          ToolTip.Tip="view what claude reads in its prompt and memory">
+                    <TextBlock Text="prompt"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextDim}" />
+                  </Button>
+                  <Button Classes="flat-action"
                           Classes.active="{Binding IsNotesOpen}"
                           Click="ToggleNotes_Click"
                           ToolTip.Tip="session notes">
@@ -2227,6 +2234,160 @@
               </StackPanel>
             </ScrollViewer>
           </Border>
+        </Grid>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsPromptModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Margin="18,16"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="shell-tabs-header">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Text="{Binding PromptModalTitle}"
+                           FontSize="{StaticResource FontSizeMd}"
+                           FontWeight="Medium"
+                           Foreground="{StaticResource TextPrimary}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding PromptModalSummary}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextMuted}" />
+              </StackPanel>
+
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Classes="flat-action"
+                        Command="{Binding RefreshPromptInspectorCommand}">
+                  <TextBlock Text="[r] refresh" Foreground="{StaticResource TextDim}" />
+                </Button>
+                <Button Classes="flat-action"
+                        Command="{Binding ClosePromptModalCommand}">
+                  <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
+                </Button>
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <Grid Grid.Row="1" ColumnDefinitions="360,*">
+            <Border Grid.Column="0" Classes="prompt-sidebar">
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding PromptSources}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="m:PromptSourceItem">
+                      <Button Classes="prompt-source-row"
+                              Classes.selected="{Binding IsSelected}"
+                              Margin="0,1"
+                              Click="PromptSourceRow_Click">
+                        <Grid ColumnDefinitions="28,*" Margin="{Binding IndentMargin}">
+                          <TextBlock Grid.Column="0"
+                                     Text="{Binding OrderLabel}"
+                                     FontSize="11"
+                                     Foreground="{StaticResource TextMuted}"
+                                     VerticalAlignment="Top"
+                                     Margin="0,2,0,0" />
+                          <StackPanel Grid.Column="1" Spacing="3">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding Title}"
+                                         FontSize="{StaticResource FontSizeSm}"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextTrimming="CharacterEllipsis"
+                                         VerticalAlignment="Center" />
+                              <Border Grid.Column="1"
+                                      Classes="tag-pill-accent"
+                                      IsVisible="{Binding IsAccentScope}"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Scope}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource AccentNeedsYou}" />
+                              </Border>
+                              <Border Grid.Column="1"
+                                      Classes="tag-pill"
+                                      IsVisible="{Binding !IsAccentScope}"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Scope}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource TextDim}" />
+                              </Border>
+                            </Grid>
+                            <TextBlock Text="{Binding DisplayPath}"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TextMuted}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding MetaSummary}"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TextDim}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Border>
+
+            <Border Grid.Column="1"
+                    Classes="prompt-content-pane"
+                    DataContext="{Binding SelectedPromptSource}">
+              <ScrollViewer x:DataType="m:PromptSourceItem"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,16,0">
+                      <SelectableTextBlock Text="{Binding DetailHeader}"
+                                           FontSize="13"
+                                           FontWeight="Medium"
+                                           Foreground="{StaticResource TextPrimary}"
+                                           TextWrapping="Wrap" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SelectableTextBlock Text="{Binding FilePath}"
+                                             IsVisible="{Binding HasFilePath}"
+                                             FontSize="11.5"
+                                             Foreground="{StaticResource TextMuted}"
+                                             TextWrapping="Wrap"
+                                             VerticalAlignment="Center" />
+                        <SelectableTextBlock Text="{Binding DisplayPath}"
+                                             IsVisible="{Binding !HasFilePath}"
+                                             FontSize="11.5"
+                                             Foreground="{StaticResource TextMuted}"
+                                             TextWrapping="Wrap"
+                                             VerticalAlignment="Center" />
+                        <ctrl:CopyIconButton IsVisible="{Binding HasFilePath}"
+                                             CopyText="{Binding FilePath, FallbackValue=''}"
+                                             IsCompact="True"
+                                             CopyTooltip="copy file path"
+                                             VerticalAlignment="Center" />
+                      </StackPanel>
+                    </StackPanel>
+
+                    <ctrl:CopyIconButton Grid.Column="1"
+                                         CopyText="{Binding Content, FallbackValue=''}"
+                                         CopyTooltip="copy content"
+                                         VerticalAlignment="Top" />
+                  </Grid>
+
+                  <Border Height="1" Background="{StaticResource BorderSubtle}" />
+
+                  <SelectableTextBlock Text="{Binding Content}"
+                                       FontSize="12.5"
+                                       Foreground="{StaticResource TextCode}"
+                                       LineHeight="19"
+                                       TextWrapping="Wrap" />
+                </StackPanel>
+              </ScrollViewer>
+            </Border>
+          </Grid>
         </Grid>
       </Border>
     </Border>

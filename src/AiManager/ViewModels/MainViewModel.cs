@@ -198,6 +198,25 @@ public sealed partial class MainViewModel : ObservableObject
     private BackgroundTaskViewModel? _selectedShellTask;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PromptModalTitle))]
+    private bool _isPromptModalOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PromptModalTitle))]
+    private AgentViewModel? _promptModalAgent;
+
+    [ObservableProperty]
+    private PromptSourceItem? _selectedPromptSource;
+
+    [ObservableProperty]
+    private string _promptModalSummary = string.Empty;
+
+    public ObservableCollection<PromptSourceItem> PromptSources { get; } = [];
+    public string PromptModalTitle => PromptModalAgent is not null
+        ? $"agent prompt & memory · {PromptModalAgent.HeaderName}"
+        : "agent prompt & memory";
+
+    [ObservableProperty]
     private bool _isDeleteAgentConfirmOpen;
 
     [ObservableProperty]
@@ -411,6 +430,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
+        IsPromptModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         if (!target.HasRunningTasks && target.HasCompletedBackgroundTasks && !target.ShowCompletedTasks)
@@ -474,6 +494,113 @@ public sealed partial class MainViewModel : ObservableObject
     public void RefreshSelectedShellOutput()
     {
         SelectedShellTask?.RefreshOutput();
+    }
+
+    public void OpenPromptInspector(AgentViewModel? agent = null)
+    {
+        var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
+        IsSessionsManagerOpen = false;
+        PromptModalAgent = target;
+        RefreshPromptInspector();
+        IsPromptModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void RefreshPromptInspector()
+    {
+        var target = PromptModalAgent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        var prevKey = SelectedPromptSource is not null
+            ? (SelectedPromptSource.Title, SelectedPromptSource.DisplayPath)
+            : default((string, string)?);
+
+        var mergedEnv = EnvVarParser.Merge(_config.Environment, target.Record.Environment);
+        var collected = PromptInspectorService.CollectSources(
+            target.WorkingDirectory,
+            target.SessionId,
+            target.ModelName,
+            target.PermissionMode,
+            target.IsBedrock,
+            target.BedrockRegion,
+            mergedEnv,
+            target.Notes);
+
+        PromptSources.Clear();
+        foreach (var item in collected)
+        {
+            PromptSources.Add(item);
+        }
+
+        var totalTokens = PromptSources.Sum(s => s.EstimatedTokens);
+        var tokStr = totalTokens >= 1000 ? $"{totalTokens / 1000.0:0.0}k" : totalTokens.ToString();
+        PromptModalSummary = $"{PromptSources.Count} sources in load order · ~{tokStr} tokens";
+
+        PromptSourceItem? match = null;
+        if (prevKey is not null)
+        {
+            match = PromptSources.FirstOrDefault(s =>
+                string.Equals(s.Title, prevKey.Value.Item1, StringComparison.Ordinal) &&
+                string.Equals(s.DisplayPath, prevKey.Value.Item2, StringComparison.Ordinal));
+        }
+
+        var nextSelection = match ?? PromptSources.FirstOrDefault();
+        if (nextSelection is not null)
+        {
+            SelectPromptSource(nextSelection);
+        }
+        else
+        {
+            SelectedPromptSource = null;
+        }
+    }
+
+    public void SelectPromptSource(PromptSourceItem source)
+    {
+        foreach (var item in PromptSources)
+        {
+            item.IsSelected = ReferenceEquals(item, source);
+        }
+
+        SelectedPromptSource = source;
+    }
+
+    public void SelectAdjacentPromptSource(int delta)
+    {
+        if (PromptSources.Count <= 1)
+        {
+            return;
+        }
+
+        var currentIdx = SelectedPromptSource is not null ? PromptSources.IndexOf(SelectedPromptSource) : 0;
+        if (currentIdx < 0)
+        {
+            currentIdx = 0;
+        }
+
+        var nextIdx = (currentIdx + delta + PromptSources.Count) % PromptSources.Count;
+        SelectPromptSource(PromptSources[nextIdx]);
+    }
+
+    [RelayCommand]
+    public void ClosePromptModal()
+    {
+        IsPromptModalOpen = false;
     }
 
     public void DismissBackgroundTask(BackgroundTaskViewModel task)
@@ -800,6 +927,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         NewAgentError = null;
@@ -926,6 +1054,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsNewAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         _editingAgent = agent;
@@ -993,6 +1122,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
         IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
         IsGroupModalOpen = false;
@@ -1064,6 +1194,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = true;
@@ -1181,6 +1312,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         PaletteQuery = string.Empty;
@@ -1553,6 +1685,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
         IsGroupModalOpen = false;
         PendingDeleteAgent = agent;
         IsDeleteAgentConfirmOpen = true;
@@ -1760,6 +1893,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
     }
@@ -1849,6 +1983,14 @@ public sealed partial class MainViewModel : ObservableObject
             IsShellsModalOpen = false;
             ShellsModalAgent = null;
             SelectedShellTask = null;
+        }
+
+        if (ReferenceEquals(PromptModalAgent, agent))
+        {
+            IsPromptModalOpen = false;
+            PromptModalAgent = null;
+            SelectedPromptSource = null;
+            PromptSources.Clear();
         }
 
         if (ReferenceEquals(_editingAgent, agent))
@@ -2478,6 +2620,7 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
             }),
+            new("Inspect Agent Prompt & Memory", string.Empty, "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())

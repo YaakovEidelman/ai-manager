@@ -378,6 +378,27 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsPromptModalOpen)
+        {
+            if (e.Key == Key.Up)
+            {
+                vm.SelectAdjacentPromptSource(-1);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Down)
+            {
+                vm.SelectAdjacentPromptSource(1);
+                e.Handled = true;
+            }
+            else if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.R)
+            {
+                vm.RefreshPromptInspector();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (vm.IsSessionsManagerOpen)
         {
             HandleSessionsManagerKeyDown(vm, e);
@@ -638,6 +659,12 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.IsPromptModalOpen)
+        {
+            vm.ClosePromptModal();
+            return true;
+        }
+
         if (vm.IsSessionsManagerOpen)
         {
             if (vm.SessionsManager.IsConfirmingDelete)
@@ -824,7 +851,7 @@ public sealed partial class MainWindow : Window
 
             case AppAction.CyclePermissionMode:
                 if (vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
-                    vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsSessionsManagerOpen)
+                    vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsPromptModalOpen || vm.IsSessionsManagerOpen)
                 {
                     return false;
                 }
@@ -1139,6 +1166,19 @@ public sealed partial class MainWindow : Window
         if (agent.IsNotesOpen)
         {
             OnFocusNotesRequested();
+        }
+    }
+
+    private void OpenPromptInspector_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.OpenPromptInspector();
+    }
+
+    private void PromptSourceRow_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.PromptSourceItem source } && ViewModel is not null)
+        {
+            ViewModel.SelectPromptSource(source);
         }
     }
 
@@ -1602,6 +1642,7 @@ public sealed partial class MainWindow : Window
         ViewModel.CloseSettings();
         ViewModel.ClosePalette();
         ViewModel.CloseShellsModal();
+        ViewModel.ClosePromptModal();
         ViewModel.CancelDeleteAgent();
         ViewModel.CloseGroupModal();
     }
