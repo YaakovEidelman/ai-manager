@@ -178,6 +178,9 @@ public sealed partial class AgentViewModel : ObservableObject
     }
     public string ExpandChevron => IsSubagentsExpanded ? "\u25be" : "\u25b8";
     public string SubagentCountText => Subagents.Count > 0 ? Subagents.Count.ToString() : string.Empty;
+    public string SubagentsHeaderText => Subagents.Count == 1 ? "1 subagent" : $"{Subagents.Count} subagents";
+    public bool HasWorkingSubagent => Subagents.Any(s => s.IsWorking);
+    public bool HasNeedsYouSubagent => Subagents.Any(s => s.IsNeedsYou);
 
     public int ContextRemainingTokens => Math.Max(0, ContextWindowTokens - ContextUsedTokens);
     public int ContextUsedPercent => ContextWindowTokens > 0
@@ -613,8 +616,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 IsSubagentsExpanded = false;
             }
 
-            OnPropertyChanged(nameof(HasSubagents));
-            OnPropertyChanged(nameof(SubagentCountText));
+            NotifySubagentsSummaryChanged();
         }
     }
 
@@ -695,6 +697,7 @@ public sealed partial class AgentViewModel : ObservableObject
             if (sub is not null && sub.Status == AgentStatus.NeedsYou)
             {
                 sub.Status = AgentStatus.Working;
+                NotifySubagentsSummaryChanged();
             }
         }
 
@@ -769,6 +772,7 @@ public sealed partial class AgentViewModel : ObservableObject
         if (sub is not null && sub.IsWorking)
         {
             sub.Status = AgentStatus.Done;
+            NotifySubagentsSummaryChanged();
         }
     }
 
@@ -895,6 +899,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     isLive: true);
                 startedSub.IsBackground = startedEv.IsBackground;
                 startedSub.Status = AgentStatus.Working;
+                NotifySubagentsSummaryChanged();
                 break;
 
             case SubagentUpdatedEvent updatedEv:
@@ -911,6 +916,7 @@ public sealed partial class AgentViewModel : ObservableObject
                         updatedSub.Status = AgentStatus.Done;
                     }
 
+                    NotifySubagentsSummaryChanged();
                     break;
                 }
 
@@ -991,6 +997,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     {
                         permSub.Status = AgentStatus.NeedsYou;
                         permSub.ApplyEvent(permEv);
+                        NotifySubagentsSummaryChanged();
                         SubagentConversationUpdated?.Invoke(permSub);
                     }
                 }
@@ -1015,6 +1022,7 @@ public sealed partial class AgentViewModel : ObservableObject
                         sub.Status = AgentStatus.Done;
                     }
                 }
+                NotifySubagentsSummaryChanged();
 
                 if (resEv.IsError && resEv.TerminalReason != "aborted_streaming")
                 {
@@ -1218,13 +1226,20 @@ public sealed partial class AgentViewModel : ObservableObject
         if (isLive)
         {
             created.Status = AgentStatus.Working;
-            IsSubagentsExpanded = true;
         }
 
         Subagents.Add(created);
+        NotifySubagentsSummaryChanged();
+        return created;
+    }
+
+    private void NotifySubagentsSummaryChanged()
+    {
         OnPropertyChanged(nameof(HasSubagents));
         OnPropertyChanged(nameof(SubagentCountText));
-        return created;
+        OnPropertyChanged(nameof(SubagentsHeaderText));
+        OnPropertyChanged(nameof(HasWorkingSubagent));
+        OnPropertyChanged(nameof(HasNeedsYouSubagent));
     }
 
     private void LoadHistoricalSubagentsFromDisk(string parentTranscriptPath)

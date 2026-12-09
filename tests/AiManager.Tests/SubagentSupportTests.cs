@@ -53,6 +53,8 @@ public sealed class SubagentSupportTests
             DateTimeOffset.UtcNow));
 
         Assert.True(agent.HasSubagents);
+        Assert.False(agent.IsSubagentsExpanded);
+        agent.ToggleSubagentsExpanded();
         Assert.True(agent.IsSubagentsExpanded);
         var sub = Assert.Single(agent.Subagents);
         Assert.Equal(AgentStatus.Working, sub.Status);

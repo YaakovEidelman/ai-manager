@@ -666,4 +666,41 @@
     <Setter Property="BorderThickness" Value="0,0,0,1" />
     <Setter Property="Padding" Value="28,12" />
   </Style>
+
+  <Style Selector="Button.copy-icon-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="5,4" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.copy-icon-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.copy-icon-btn:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.copy-icon-btn.compact">
+    <Setter Property="Padding" Value="3,2" />
+    <Setter Property="Margin" Value="3,0,2,0" />
+  </Style>
+
+  <Style Selector="Button.subagent-drawer-toggle">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6,3" />
+    <Setter Property="Margin" Value="22,0,8,2" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <Style Selector="Button.subagent-drawer-toggle:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
 </Styles>

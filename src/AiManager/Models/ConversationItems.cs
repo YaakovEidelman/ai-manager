@@ -56,6 +56,8 @@ public sealed partial class ToolCallEntry : ObservableObject
 
     public string StatusGlyph => IsError ? "×" : IsCompleted ? "✓" : "◐";
 
+    public bool IsCommand => Category == ToolCategory.Command && !string.IsNullOrWhiteSpace(Target);
+
     public string DisplayLine
     {
         get

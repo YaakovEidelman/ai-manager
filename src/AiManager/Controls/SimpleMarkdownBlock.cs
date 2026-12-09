@@ -168,9 +168,25 @@ public sealed class SimpleMarkdownBlock : StackPanel
         };
         tb.Classes.Add("md-code-text");
 
+        var copyBtn = new CopyIconButton
+        {
+            CopyText = CommandDetector.NormalizeForCopy(code),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(8, -2, -2, 0)
+        };
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = ColumnDefinitions.Parse("*,Auto")
+        };
+        Grid.SetColumn(tb, 0);
+        Grid.SetColumn(copyBtn, 1);
+        grid.Children.Add(tb);
+        grid.Children.Add(copyBtn);
+
         var border = new Border
         {
-            Child = tb
+            Child = grid
         };
         border.Classes.Add("md-code-block");
         return border;

@@ -93,6 +93,21 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
 
             inlines.Add(run);
             offset += segment.Text.Length;
+
+            if (segment.Kind == InlineSegmentKind.Code &&
+                CommandDetector.LooksLikeCommand(segment.Text))
+            {
+                inlines.Add(new InlineUIContainer
+                {
+                    BaselineAlignment = BaselineAlignment.Center,
+                    Child = new CopyIconButton
+                    {
+                        CopyText = CommandDetector.NormalizeForCopy(segment.Text),
+                        IsCompact = true
+                    }
+                });
+                offset += 1;
+            }
         }
     }
 

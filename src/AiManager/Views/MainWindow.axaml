@@ -18,7 +18,7 @@
         <Border Classes="fork-row"
                 Classes.selected="{Binding IsSelected}"
                 PointerPressed="AgentRow_PointerPressed">
-          <Grid ColumnDefinitions="14,16,*,Auto,Auto">
+          <Grid ColumnDefinitions="14,16,*,Auto">
             <TextBlock Grid.Column="0"
                        Text="&#8627;"
                        FontSize="11"
@@ -42,16 +42,6 @@
                        TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" />
             <Button Grid.Column="3"
-                    Classes="subagent-toggle"
-                    IsVisible="{Binding HasSubagents}"
-                    Command="{Binding ToggleSubagentsExpandedCommand}"
-                    VerticalAlignment="Center">
-              <StackPanel Orientation="Horizontal" Spacing="3">
-                <TextBlock Text="{Binding ExpandChevron}" />
-                <TextBlock Text="{Binding SubagentCountText}" />
-              </StackPanel>
-            </Button>
-            <Button Grid.Column="4"
                     Classes="row-menu-btn"
                     Content="&#8943;"
                     VerticalAlignment="Center">
@@ -71,6 +61,30 @@
             </Button>
           </Grid>
         </Border>
+        <Button Classes="subagent-drawer-toggle"
+                IsVisible="{Binding HasSubagents}"
+                Command="{Binding ToggleSubagentsExpandedCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBlock Text="{Binding ExpandChevron}"
+                       FontSize="10.5"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding SubagentsHeaderText}"
+                       FontSize="11"
+                       Foreground="{StaticResource TextDim}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="&#9679;"
+                       IsVisible="{Binding HasNeedsYouSubagent}"
+                       FontSize="8.5"
+                       Foreground="{StaticResource AccentNeedsYou}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="&#9680;"
+                       IsVisible="{Binding HasWorkingSubagent}"
+                       FontSize="10"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
         <Border Classes="subagent-tree"
                 IsVisible="{Binding IsSubagentsExpanded}">
           <ItemsControl ItemsSource="{Binding Subagents}">
@@ -217,15 +231,6 @@
                   <TextBlock Text="{Binding ForkCountText}" />
                 </StackPanel>
               </Button>
-              <Button Classes="subagent-toggle"
-                      IsVisible="{Binding HasSubagents}"
-                      Command="{Binding ToggleSubagentsExpandedCommand}"
-                      VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="3">
-                  <TextBlock Text="{Binding ExpandChevron}" />
-                  <TextBlock Text="{Binding SubagentCountText}" />
-                </StackPanel>
-              </Button>
             </StackPanel>
             <Button Grid.Column="3"
                     Classes="row-menu-btn"
@@ -247,6 +252,30 @@
             </Button>
           </Grid>
         </Border>
+        <Button Classes="subagent-drawer-toggle"
+                IsVisible="{Binding HasSubagents}"
+                Command="{Binding ToggleSubagentsExpandedCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBlock Text="{Binding ExpandChevron}"
+                       FontSize="10.5"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding SubagentsHeaderText}"
+                       FontSize="11"
+                       Foreground="{StaticResource TextDim}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="&#9679;"
+                       IsVisible="{Binding HasNeedsYouSubagent}"
+                       FontSize="8.5"
+                       Foreground="{StaticResource AccentNeedsYou}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="&#9680;"
+                       IsVisible="{Binding HasWorkingSubagent}"
+                       FontSize="10"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
         <Border Classes="subagent-tree"
                 IsVisible="{Binding IsSubagentsExpanded}">
           <ItemsControl ItemsSource="{Binding Subagents}">
@@ -336,7 +365,7 @@
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="m:ToolCallEntry">
-              <Grid ColumnDefinitions="16,*">
+              <Grid ColumnDefinitions="16,*,Auto">
                 <TextBlock Grid.Column="0"
                            Text="{Binding StatusGlyph}"
                            FontSize="11.5"
@@ -346,6 +375,12 @@
                                      FontSize="{StaticResource FontSizeSm}"
                                      Foreground="{StaticResource TextDim}"
                                      TextWrapping="Wrap" />
+                <ctrl:CopyIconButton Grid.Column="2"
+                                     IsVisible="{Binding IsCommand}"
+                                     CopyText="{Binding Target}"
+                                     IsCompact="True"
+                                     VerticalAlignment="Top"
+                                     Margin="6,-1,0,0" />
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
