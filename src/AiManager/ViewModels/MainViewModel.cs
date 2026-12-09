@@ -196,6 +196,10 @@ public sealed partial class MainViewModel : ObservableObject
             newValue.IsSelected = SelectedSubagent is null;
             newValue.ConversationUpdated += HandleActiveConversationUpdated;
             newValue.CompactRequested += HandleCompactRequested;
+            if (SelectedSubagent is null)
+            {
+                newValue.MarkViewed();
+            }
         }
 
         ScrollToBottomRequested?.Invoke(true);
@@ -222,6 +226,7 @@ public sealed partial class MainViewModel : ObservableObject
         else if (SelectedAgent is not null)
         {
             SelectedAgent.IsSelected = true;
+            SelectedAgent.MarkViewed();
         }
 
         ScrollToBottomRequested?.Invoke(true);
@@ -1243,6 +1248,7 @@ public sealed partial class MainViewModel : ObservableObject
                 Environment = a.Record.Environment is { Count: > 0 }
                     ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
                     : null,
+                IsViewed = a.Record.IsViewed,
                 CreatedAtUtc = a.Record.CreatedAtUtc,
                 UpdatedAtUtc = a.Record.UpdatedAtUtc
             })

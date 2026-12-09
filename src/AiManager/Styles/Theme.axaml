@@ -388,6 +388,14 @@
     <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
   </Style>
 
+  <Style Selector="TextBlock.agent-glyph.unviewed">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="TextBlock.agent-glyph.viewed">
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+  </Style>
+
   <Style Selector="TextBlock.agent-title">
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>

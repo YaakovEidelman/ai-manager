@@ -34,6 +34,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _description = record.Description;
         _sessionId = record.SessionId;
         _permissionMode = record.PermissionMode;
+        _isViewed = record.IsViewed;
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
         RefreshGitBranch();
         Items.CollectionChanged += OnItemsCollectionChanged;
@@ -239,7 +240,15 @@ public sealed partial class AgentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsNeedsYou))]
     [NotifyPropertyChangedFor(nameof(IsWorking))]
     [NotifyPropertyChangedFor(nameof(IsDone))]
+    [NotifyPropertyChangedFor(nameof(IsDoneUnviewed))]
+    [NotifyPropertyChangedFor(nameof(IsDoneViewed))]
     private AgentStatus _status;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusSymbol))]
+    [NotifyPropertyChangedFor(nameof(IsDoneUnviewed))]
+    [NotifyPropertyChangedFor(nameof(IsDoneViewed))]
+    private bool _isViewed = true;
 
     [ObservableProperty]
     private PermissionPromptItem? _pendingPermission;
@@ -257,12 +266,24 @@ public sealed partial class AgentViewModel : ObservableObject
     {
         AgentStatus.NeedsYou => "\u25cf",
         AgentStatus.Working => "\u25d0",
-        _ => "\u2713"
+        _ => IsViewed ? "\u25cb" : "\u2713"
     };
 
     public bool IsNeedsYou => Status == AgentStatus.NeedsYou;
     public bool IsWorking => Status == AgentStatus.Working;
     public bool IsDone => Status == AgentStatus.Done;
+    public bool IsDoneUnviewed => Status == AgentStatus.Done && !IsViewed;
+    public bool IsDoneViewed => Status == AgentStatus.Done && IsViewed;
+
+    public void MarkViewed()
+    {
+        if (Status == AgentStatus.Done && !IsViewed)
+        {
+            IsViewed = true;
+            Record.IsViewed = true;
+            _onChanged(this);
+        }
+    }
 
     public void LoadTranscriptFromDisk(string? projectsDirOverride = null)
     {
@@ -485,6 +506,7 @@ public sealed partial class AgentViewModel : ObservableObject
         ConversationUpdated?.Invoke();
 
         Status = AgentStatus.Working;
+        IsViewed = false;
         SyncRecord();
 
         try
@@ -528,6 +550,7 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         Status = AgentStatus.Working;
+        IsViewed = false;
         SyncRecord();
 
         if (_process is not null && _process.IsRunning)
@@ -833,6 +856,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     ErrorMessage = null;
                     Status = AgentStatus.Done;
+                    IsViewed = IsSelected;
                 }
 
                 SyncRecord();
@@ -848,6 +872,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (toolEv.Entry.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
                     Status = AgentStatus.Working;
+                    IsViewed = false;
                     SyncRecord();
                 }
 
@@ -932,6 +957,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (textEv.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
                     Status = AgentStatus.Working;
+                    IsViewed = false;
                     SyncRecord();
                 }
 
@@ -1340,6 +1366,7 @@ public sealed partial class AgentViewModel : ObservableObject
     {
         Record.SessionId = SessionId;
         Record.Status = Status;
+        Record.IsViewed = IsViewed;
         Record.UpdatedAtUtc = DateTimeOffset.UtcNow;
         _onChanged(this);
     }

@@ -517,4 +517,94 @@ public sealed class TasksAndContextTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task AgentTracksViewedVsUnviewedDoneStateAndPersistsIt()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-view-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var workDir = Path.Combine(root, "repo");
+        var archiveDir = Path.Combine(root, "archive");
+        var metaPath = Path.Combine(root, "sessions-meta.json");
+        var cachePath = Path.Combine(root, "cache.json");
+        var agentsPath = Path.Combine(root, "agents.json");
+        var configPath = Path.Combine(root, "config.json");
+
+        Directory.CreateDirectory(workDir);
+        Directory.CreateDirectory(Path.Combine(claudeRoot, "projects"));
+
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var store = new AgentStore(agentsPath, configPath);
+            store.SaveAgents(
+            [
+                new AgentRecord { Id = "a1", Name = "agent-one", WorkingDirectory = workDir, Status = AgentStatus.Done, IsViewed = true, UpdatedAtUtc = now },
+                new AgentRecord { Id = "a2", Name = "agent-two", WorkingDirectory = workDir, Status = AgentStatus.Done, IsViewed = true, UpdatedAtUtc = now.AddMinutes(-1) }
+            ]);
+
+            var catalog = new ClaudeSessionCatalog(claudeRoot, archiveDir, metaPath, cachePath);
+            var vm = new MainViewModel(store, catalog);
+
+            var a1 = vm.DoneAgents.First(a => a.Id == "a1");
+            var a2 = vm.DoneAgents.First(a => a.Id == "a2");
+
+            vm.SelectAgent(a1);
+            Assert.True(a1.IsSelected);
+            Assert.False(a2.IsSelected);
+
+            a2.ApplyStreamEventForTesting(new ToolUseEvent("u_bg", new ToolCallEntry
+            {
+                ToolUseId = "tu_bg",
+                ToolName = "Bash",
+                Category = ToolCategory.Command,
+                Target = "echo hi"
+            }, DateTimeOffset.UtcNow));
+            Assert.False(a2.IsViewed);
+
+            a2.ApplyStreamEventForTesting(new TurnResultEvent("s2", false, "success", "end_turn", null));
+            Assert.Equal(AgentStatus.Done, a2.Status);
+            Assert.False(a2.IsViewed);
+            Assert.True(a2.IsDoneUnviewed);
+            Assert.False(a2.IsDoneViewed);
+            Assert.Equal("\u2713", a2.StatusSymbol);
+
+            var updatedBeforeView = a2.Record.UpdatedAtUtc;
+
+            a2.Record.UpdatedAtUtc = now.AddMinutes(-1);
+            await vm.ShutdownAllAsync();
+            var a2ReloadUnviewed = store.LoadAgents().First(r => r.Id == "a2");
+            Assert.False(a2ReloadUnviewed.IsViewed);
+
+            var freshVm = new MainViewModel(store, catalog);
+            var freshA2 = freshVm.DoneAgents.First(a => a.Id == "a2");
+            Assert.False(freshA2.IsViewed);
+            Assert.Equal("\u2713", freshA2.StatusSymbol);
+            await freshVm.ShutdownAllAsync();
+
+            a2.Record.UpdatedAtUtc = updatedBeforeView;
+            vm.SelectAgent(a2);
+            Assert.True(a2.IsViewed);
+            Assert.True(a2.IsDoneViewed);
+            Assert.False(a2.IsDoneUnviewed);
+            Assert.Equal("\u25cb", a2.StatusSymbol);
+            Assert.Equal(updatedBeforeView, a2.Record.UpdatedAtUtc);
+
+            a2.ApplyStreamEventForTesting(new ToolUseEvent("u_sel", new ToolCallEntry
+            {
+                ToolUseId = "tu_sel",
+                ToolName = "Bash",
+                Category = ToolCategory.Command,
+                Target = "echo sel"
+            }, DateTimeOffset.UtcNow));
+            a2.ApplyStreamEventForTesting(new TurnResultEvent("s2", false, "success", "end_turn", null));
+            Assert.True(a2.IsViewed);
+            Assert.Equal("\u25cb", a2.StatusSymbol);
+        }
+        finally
+        {
+            await Task.Delay(50);
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }
