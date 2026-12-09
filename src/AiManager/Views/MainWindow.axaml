@@ -10,7 +10,8 @@
         Width="1160"
         Height="760"
         MinWidth="760"
-        MinHeight="500">
+        MinHeight="500"
+        WindowState="Maximized">
 
   <Window.Resources>
     <DataTemplate x:Key="SidebarForkTemplate" x:DataType="vm:AgentViewModel">
