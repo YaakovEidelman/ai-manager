@@ -455,6 +455,12 @@ public sealed partial class MainWindow : Window
                 return true;
             }
 
+            if (vm.SessionsManager.HasCheckedSessions)
+            {
+                vm.SessionsManager.ClearChecked();
+                return true;
+            }
+
             vm.CloseSessionsManager();
             return true;
         }
@@ -593,6 +599,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (ctrl && e.Key == Key.A &&
+            !SessionsSearchInput.IsFocused &&
+            !SessionEditNameInput.IsFocused &&
+            !SessionEditDescriptionInput.IsFocused)
+        {
+            sm.ToggleSelectAllFiltered();
+            e.Handled = true;
+            return;
+        }
+
         var isEditingMeta = SessionEditNameInput.IsFocused || SessionEditDescriptionInput.IsFocused;
         if (isEditingMeta)
         {
@@ -651,6 +667,28 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        if (shift && e.Key == Key.Up)
+        {
+            sm.MoveSelectionAndToggle(-1);
+            if (sm.SelectedSession is not null)
+            {
+                SessionsList.ScrollIntoView(sm.SelectedSession);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (shift && e.Key == Key.Down)
+        {
+            sm.MoveSelectionAndToggle(1);
+            if (sm.SelectedSession is not null)
+            {
+                SessionsList.ScrollIntoView(sm.SelectedSession);
+            }
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Up)
         {
             sm.MoveSelection(-1);
@@ -691,6 +729,11 @@ public sealed partial class MainWindow : Window
         {
             switch (e.Key)
             {
+                case Key.Space:
+                case Key.X:
+                    sm.ToggleCheckedSelected();
+                    e.Handled = true;
+                    break;
                 case Key.OemQuestion:
                 case Key.Divide:
                     SessionsSearchInput.Focus();
@@ -1041,12 +1084,43 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void SessionCheck_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is Border { DataContext: SessionItemViewModel item } && ViewModel is not null)
+        {
+            var extendRange = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            ViewModel.SessionsManager.ToggleChecked(item, extendRange);
+            e.Handled = true;
+        }
+    }
+
     private void SessionsList_DoubleTapped(object? sender, TappedEventArgs e)
     {
+        if (IsInsideCheckHit(e.Source as Visual))
+        {
+            return;
+        }
+
         if (ViewModel?.SessionsManager.SelectedSession is not null)
         {
             _ = ViewModel.SessionsManager.OpenSelectedAsync();
         }
+    }
+
+    private static bool IsInsideCheckHit(Visual? source)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (current is Border { Name: "SessionCheckHit" })
+            {
+                return true;
+            }
+
+            current = current.GetVisualParent();
+        }
+
+        return false;
     }
 
     private void ModalCard_PointerPressed(object? sender, PointerPressedEventArgs e)

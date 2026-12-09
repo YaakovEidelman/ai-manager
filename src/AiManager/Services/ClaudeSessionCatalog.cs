@@ -345,6 +345,61 @@ public sealed class ClaudeSessionCatalog
 
     public DeleteSessionResult DeleteSession(DiscoveredSession session)
     {
+        return DeleteSessions([session])[0];
+    }
+
+    public List<DeleteSessionResult> DeleteSessions(IReadOnlyList<DiscoveredSession> sessions)
+    {
+        var results = new List<DeleteSessionResult>(sessions.Count);
+        if (sessions.Count == 0)
+        {
+            return results;
+        }
+
+        foreach (var session in sessions)
+        {
+            var deleted = DeleteSessionFiles(session);
+            results.Add(new DeleteSessionResult(deleted, session.BridgeSessionId));
+        }
+
+        lock (_ioLock)
+        {
+            var metaById = LoadMetadataMap();
+            var metaChanged = false;
+            foreach (var session in sessions)
+            {
+                if (metaById.Remove(session.SessionId))
+                {
+                    metaChanged = true;
+                }
+            }
+
+            if (metaChanged)
+            {
+                SaveJsonAtomic(_metaFilePath, metaById.Values.ToList());
+            }
+
+            var cacheByPath = LoadCacheMap();
+            var cacheChanged = false;
+            foreach (var session in sessions)
+            {
+                if (cacheByPath.Remove(session.FilePath))
+                {
+                    cacheChanged = true;
+                }
+            }
+
+            if (cacheChanged)
+            {
+                SaveJsonAtomic(_cacheFilePath, cacheByPath.Values.ToList());
+            }
+        }
+
+        return results;
+    }
+
+    private bool DeleteSessionFiles(DiscoveredSession session)
+    {
         var deleted = false;
         if (File.Exists(session.FilePath))
         {
@@ -386,22 +441,7 @@ public sealed class ClaudeSessionCatalog
             File.Delete(debugFile);
         }
 
-        lock (_ioLock)
-        {
-            var metaById = LoadMetadataMap();
-            if (metaById.Remove(session.SessionId))
-            {
-                SaveJsonAtomic(_metaFilePath, metaById.Values.ToList());
-            }
-
-            var cacheByPath = LoadCacheMap();
-            if (cacheByPath.Remove(session.FilePath))
-            {
-                SaveJsonAtomic(_cacheFilePath, cacheByPath.Values.ToList());
-            }
-        }
-
-        return new DeleteSessionResult(deleted, session.BridgeSessionId);
+        return deleted;
     }
 
     public DiscoveredSession? FindSessionById(string sessionId, string? workingDirectory = null)

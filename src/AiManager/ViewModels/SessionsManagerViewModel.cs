@@ -14,6 +14,7 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
     private readonly Func<SessionItemViewModel, Task> _onOpenSession;
     private List<SessionItemViewModel> _allSessions = [];
     private CancellationTokenSource? _scanCts;
+    private int _lastToggledIndex = -1;
 
     public SessionsManagerViewModel(
         ClaudeSessionCatalog catalog,
@@ -63,7 +64,43 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
     public bool IsFilterAll => FilterMode == "All";
     public bool IsFilterActive => FilterMode == "Active";
     public bool IsFilterArchived => FilterMode == "Archived";
-    public string ArchiveActionLabel => SelectedSession?.IsArchived == true ? "[a] unarchive" : "[a] archive";
+    public int CheckedCount => FilteredSessions.Count(s => s.IsChecked);
+    public bool HasCheckedSessions => CheckedCount > 0;
+    public bool AreAllFilteredChecked => FilteredSessions.Count > 0 && CheckedCount == FilteredSessions.Count;
+    public string CheckedSummary => CheckedCount == 1 ? "1 selected" : $"{CheckedCount} selected";
+    public string SelectAllLabel => AreAllFilteredChecked ? "[ctrl+a] none" : "[ctrl+a] all";
+    public string DeleteActionLabel => CheckedCount > 0 ? $"[del] delete ({CheckedCount})" : "[del] delete";
+
+    public string ArchiveActionLabel
+    {
+        get
+        {
+            if (CheckedCount > 0)
+            {
+                var allArchived = FilteredSessions.Where(s => s.IsChecked).All(s => s.IsArchived);
+                return allArchived ? $"[a] unarchive ({CheckedCount})" : $"[a] archive ({CheckedCount})";
+            }
+
+            return SelectedSession?.IsArchived == true ? "[a] unarchive" : "[a] archive";
+        }
+    }
+
+    public string DeleteConfirmPrompt
+    {
+        get
+        {
+            var targets = GetActionTargets();
+            if (targets.Count <= 1)
+            {
+                return "permanently delete local session files?";
+            }
+
+            var remoteCount = targets.Count(t => t.HasRemoteCopy);
+            return remoteCount > 0
+                ? $"permanently delete {targets.Count} local sessions? ({remoteCount} have remote copies that cannot be deleted via local CLI)"
+                : $"permanently delete {targets.Count} local sessions?";
+        }
+    }
 
     partial void OnSearchQueryChanged(string value)
     {
@@ -114,6 +151,8 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
                 .ToList();
 
             ApplyFilter(prevId);
+            _lastToggledIndex = -1;
+            NotifyCheckedChanged();
         }
         catch (OperationCanceledException)
         {
@@ -177,42 +216,172 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
     [RelayCommand]
     public async Task ToggleArchiveSelectedAsync()
     {
-        var item = SelectedSession;
-        if (item is null)
+        var targets = GetActionTargets();
+        if (targets.Count == 0)
         {
             return;
         }
 
         IsConfirmingDelete = false;
-        if (!item.IsArchived)
+
+        if (targets.Count == 1)
         {
-            await _beforeRemoveOrArchiveSession(item.SessionId);
-            var archived = _catalog.ArchiveSession(item.Session);
-            item.UpdateSession(archived);
-            item.IsOpenInSidebar = false;
-            StatusMessage = "archived locally";
+            var item = targets[0];
+            if (!item.IsArchived)
+            {
+                await _beforeRemoveOrArchiveSession(item.SessionId);
+                var archived = _catalog.ArchiveSession(item.Session);
+                item.UpdateSession(archived);
+                item.IsOpenInSidebar = false;
+                StatusMessage = "archived locally";
+            }
+            else
+            {
+                var unarchived = _catalog.UnarchiveSession(item.Session);
+                item.UpdateSession(unarchived);
+                StatusMessage = "restored to active";
+            }
+
+            item.IsChecked = false;
+            ApplyFilter(item.SessionId);
+            NotifyCheckedChanged();
+            return;
+        }
+
+        var allArchived = targets.All(t => t.IsArchived);
+        if (allArchived)
+        {
+            foreach (var item in targets)
+            {
+                var unarchived = _catalog.UnarchiveSession(item.Session);
+                item.UpdateSession(unarchived);
+                item.IsChecked = false;
+            }
+
+            StatusMessage = $"restored {targets.Count} sessions to active";
         }
         else
         {
-            var unarchived = _catalog.UnarchiveSession(item.Session);
-            item.UpdateSession(unarchived);
-            StatusMessage = "restored to active";
+            var archivedCount = 0;
+            foreach (var item in targets)
+            {
+                if (!item.IsArchived)
+                {
+                    await _beforeRemoveOrArchiveSession(item.SessionId);
+                    var archived = _catalog.ArchiveSession(item.Session);
+                    item.UpdateSession(archived);
+                    item.IsOpenInSidebar = false;
+                    archivedCount++;
+                }
+
+                item.IsChecked = false;
+            }
+
+            StatusMessage = $"archived {archivedCount} sessions locally";
         }
 
-        OnPropertyChanged(nameof(ArchiveActionLabel));
-        ApplyFilter(item.SessionId);
+        ApplyFilter(SelectedSession?.SessionId);
+        NotifyCheckedChanged();
+    }
+
+    public void ToggleChecked(SessionItemViewModel item, bool extendRange = false)
+    {
+        var idx = FilteredSessions.IndexOf(item);
+        if (idx < 0)
+        {
+            return;
+        }
+
+        IsConfirmingDelete = false;
+
+        if (extendRange && _lastToggledIndex >= 0 && _lastToggledIndex < FilteredSessions.Count)
+        {
+            var targetState = !item.IsChecked;
+            var start = Math.Min(_lastToggledIndex, idx);
+            var end = Math.Max(_lastToggledIndex, idx);
+            for (var i = start; i <= end; i++)
+            {
+                FilteredSessions[i].IsChecked = targetState;
+            }
+        }
+        else
+        {
+            item.IsChecked = !item.IsChecked;
+        }
+
+        _lastToggledIndex = idx;
+        NotifyCheckedChanged();
+    }
+
+    public void ToggleCheckedSelected()
+    {
+        if (SelectedSession is not null)
+        {
+            ToggleChecked(SelectedSession, extendRange: false);
+        }
+    }
+
+    public void MoveSelectionAndToggle(int delta)
+    {
+        if (FilteredSessions.Count == 0)
+        {
+            return;
+        }
+
+        if (SelectedSession is not null && !SelectedSession.IsChecked)
+        {
+            SelectedSession.IsChecked = true;
+        }
+
+        MoveSelection(delta);
+
+        if (SelectedSession is not null)
+        {
+            SelectedSession.IsChecked = true;
+            _lastToggledIndex = FilteredSessions.IndexOf(SelectedSession);
+        }
+
+        NotifyCheckedChanged();
+    }
+
+    [RelayCommand]
+    public void ToggleSelectAllFiltered()
+    {
+        IsConfirmingDelete = false;
+        var nextState = !AreAllFilteredChecked;
+        foreach (var item in FilteredSessions)
+        {
+            item.IsChecked = nextState;
+        }
+
+        _lastToggledIndex = -1;
+        NotifyCheckedChanged();
+    }
+
+    [RelayCommand]
+    public void ClearChecked()
+    {
+        IsConfirmingDelete = false;
+        foreach (var item in _allSessions)
+        {
+            item.IsChecked = false;
+        }
+
+        _lastToggledIndex = -1;
+        NotifyCheckedChanged();
     }
 
     [RelayCommand]
     public void RequestDeleteSelected()
     {
-        if (SelectedSession is null)
+        if (GetActionTargets().Count == 0)
         {
             return;
         }
 
         IsConfirmingDelete = true;
         StatusMessage = null;
+        OnPropertyChanged(nameof(DeleteConfirmPrompt));
     }
 
     [RelayCommand]
@@ -224,29 +393,54 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
     [RelayCommand]
     public async Task ConfirmDeleteSelectedAsync()
     {
-        var item = SelectedSession;
-        if (item is null)
+        var targets = GetActionTargets();
+        if (targets.Count == 0)
         {
             return;
         }
 
         IsConfirmingDelete = false;
-        var currentIndex = FilteredSessions.IndexOf(item);
-        await _beforeRemoveOrArchiveSession(item.SessionId);
-        var result = _catalog.DeleteSession(item.Session);
+        var firstIndex = FilteredSessions.IndexOf(targets[0]);
 
-        _allSessions.Remove(item);
+        foreach (var target in targets)
+        {
+            await _beforeRemoveOrArchiveSession(target.SessionId);
+        }
+
+        var sessionsToDelete = targets.Select(t => t.Session).ToList();
+        var results = await Task.Run(() => _catalog.DeleteSessions(sessionsToDelete));
+
+        foreach (var target in targets)
+        {
+            target.IsChecked = false;
+            _allSessions.Remove(target);
+        }
+
+        _lastToggledIndex = -1;
         ApplyFilter();
 
         if (FilteredSessions.Count > 0)
         {
-            var nextIdx = Math.Clamp(currentIndex, 0, FilteredSessions.Count - 1);
+            var nextIdx = Math.Clamp(firstIndex, 0, FilteredSessions.Count - 1);
             SelectedSession = FilteredSessions[nextIdx];
         }
 
-        StatusMessage = !string.IsNullOrWhiteSpace(result.RemoteBridgeSessionId)
-            ? $"deleted locally (remote copy {result.RemoteBridgeSessionId} cannot be deleted from local CLI)"
-            : "deleted locally";
+        NotifyCheckedChanged();
+
+        if (targets.Count == 1)
+        {
+            var remoteId = results.FirstOrDefault()?.RemoteBridgeSessionId;
+            StatusMessage = !string.IsNullOrWhiteSpace(remoteId)
+                ? $"deleted locally (remote copy {remoteId} cannot be deleted from local CLI)"
+                : "deleted locally";
+        }
+        else
+        {
+            var remoteCount = results.Count(r => !string.IsNullOrWhiteSpace(r.RemoteBridgeSessionId));
+            StatusMessage = remoteCount > 0
+                ? $"deleted {targets.Count} sessions locally ({remoteCount} had remote copies)"
+                : $"deleted {targets.Count} sessions locally";
+        }
     }
 
     public void MoveSelection(int delta)
@@ -292,6 +486,15 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
                 || s.SessionId.Contains(q, StringComparison.OrdinalIgnoreCase);
         }).ToList();
 
+        var matchSet = new HashSet<SessionItemViewModel>(matches);
+        foreach (var session in _allSessions)
+        {
+            if (session.IsChecked && !matchSet.Contains(session))
+            {
+                session.IsChecked = false;
+            }
+        }
+
         FilteredSessions.Clear();
         foreach (var match in matches)
         {
@@ -311,5 +514,31 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
         {
             SelectedSession = FilteredSessions.FirstOrDefault();
         }
+
+        _lastToggledIndex = -1;
+        NotifyCheckedChanged();
+    }
+
+    private List<SessionItemViewModel> GetActionTargets()
+    {
+        var checkedItems = FilteredSessions.Where(s => s.IsChecked).ToList();
+        if (checkedItems.Count > 0)
+        {
+            return checkedItems;
+        }
+
+        return SelectedSession is not null ? [SelectedSession] : [];
+    }
+
+    private void NotifyCheckedChanged()
+    {
+        OnPropertyChanged(nameof(CheckedCount));
+        OnPropertyChanged(nameof(HasCheckedSessions));
+        OnPropertyChanged(nameof(AreAllFilteredChecked));
+        OnPropertyChanged(nameof(CheckedSummary));
+        OnPropertyChanged(nameof(SelectAllLabel));
+        OnPropertyChanged(nameof(DeleteActionLabel));
+        OnPropertyChanged(nameof(DeleteConfirmPrompt));
+        OnPropertyChanged(nameof(ArchiveActionLabel));
     }
 }

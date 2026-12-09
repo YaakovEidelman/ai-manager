@@ -18,6 +18,9 @@ public sealed partial class SessionItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasStatusBadge))]
     private bool _isOpenInSidebar;
 
+    [ObservableProperty]
+    private bool _isChecked;
+
     public string SessionId => Session.SessionId;
     public string WorkingDirectory => Session.WorkingDirectory ?? Session.ProjectFolderName;
     public string FolderShortName => GetFolderShortName(WorkingDirectory);

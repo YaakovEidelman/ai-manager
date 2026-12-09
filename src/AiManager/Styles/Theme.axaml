@@ -525,4 +525,43 @@
   <Style Selector="Border.context-bar-fill.high">
     <Setter Property="Background" Value="{StaticResource AccentNeedsYou}" />
   </Style>
+
+  <Style Selector="Border.bulk-action-bar">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="20,10" />
+  </Style>
+
+  <Style Selector="Border.session-check">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="4,4,10,4" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+  </Style>
+
+  <Style Selector="Border.check-box">
+    <Setter Property="Width" Value="15" />
+    <Setter Property="Height" Value="15" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+  </Style>
+
+  <Style Selector="Border.session-check:pointerover Border.check-box">
+    <Setter Property="BorderBrush" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Border.check-box.checked">
+    <Setter Property="Background" Value="{StaticResource TextPrimary}" />
+    <Setter Property="BorderBrush" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="TextBlock.check-mark">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{StaticResource BgSurface}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
 </Styles>

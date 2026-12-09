@@ -641,55 +641,130 @@
         </Border>
 
         <Grid Grid.Row="1" ColumnDefinitions="*,380">
-          <ListBox Grid.Column="0"
-                   x:Name="SessionsList"
-                   Classes="minimal-list"
-                   Margin="16,12"
-                   ItemsSource="{Binding SessionsManager.FilteredSessions}"
-                   SelectedItem="{Binding SessionsManager.SelectedSession, Mode=TwoWay}"
-                   DoubleTapped="SessionsList_DoubleTapped">
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:SessionItemViewModel">
-                <Grid RowDefinitions="Auto,Auto,Auto" Margin="4,3">
-                  <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding DisplayTitle}"
-                               FontSize="{StaticResource FontSizeBase}"
+          <Grid Grid.Column="0" RowDefinitions="Auto,*">
+            <Border Grid.Row="0"
+                    Classes="bulk-action-bar"
+                    IsVisible="{Binding SessionsManager.HasCheckedSessions}">
+              <Grid>
+                <Grid ColumnDefinitions="*,Auto"
+                      IsVisible="{Binding !SessionsManager.IsConfirmingDelete}">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SessionsManager.CheckedSummary}"
+                               FontSize="{StaticResource FontSizeSm}"
                                FontWeight="Medium"
                                Foreground="{StaticResource TextPrimary}"
-                               TextTrimming="CharacterEllipsis" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0">
-                      <Border Classes="tag-pill-accent"
-                              IsVisible="{Binding HasStatusBadge}">
-                        <TextBlock Text="{Binding StatusBadge}"
-                                   FontSize="10.5"
-                                   Foreground="{StaticResource AccentNeedsYou}" />
-                      </Border>
-                      <Border Classes="tag-pill"
-                              IsVisible="{Binding HasRemoteCopy}">
-                        <TextBlock Text="remote"
-                                   FontSize="10.5"
-                                   Foreground="{StaticResource TextDim}" />
-                      </Border>
-                    </StackPanel>
-                  </Grid>
-                  <TextBlock Grid.Row="1"
-                             Text="{Binding PreviewText}"
-                             IsVisible="{Binding HasPreview}"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource TextDim}"
-                             TextTrimming="CharacterEllipsis"
-                             Margin="0,3,0,0" />
-                  <TextBlock Grid.Row="2"
-                             Text="{Binding MetaLine}"
-                             FontSize="11"
-                             Foreground="{StaticResource TextMuted}"
-                             TextTrimming="CharacterEllipsis"
-                             Margin="0,4,0,0" />
+                               VerticalAlignment="Center" />
+                    <Button Classes="flat-action"
+                            Command="{Binding SessionsManager.ToggleSelectAllFilteredCommand}">
+                      <TextBlock Text="{Binding SessionsManager.SelectAllLabel}"
+                                 Foreground="{StaticResource TextDim}" />
+                    </Button>
+                    <Button Classes="flat-action"
+                            Command="{Binding SessionsManager.ClearCheckedCommand}">
+                      <TextBlock Text="[esc] clear"
+                                 Foreground="{StaticResource TextMuted}" />
+                    </Button>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Classes="flat-action"
+                            Command="{Binding SessionsManager.ToggleArchiveSelectedCommand}">
+                      <TextBlock Text="{Binding SessionsManager.ArchiveActionLabel}"
+                                 Foreground="{StaticResource TextDim}" />
+                    </Button>
+                    <Button Classes="danger-action"
+                            Command="{Binding SessionsManager.RequestDeleteSelectedCommand}">
+                      <TextBlock Text="{Binding SessionsManager.DeleteActionLabel}"
+                                 Foreground="{StaticResource AccentNeedsYou}" />
+                    </Button>
+                  </StackPanel>
                 </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
+
+                <Grid ColumnDefinitions="*,Auto"
+                      IsVisible="{Binding SessionsManager.IsConfirmingDelete}">
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding SessionsManager.DeleteConfirmPrompt}"
+                             FontSize="{StaticResource FontSizeSm}"
+                             Foreground="{StaticResource TextPrimary}"
+                             VerticalAlignment="Center"
+                             TextWrapping="Wrap"
+                             Margin="0,0,12,0" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Classes="danger-action"
+                            Command="{Binding SessionsManager.ConfirmDeleteSelectedCommand}">
+                      <TextBlock Text="[y] delete" Foreground="{StaticResource AccentNeedsYou}" />
+                    </Button>
+                    <Button Classes="flat-action"
+                            Command="{Binding SessionsManager.CancelDeleteCommand}">
+                      <TextBlock Text="[n] cancel" Foreground="{StaticResource TextDim}" />
+                    </Button>
+                  </StackPanel>
+                </Grid>
+              </Grid>
+            </Border>
+
+            <ListBox Grid.Row="1"
+                     x:Name="SessionsList"
+                     Classes="minimal-list"
+                     Margin="16,12"
+                     ItemsSource="{Binding SessionsManager.FilteredSessions}"
+                     SelectedItem="{Binding SessionsManager.SelectedSession, Mode=TwoWay}"
+                     DoubleTapped="SessionsList_DoubleTapped">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:SessionItemViewModel">
+                  <Grid ColumnDefinitions="Auto,*" Margin="4,3">
+                    <Border Grid.Column="0"
+                            x:Name="SessionCheckHit"
+                            Classes="session-check"
+                            PointerPressed="SessionCheck_PointerPressed">
+                      <Border Classes="check-box"
+                              Classes.checked="{Binding IsChecked}">
+                        <TextBlock Classes="check-mark"
+                                   Text="&#10003;"
+                                   IsVisible="{Binding IsChecked}" />
+                      </Border>
+                    </Border>
+                    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto">
+                      <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding DisplayTitle}"
+                                   FontSize="{StaticResource FontSizeBase}"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextPrimary}"
+                                   TextTrimming="CharacterEllipsis" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0">
+                          <Border Classes="tag-pill-accent"
+                                  IsVisible="{Binding HasStatusBadge}">
+                            <TextBlock Text="{Binding StatusBadge}"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource AccentNeedsYou}" />
+                          </Border>
+                          <Border Classes="tag-pill"
+                                  IsVisible="{Binding HasRemoteCopy}">
+                            <TextBlock Text="remote"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TextDim}" />
+                          </Border>
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Grid.Row="1"
+                                 Text="{Binding PreviewText}"
+                                 IsVisible="{Binding HasPreview}"
+                                 FontSize="{StaticResource FontSizeSm}"
+                                 Foreground="{StaticResource TextDim}"
+                                 TextTrimming="CharacterEllipsis"
+                                 Margin="0,3,0,0" />
+                      <TextBlock Grid.Row="2"
+                                 Text="{Binding MetaLine}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextTrimming="CharacterEllipsis"
+                                 Margin="0,4,0,0" />
+                    </Grid>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Grid>
 
           <Border Grid.Column="1" Classes="manager-detail">
             <Grid>
@@ -774,7 +849,7 @@
                     <Border Classes="confirm-bar"
                             IsVisible="{Binding SessionsManager.IsConfirmingDelete}">
                       <StackPanel Spacing="8">
-                        <TextBlock Text="permanently delete local session files?"
+                        <TextBlock Text="{Binding SessionsManager.DeleteConfirmPrompt}"
                                    FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource TextPrimary}"
                                    TextWrapping="Wrap" />
@@ -805,12 +880,13 @@
                     </Button>
                     <Button Classes="danger-action"
                             Command="{Binding SessionsManager.RequestDeleteSelectedCommand}">
-                      <TextBlock Text="[del] delete" Foreground="{StaticResource AccentNeedsYou}" />
+                      <TextBlock Text="{Binding SessionsManager.DeleteActionLabel}" Foreground="{StaticResource AccentNeedsYou}" />
                     </Button>
                   </StackPanel>
-                  <TextBlock Text="up/down navigate · / search · e edit · ctrl+s save"
+                  <TextBlock Text="up/down navigate · space select · ctrl+a all · del delete · / search · e edit"
                              FontSize="11"
-                             Foreground="{StaticResource TextMuted}" />
+                             Foreground="{StaticResource TextMuted}"
+                             TextWrapping="Wrap" />
                 </StackPanel>
               </Grid>
             </Grid>
