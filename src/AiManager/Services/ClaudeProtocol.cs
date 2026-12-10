@@ -13,6 +13,8 @@ public sealed record RemoteControlCapabilitiesEvent(bool Available, bool AutoEna
 public sealed record RemoteControlStateEvent(string RequestId, bool? IsConnected, string? State, string? SessionUrl, string? ErrorMessage = null) : ClaudeEvent;
 public sealed record InitControlResponseEvent(string RequestId, List<SlashCommandInfo> Commands) : ClaudeEvent;
 public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record LocalShellCommandEvent(string Uuid, string Command, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record LocalShellOutputEvent(string Uuid, string Output, bool IsError, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record SkillPromptEvent(string Uuid, string SkillName, string Content, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
@@ -25,7 +27,7 @@ public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, stri
 public sealed record BackgroundTaskSnapshot(string TaskId, string TaskType, string Description, DateTimeOffset? StartedAtUtc);
 public sealed record BackgroundTaskStartedEvent(string TaskId, string? ToolUseId, string TaskType, string Description, string? Command, string? OutputFile, DateTimeOffset StartedAtUtc) : ClaudeEvent;
 public sealed record BackgroundTasksChangedEvent(List<BackgroundTaskSnapshot> Tasks) : ClaudeEvent;
-public sealed record UsageUpdateEvent(int? InputTokens, int? CacheCreationTokens, int? CacheReadTokens, int? OutputTokens, int? ContextWindow, string? Model, double? TotalCostUsd) : ClaudeEvent;
+public sealed record UsageUpdateEvent(int? InputTokens, int? CacheCreationTokens, int? CacheReadTokens, int? OutputTokens, int? ContextWindow, string? Model, double? TotalCostUsd, string? ParentToolUseId = null) : ClaudeEvent;
 
 public static class ClaudeProtocol
 {
@@ -691,13 +693,13 @@ public static class ClaudeProtocol
         var timestamp = GetTimestamp(root);
         var model = GetString(msg, "model");
 
-        if (parentToolUseId is null && msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+        if (msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
         {
             var inputTokens = GetInt(usage, "input_tokens", 0);
             var cacheCreate = GetInt(usage, "cache_creation_input_tokens", 0);
             var cacheRead = GetInt(usage, "cache_read_input_tokens", 0);
             var outputTokens = GetInt(usage, "output_tokens", 0);
-            if (inputTokens > 0 || cacheCreate > 0 || cacheRead > 0 || outputTokens > 0)
+            if (inputTokens > 0 || cacheCreate > 0 || cacheRead > 0 || outputTokens > 0 || !string.IsNullOrWhiteSpace(model))
             {
                 events.Add(new UsageUpdateEvent(
                     inputTokens,
@@ -706,8 +708,21 @@ public static class ClaudeProtocol
                     outputTokens,
                     null,
                     model,
-                    null));
+                    null,
+                    parentToolUseId));
             }
+        }
+        else if (parentToolUseId is not null && !string.IsNullOrWhiteSpace(model))
+        {
+            events.Add(new UsageUpdateEvent(
+                null,
+                null,
+                null,
+                null,
+                null,
+                model,
+                null,
+                parentToolUseId));
         }
 
         var index = 0;
@@ -821,6 +836,12 @@ public static class ClaudeProtocol
             return;
         }
 
+        if (TryParseBashXml(eventUuid, text, parentToolUseId, timestamp, out var bashEv))
+        {
+            events.Add(bashEv!);
+            return;
+        }
+
         if (IsIgnoredUserText(text))
         {
             return;
@@ -844,8 +865,16 @@ public static class ClaudeProtocol
     {
         var category = ClassifyTool(toolName);
         var target = ExtractToolTarget(toolName, category, input);
+        string? subagentPrompt = null;
+        string? subagentType = null;
         var added = 0;
         var removed = 0;
+
+        if (category == ToolCategory.Subagent && input.ValueKind == JsonValueKind.Object)
+        {
+            subagentPrompt = GetString(input, "prompt");
+            subagentType = GetString(input, "subagent_type");
+        }
 
         if (category == ToolCategory.Edit && input.ValueKind == JsonValueKind.Object)
         {
@@ -869,6 +898,8 @@ public static class ClaudeProtocol
             ToolName = toolName,
             Category = category,
             Target = target,
+            SubagentPrompt = subagentPrompt,
+            SubagentType = subagentType,
             AddedLines = added,
             RemovedLines = removed
         };
@@ -1172,7 +1203,59 @@ public static class ClaudeProtocol
         var trimmed = text.Trim();
         return trimmed.StartsWith("<system-reminder>", StringComparison.Ordinal)
             || trimmed.StartsWith("<local-command-", StringComparison.Ordinal)
+            || trimmed.StartsWith("<command-name>", StringComparison.Ordinal)
             || trimmed.StartsWith("<task-notification>", StringComparison.Ordinal);
+    }
+
+    private static bool TryParseBashXml(
+        string eventUuid,
+        string? text,
+        string? parentToolUseId,
+        DateTimeOffset timestamp,
+        out ClaudeEvent? bashEvent)
+    {
+        bashEvent = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        if (trimmed.StartsWith("<bash-input>", StringComparison.Ordinal))
+        {
+            var cmd = ExtractXmlTagValue(trimmed, "bash-input")?.Trim();
+            if (!string.IsNullOrWhiteSpace(cmd))
+            {
+                bashEvent = new LocalShellCommandEvent(eventUuid, cmd, parentToolUseId, timestamp);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (trimmed.StartsWith("<bash-stdout>", StringComparison.Ordinal) ||
+            trimmed.StartsWith("<bash-stderr>", StringComparison.Ordinal))
+        {
+            var stdout = ExtractXmlTagValue(trimmed, "bash-stdout");
+            var stderr = ExtractXmlTagValue(trimmed, "bash-stderr");
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(stdout))
+            {
+                parts.Add(LocalShellRunner.StripAnsi(stdout).TrimEnd());
+            }
+
+            if (!string.IsNullOrWhiteSpace(stderr))
+            {
+                parts.Add(LocalShellRunner.StripAnsi(stderr).TrimEnd());
+            }
+
+            var combined = string.Join(Environment.NewLine, parts);
+            var isErr = !string.IsNullOrWhiteSpace(stderr);
+            bashEvent = new LocalShellOutputEvent(eventUuid, combined, isErr, parentToolUseId, timestamp);
+            return true;
+        }
+
+        return false;
     }
 
     private const string SkillBaseDirPrefix = "Base directory for this skill:";

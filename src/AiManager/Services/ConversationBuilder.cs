@@ -134,6 +134,64 @@ public sealed class ConversationBuilder
             case AskUserQuestionEvent questionEv:
                 items.Add(questionEv.Prompt);
                 break;
+
+            case LocalShellCommandEvent bashCmdEv:
+                if (!_seenUuids.Add(bashCmdEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && bashCmdEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                items.Add(new LocalShellCommandItem
+                {
+                    Command = bashCmdEv.Command,
+                    IsRunning = false,
+                    ExitCode = 0,
+                    IsExpanded = true,
+                    ParentToolUseId = bashCmdEv.ParentToolUseId,
+                    Timestamp = bashCmdEv.Timestamp
+                });
+                break;
+
+            case LocalShellOutputEvent bashOutEv:
+                if (!_seenUuids.Add(bashOutEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && bashOutEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                if (items.Count > 0 && items[^1] is LocalShellCommandItem lastShell)
+                {
+                    lastShell.Output = string.IsNullOrWhiteSpace(lastShell.Output)
+                        ? bashOutEv.Output
+                        : $"{lastShell.Output}\n{bashOutEv.Output}";
+                    if (bashOutEv.IsError)
+                    {
+                        lastShell.ExitCode = 1;
+                    }
+                }
+                else
+                {
+                    items.Add(new LocalShellCommandItem
+                    {
+                        Command = "shell",
+                        Output = bashOutEv.Output,
+                        IsRunning = false,
+                        ExitCode = bashOutEv.IsError ? 1 : 0,
+                        IsExpanded = true,
+                        ParentToolUseId = bashOutEv.ParentToolUseId,
+                        Timestamp = bashOutEv.Timestamp
+                    });
+                }
+                break;
         }
     }
 }

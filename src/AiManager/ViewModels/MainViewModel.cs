@@ -33,6 +33,7 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _claudePath;
     private Task _pendingSaveTask = Task.CompletedTask;
     private AgentViewModel? _editingAgent;
+    private bool _isSwappingDraft;
 
     public MainViewModel() : this(new AgentStore(), new ClaudeSessionCatalog())
     {
@@ -266,9 +267,22 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? OpenModelSwitcherRequested;
     public event Action? FocusGroupModalRequested;
     public event Action? FocusNotesRequested;
+    public event Action? FocusTerminalRequested;
 
     partial void OnInputTextChanged(string value)
     {
+        if (!_isSwappingDraft)
+        {
+            if (SelectedSubagent is not null)
+            {
+                SelectedSubagent.DraftInput = value;
+            }
+            else if (SelectedAgent is not null)
+            {
+                SelectedAgent.DraftInput = value;
+            }
+        }
+
         if (string.IsNullOrEmpty(value))
         {
             _inputCaretIndex = 0;
@@ -338,13 +352,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         RefreshProjectSkills(newValue?.WorkingDirectory);
-        _activeMentionSpan = null;
-        IsMentionPopupOpen = false;
-        if (!string.IsNullOrEmpty(InputText) && !IsSlashPopupOpen)
-        {
-            UpdateMentionPopup(InputText, _inputCaretIndex);
-        }
-
+        LoadActiveDraft();
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -372,7 +380,26 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedAgent.MarkViewed();
         }
 
+        LoadActiveDraft();
         ScrollToBottomRequested?.Invoke(true);
+    }
+
+    private void LoadActiveDraft()
+    {
+        var nextText = SelectedSubagent?.DraftInput ?? SelectedAgent?.DraftInput ?? string.Empty;
+        _isSwappingDraft = true;
+        try
+        {
+            InputText = nextText;
+            _inputCaretIndex = nextText.Length;
+            _activeMentionSpan = null;
+            IsSlashPopupOpen = false;
+            IsMentionPopupOpen = false;
+        }
+        finally
+        {
+            _isSwappingDraft = false;
+        }
     }
 
     public void SelectAgent(AgentViewModel agent)
@@ -789,6 +816,44 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    public void ToggleSelectedTerminal()
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        target.ToggleTerminal();
+        if (target.IsTerminalOpen)
+        {
+            FocusTerminalRequested?.Invoke();
+        }
+    }
+
+    public IReadOnlyDictionary<string, string>? GetMergedEnvironmentFor(AgentViewModel? agent)
+    {
+        var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return _config.Environment;
+        }
+
+        return EnvVarParser.Merge(_config.Environment, target.Record.Environment);
+    }
+
+    public void RestartSelectedTerminal(int cols, int rows)
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        target.RestartTerminal(_config.Environment, cols, rows);
+        FocusTerminalRequested?.Invoke();
+    }
+
     [RelayCommand]
     public Task SendInputAsync() => SendInputInternalAsync(false);
 
@@ -806,6 +871,32 @@ public sealed partial class MainViewModel : ObservableObject
         var text = InputText.Trim();
         if (string.IsNullOrEmpty(text))
         {
+            return;
+        }
+
+        if (text.StartsWith('!'))
+        {
+            var switchedFromSubagent = SelectedSubagent is not null;
+            if (SelectedSubagent is not null)
+            {
+                SelectedSubagent.DraftInput = string.Empty;
+                SelectedSubagent = null;
+                SelectedAgent = targetAgent;
+            }
+
+            if (!switchedFromSubagent)
+            {
+                InputText = string.Empty;
+            }
+
+            IsSlashPopupOpen = false;
+            IsMentionPopupOpen = false;
+            if (AgentViewModel.TryParseBangCommand(text, out var bangCommand))
+            {
+                _ = targetAgent.RunLocalShellCommandAsync(bangCommand, _config.Environment);
+                ScrollToBottomRequested?.Invoke(true);
+            }
+
             return;
         }
 
@@ -841,13 +932,19 @@ public sealed partial class MainViewModel : ObservableObject
             ? $"[Regarding subagent \"{SelectedSubagent.Name}\" ({SelectedSubagent.SubagentType})]: {text}"
             : text;
 
+        var sentFromSubagent = SelectedSubagent is not null;
         if (SelectedSubagent is not null)
         {
+            SelectedSubagent.DraftInput = string.Empty;
             SelectedSubagent = null;
             SelectedAgent = targetAgent;
         }
 
-        InputText = string.Empty;
+        if (!sentFromSubagent)
+        {
+            InputText = string.Empty;
+        }
+
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl, sendImmediately);
@@ -2023,6 +2120,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task ShutdownAllAsync()
     {
+        SaveAgents();
         await FlushSaveAsync();
         var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();
         await Task.WhenAll(tasks);
@@ -2082,6 +2180,7 @@ public sealed partial class MainViewModel : ObservableObject
                 Model = a.Record.Model,
                 GroupName = a.Record.GroupName,
                 Notes = a.Record.Notes,
+                DraftInput = a.Record.DraftInput,
                 Environment = a.Record.Environment is { Count: > 0 }
                     ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
                     : null,
@@ -2621,6 +2720,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }),
             new("Inspect Agent Prompt & Memory", string.Empty, "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
+            new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())

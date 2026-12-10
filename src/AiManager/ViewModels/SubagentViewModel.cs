@@ -38,6 +38,9 @@ public sealed partial class SubagentViewModel : ObservableObject
     public int SpawnDepth { get; set; }
     public string? TranscriptFilePath { get; set; }
     public bool IsBackground { get; set; }
+    public string? InitialPrompt { get; private set; }
+    public string DraftInput { get; set; } = string.Empty;
+    private DateTimeOffset _initialPromptTimestamp = DateTimeOffset.UtcNow;
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
@@ -70,6 +73,63 @@ public sealed partial class SubagentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusSymbol))]
     private bool _hasPendingQuestion;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingTokens))]
+    [NotifyPropertyChangedFor(nameof(ContextUsedPercent))]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingPercent))]
+    [NotifyPropertyChangedFor(nameof(IsContextHigh))]
+    [NotifyPropertyChangedFor(nameof(ContextBarWidth))]
+    [NotifyPropertyChangedFor(nameof(ContextShortText))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _contextUsedTokens;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingTokens))]
+    [NotifyPropertyChangedFor(nameof(ContextUsedPercent))]
+    [NotifyPropertyChangedFor(nameof(ContextRemainingPercent))]
+    [NotifyPropertyChangedFor(nameof(IsContextHigh))]
+    [NotifyPropertyChangedFor(nameof(ContextBarWidth))]
+    [NotifyPropertyChangedFor(nameof(ContextShortText))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _contextWindowTokens = 200_000;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShortModelLabel))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private string? _modelName;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LastTotalInputTokens))]
+    [NotifyPropertyChangedFor(nameof(LastUncachedTokens))]
+    [NotifyPropertyChangedFor(nameof(HasCacheStats))]
+    [NotifyPropertyChangedFor(nameof(CacheHitPercent))]
+    [NotifyPropertyChangedFor(nameof(IsCacheUncachedWarning))]
+    [NotifyPropertyChangedFor(nameof(CacheStatusText))]
+    [NotifyPropertyChangedFor(nameof(CacheTooltip))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _lastInputTokens;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LastTotalInputTokens))]
+    [NotifyPropertyChangedFor(nameof(LastUncachedTokens))]
+    [NotifyPropertyChangedFor(nameof(HasCacheStats))]
+    [NotifyPropertyChangedFor(nameof(CacheHitPercent))]
+    [NotifyPropertyChangedFor(nameof(IsCacheUncachedWarning))]
+    [NotifyPropertyChangedFor(nameof(CacheStatusText))]
+    [NotifyPropertyChangedFor(nameof(CacheTooltip))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _lastCacheCreationTokens;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LastTotalInputTokens))]
+    [NotifyPropertyChangedFor(nameof(HasCacheStats))]
+    [NotifyPropertyChangedFor(nameof(CacheHitPercent))]
+    [NotifyPropertyChangedFor(nameof(IsCacheUncachedWarning))]
+    [NotifyPropertyChangedFor(nameof(CacheStatusText))]
+    [NotifyPropertyChangedFor(nameof(CacheTooltip))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _lastCacheReadTokens;
+
     public string StatusSymbol => Status switch
     {
         AgentStatus.NeedsYou => HasPendingQuestion ? "?" : "\u25cf",
@@ -84,32 +144,184 @@ public sealed partial class SubagentViewModel : ObservableObject
     public string HeaderName => AgentViewModel.FormatHeaderName(Name);
     public string? HeaderNameTooltip => AgentViewModel.IsHeaderNameTruncated(Name) ? Name : null;
     public string HeaderSubtitle => $"{SubagentType} \u00b7 child of {Parent.Name}";
+    public string SubagentStatusBadge => $"subagent \u00b7 {SubagentType}";
+    public string ParentNameLabel => $"parent: {Parent.HeaderName}";
+    public string RoutingHint => $"messages here go to {Parent.HeaderName} about subagent \"{HeaderName}\"";
     public Thickness IndentMargin => new(SpawnDepth > 1 ? 10 : 0, 0, 0, 0);
 
+    public int ContextRemainingTokens => Math.Max(0, ContextWindowTokens - ContextUsedTokens);
+    public int ContextUsedPercent => ContextWindowTokens > 0
+        ? (int)Math.Clamp(Math.Round(ContextUsedTokens * 100.0 / ContextWindowTokens), 0, 100)
+        : 0;
+    public int ContextRemainingPercent => Math.Max(0, 100 - ContextUsedPercent);
+    public bool IsContextHigh => ContextUsedPercent >= 75;
+    public double ContextBarWidth => ContextWindowTokens > 0
+        ? Math.Clamp(ContextUsedTokens / (double)ContextWindowTokens, 0.0, 1.0) * 56.0
+        : 0.0;
+    public string ContextShortText =>
+        $"{AgentViewModel.FormatTokens(ContextUsedTokens)} / {AgentViewModel.FormatTokens(ContextWindowTokens)} \u00b7 {AgentViewModel.FormatTokens(ContextRemainingTokens)} left ({ContextRemainingPercent}%)";
+    public string ShortModelLabel => AgentViewModel.FormatShortModel(ModelName ?? Parent.ModelName);
+    public int LastTotalInputTokens => LastInputTokens + LastCacheCreationTokens + LastCacheReadTokens;
+    public int LastUncachedTokens => LastInputTokens + LastCacheCreationTokens;
+    public bool HasCacheStats => LastTotalInputTokens > 0;
+    public int CacheHitPercent => LastTotalInputTokens > 0
+        ? (int)Math.Clamp(Math.Round(LastCacheReadTokens * 100.0 / LastTotalInputTokens), 0, 100)
+        : 0;
+    public bool IsCacheUncachedWarning => HasCacheStats &&
+        (LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastUncachedTokens >= 2_000);
+    public string CacheStatusText => !HasCacheStats
+        ? string.Empty
+        : IsCacheUncachedWarning
+            ? $"{AgentViewModel.FormatTokens(LastUncachedTokens)} uncached"
+            : $"{CacheHitPercent}% cached";
+    public string CacheTooltip
+    {
+        get
+        {
+            if (!HasCacheStats)
+            {
+                return string.Empty;
+            }
+
+            return string.Join(Environment.NewLine, new[]
+            {
+                $"cache read: {LastCacheReadTokens:N0} ({CacheHitPercent}%)",
+                $"cache write: {LastCacheCreationTokens:N0}",
+                $"uncached input: {LastInputTokens:N0}",
+                $"total uncached: {LastUncachedTokens:N0}"
+            });
+        }
+    }
+    public string ContextTooltip
+    {
+        get
+        {
+            var effectiveModel = ModelName ?? Parent.ModelName;
+            var lines = new List<string>
+            {
+                $"used: {ContextUsedTokens:N0} tokens ({ContextUsedPercent}%)",
+                $"left: {ContextRemainingTokens:N0} tokens ({ContextRemainingPercent}%)",
+                $"window: {ContextWindowTokens:N0} tokens"
+            };
+            if (HasCacheStats)
+            {
+                lines.Add($"cache read: {LastCacheReadTokens:N0} ({CacheHitPercent}%)");
+                lines.Add($"uncached: {LastUncachedTokens:N0} (write {LastCacheCreationTokens:N0}, input {LastInputTokens:N0})");
+            }
+
+            if (!string.IsNullOrWhiteSpace(effectiveModel))
+            {
+                lines.Add($"model: {effectiveModel}");
+            }
+
+            return string.Join(Environment.NewLine, lines);
+        }
+    }
+
     public event Action<SubagentViewModel>? ConversationUpdated;
+
+    public void SetInitialPrompt(string? prompt, DateTimeOffset timestamp)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            return;
+        }
+
+        var trimmed = prompt.Trim();
+        InitialPrompt = trimmed;
+        _initialPromptTimestamp = timestamp;
+
+        if (Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), trimmed, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        Items.Insert(0, new UserMessageItem
+        {
+            Text = trimmed,
+            ParentToolUseId = ToolUseId,
+            Timestamp = timestamp
+        });
+        ConversationUpdated?.Invoke(this);
+    }
 
     public void ApplyEvent(ClaudeEvent ev)
     {
         _transcriptLoaded = true;
+        if (ev is UserTextEvent userEv &&
+            Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), userEv.Text.Trim(), StringComparison.Ordinal)))
+        {
+            return;
+        }
+
         _builder.Apply(Items, ev);
         ConversationUpdated?.Invoke(this);
     }
 
+    public void ApplyUsageUpdate(UsageUpdateEvent u)
+    {
+        if (!string.IsNullOrWhiteSpace(u.Model))
+        {
+            ModelName = u.Model;
+            if (!u.ContextWindow.HasValue)
+            {
+                ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(u.Model);
+            }
+        }
+
+        if (u.ContextWindow is > 0)
+        {
+            ContextWindowTokens = u.ContextWindow.Value;
+        }
+
+        if (u.InputTokens.HasValue || u.CacheCreationTokens.HasValue || u.CacheReadTokens.HasValue)
+        {
+            LastInputTokens = u.InputTokens ?? 0;
+            LastCacheCreationTokens = u.CacheCreationTokens ?? 0;
+            LastCacheReadTokens = u.CacheReadTokens ?? 0;
+            ContextUsedTokens = LastInputTokens
+                + LastCacheCreationTokens
+                + LastCacheReadTokens
+                + (u.OutputTokens ?? 0);
+        }
+    }
+
     public void EnsureTranscriptLoaded()
     {
-        if (_transcriptLoaded || Items.Count > 0)
+        if (_transcriptLoaded)
         {
-            _transcriptLoaded = true;
             return;
         }
 
         if (string.IsNullOrWhiteSpace(TranscriptFilePath) || !File.Exists(TranscriptFilePath))
         {
+            if (Items.Count > 0)
+            {
+                _transcriptLoaded = true;
+            }
+
             return;
         }
 
         _transcriptLoaded = true;
-        TranscriptLoader.LoadFromFile(TranscriptFilePath, Items, _builder);
+        TranscriptLoader.LoadFromFile(TranscriptFilePath, Items, _builder, ev =>
+        {
+            if (ev is UsageUpdateEvent usageEv)
+            {
+                ApplyUsageUpdate(usageEv);
+            }
+        });
+        if (!string.IsNullOrWhiteSpace(InitialPrompt) &&
+            !Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), InitialPrompt, StringComparison.Ordinal)))
+        {
+            Items.Insert(0, new UserMessageItem
+            {
+                Text = InitialPrompt,
+                ParentToolUseId = ToolUseId,
+                Timestamp = _initialPromptTimestamp
+            });
+        }
+
         ConversationUpdated?.Invoke(this);
     }
 
@@ -135,13 +347,9 @@ public sealed partial class SubagentViewModel : ObservableObject
     private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UserMessageDots.Clear();
-        var idx = 1;
-        foreach (var item in Items)
+        foreach (var dot in UserMessageDotViewModel.BuildDots(Items))
         {
-            if (item is UserMessageItem userMsg && !userMsg.IsSystemNotice)
-            {
-                UserMessageDots.Add(new UserMessageDotViewModel(idx++, userMsg));
-            }
+            UserMessageDots.Add(dot);
         }
 
         if (UserMessageDots.Count > 0)

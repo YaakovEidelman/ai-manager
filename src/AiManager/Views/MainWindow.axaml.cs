@@ -16,15 +16,19 @@ namespace AiManager.Views;
 public sealed partial class MainWindow : Window
 {
     private MainViewModel? _subscribedViewModel;
+    private AgentViewModel? _subscribedTerminalAgent;
     private DispatcherTimer? _shellsRefreshTimer;
     private bool _scrollQueued;
     private bool _forceScroll;
+    private bool _isJumpingToDot;
+    private double _savedTerminalWidth = 480;
 
     public MainWindow()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
         MessageInput.PropertyChanged += MessageInput_PropertyChanged;
+        SideTerminalControl.EnvProvider = () => ViewModel?.GetMergedEnvironmentFor(ViewModel.SelectedAgent);
         DataContextChanged += OnDataContextChanged;
         Closed += OnWindowClosed;
     }
@@ -41,10 +45,12 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
             _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
             _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
+            _subscribedViewModel.FocusTerminalRequested -= OnFocusTerminalRequested;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _subscribedViewModel = null;
         }
 
+        HookSelectedAgentTerminal(null);
         StopShellsTimer();
 
         if (ViewModel is null)
@@ -59,7 +65,9 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.OpenModelSwitcherRequested += OnOpenModelSwitcherRequested;
         _subscribedViewModel.FocusGroupModalRequested += OnFocusGroupModalRequested;
         _subscribedViewModel.FocusNotesRequested += OnFocusNotesRequested;
+        _subscribedViewModel.FocusTerminalRequested += OnFocusTerminalRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
     }
 
     private void MessageInput_PropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -94,14 +102,90 @@ public sealed partial class MainWindow : Window
         }, DispatcherPriority.Background);
     }
 
+    private void OnFocusTerminalRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            SideTerminalControl.Focus();
+        }, DispatcherPriority.Background);
+    }
+
+    private void HookSelectedAgentTerminal(AgentViewModel? agent)
+    {
+        if (ReferenceEquals(_subscribedTerminalAgent, agent))
+        {
+            return;
+        }
+
+        if (_subscribedTerminalAgent is not null)
+        {
+            _subscribedTerminalAgent.PropertyChanged -= OnSubscribedTerminalAgentPropertyChanged;
+        }
+
+        _subscribedTerminalAgent = agent;
+        if (_subscribedTerminalAgent is not null)
+        {
+            _subscribedTerminalAgent.PropertyChanged += OnSubscribedTerminalAgentPropertyChanged;
+        }
+
+        SyncTerminalPaneColumnWidth();
+    }
+
+    private void OnSubscribedTerminalAgentPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AgentViewModel.IsTerminalOpen))
+        {
+            Dispatcher.UIThread.Post(SyncTerminalPaneColumnWidth, DispatcherPriority.Send);
+        }
+    }
+
+    private void SyncTerminalPaneColumnWidth()
+    {
+        if (WorkspaceSplitGrid.ColumnDefinitions.Count < 3)
+        {
+            return;
+        }
+
+        var terminalCol = WorkspaceSplitGrid.ColumnDefinitions[2];
+        var isOpen = ViewModel?.SelectedAgent is { IsTerminalOpen: true };
+        if (isOpen)
+        {
+            terminalCol.MinWidth = 280;
+            var width = _savedTerminalWidth >= 280 ? _savedTerminalWidth : 480;
+            terminalCol.Width = new GridLength(width, GridUnitType.Pixel);
+        }
+        else
+        {
+            if (terminalCol.ActualWidth >= 240)
+            {
+                _savedTerminalWidth = terminalCol.ActualWidth;
+            }
+
+            terminalCol.MinWidth = 0;
+            terminalCol.Width = new GridLength(0, GridUnitType.Pixel);
+        }
+    }
+
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        HookSelectedAgentTerminal(null);
         StopShellsTimer();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(MainViewModel.IsShellsModalOpen) || ViewModel is null)
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
+        {
+            HookSelectedAgentTerminal(ViewModel.SelectedAgent);
+            return;
+        }
+
+        if (e.PropertyName != nameof(MainViewModel.IsShellsModalOpen))
         {
             return;
         }
@@ -180,6 +264,7 @@ public sealed partial class MainWindow : Window
             if (ViewModel?.SelectedAgent is not null)
             {
                 MessageInput.Focus();
+                MessageInput.CaretIndex = (MessageInput.Text ?? string.Empty).Length;
             }
         }, DispatcherPriority.Background);
     }
@@ -203,11 +288,17 @@ public sealed partial class MainWindow : Window
             _scrollQueued = false;
             _forceScroll = false;
 
-            var scroll = ViewModel?.IsViewingSubagent == true
-                ? SubagentConversationScroll
-                : ConversationScroll;
+            var isSub = ViewModel?.IsViewingSubagent == true;
+            var scroll = isSub ? SubagentConversationScroll : ConversationScroll;
+            var spacer = isSub ? SubagentBottomSpacer : ConversationBottomSpacer;
 
-            if (shouldForce || scroll.Offset.Y >= scroll.ScrollBarMaximum.Y - 80)
+            if (shouldForce)
+            {
+                spacer.Height = 0;
+                scroll.UpdateLayout();
+                scroll.ScrollToEnd();
+            }
+            else if (spacer.Height == 0 && scroll.Offset.Y >= scroll.ScrollBarMaximum.Y - 80)
             {
                 scroll.ScrollToEnd();
             }
@@ -226,6 +317,13 @@ public sealed partial class MainWindow : Window
 
         if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Global, out var globalAction))
         {
+            if (SideTerminalControl.IsFocused &&
+                globalAction != AppAction.ToggleTerminal &&
+                globalAction != AppAction.CommandPalette)
+            {
+                return;
+            }
+
             if (globalAction == AppAction.InterruptOrCancel)
             {
                 if (HandleCancelOrInterrupt(vm))
@@ -239,6 +337,11 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
+        }
+
+        if (SideTerminalControl.IsFocused)
+        {
+            return;
         }
 
         if (e.Key == Key.Escape && HandleEscapeFallback(vm))
@@ -714,6 +817,12 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.SelectedAgent is { HasRunningLocalShell: true, IsWorking: false })
+        {
+            vm.SelectedAgent.StopRunningLocalShells();
+            return true;
+        }
+
         if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox focusedTextBox &&
             focusedTextBox.Classes.Contains("question-custom-input"))
         {
@@ -857,6 +966,10 @@ public sealed partial class MainWindow : Window
                 }
 
                 _ = vm.CycleSelectedPermissionModeAsync();
+                return true;
+
+            case AppAction.ToggleTerminal:
+                vm.ToggleSelectedTerminal();
                 return true;
 
             default:
@@ -1073,6 +1186,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 MessageInput.Focus();
+                MessageInput.CaretIndex = (MessageInput.Text ?? string.Empty).Length;
             }
         }
     }
@@ -1166,6 +1280,30 @@ public sealed partial class MainWindow : Window
         if (agent.IsNotesOpen)
         {
             OnFocusNotesRequested();
+        }
+    }
+
+    private void ToggleTerminal_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ToggleSelectedTerminal();
+    }
+
+    private void RestartTerminal_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var (cols, rows) = SideTerminalControl.CurrentGridSize;
+        ViewModel.RestartSelectedTerminal(cols, rows);
+    }
+
+    private void OpenExternalFromTerminal_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            _ = ViewModel.OpenInTerminalAsync();
         }
     }
 
@@ -1511,57 +1649,152 @@ public sealed partial class MainWindow : Window
         ViewModel?.ReturnToParentAgent();
     }
 
+    public static (double TargetY, double SpacerHeight) CalculateJumpScrollLayout(
+        double containerY,
+        double viewportHeight,
+        double contentHeightWithoutSpacer,
+        double topPadding = 16)
+    {
+        var targetY = Math.Max(0, containerY - topPadding);
+        var requiredExtent = targetY + Math.Max(0, viewportHeight);
+        var spacerHeight = Math.Max(0, requiredExtent - Math.Max(0, contentHeightWithoutSpacer));
+        return (targetY, spacerHeight);
+    }
+
     private void MessageDot_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: UserMessageDotViewModel dot } || ViewModel is null)
+        if (sender is not Button btn || btn.DataContext is not UserMessageDotViewModel dot || ViewModel is null)
         {
             return;
         }
 
         var isSub = ViewModel.IsViewingSubagent;
+        if (!dot.IsMerged)
+        {
+            JumpToConversationMessage(dot.Message, dot.Index, isSub);
+            return;
+        }
+
+        var flyout = new MenuFlyout
+        {
+            Placement = PlacementMode.LeftEdgeAlignedTop
+        };
+
+        for (var i = 0; i < dot.Messages.Count; i++)
+        {
+            var msg = dot.Messages[i];
+            var msgNum = dot.StartMessageIndex + i;
+            var item = new MenuItem
+            {
+                Header = UserMessageDotViewModel.FormatPreview(msgNum, msg.Text)
+            };
+            item.Click += (_, _) => JumpToConversationMessage(msg, dot.Index, isSub);
+            flyout.Items.Add(item);
+        }
+
+        flyout.ShowAt(btn);
+    }
+
+    private void JumpToConversationMessage(UserMessageItem message, int dotIndex, bool isSub)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
         var scroll = isSub ? SubagentConversationScroll : ConversationScroll;
         var itemsControl = isSub ? SubagentConversationItems : ConversationItems;
+        var spacer = isSub ? SubagentBottomSpacer : ConversationBottomSpacer;
 
-        var container = itemsControl.ContainerFromItem(dot.Message)
-            ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, dot.Message));
+        var container = itemsControl.ContainerFromItem(message)
+            ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, message));
 
         if (container is not null && scroll.Content is Visual contentVisual)
         {
             var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
             if (pt.HasValue)
             {
-                scroll.Offset = new Vector(scroll.Offset.X, Math.Max(0, pt.Value.Y - 16));
+                var contentHeightWithoutSpacer = Math.Max(0, scroll.Extent.Height - spacer.Height);
+                var (targetY, neededSpacer) = CalculateJumpScrollLayout(
+                    pt.Value.Y,
+                    scroll.Viewport.Height,
+                    contentHeightWithoutSpacer);
+
+                _isJumpingToDot = true;
+                spacer.Height = neededSpacer;
+                scroll.UpdateLayout();
+                scroll.Offset = new Vector(scroll.Offset.X, targetY);
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    scroll.Offset = new Vector(scroll.Offset.X, targetY);
+                    if (isSub)
+                    {
+                        ViewModel.SelectedSubagent?.SetActiveUserMessageIndex(dotIndex);
+                    }
+                    else
+                    {
+                        ViewModel.SelectedAgent?.SetActiveUserMessageIndex(dotIndex);
+                    }
+
+                    _isJumpingToDot = false;
+                }, DispatcherPriority.Render);
+                return;
             }
         }
 
         if (isSub)
         {
-            ViewModel.SelectedSubagent?.SetActiveUserMessageIndex(dot.Index);
+            ViewModel.SelectedSubagent?.SetActiveUserMessageIndex(dotIndex);
         }
         else
         {
-            ViewModel.SelectedAgent?.SetActiveUserMessageIndex(dot.Index);
+            ViewModel.SelectedAgent?.SetActiveUserMessageIndex(dotIndex);
         }
     }
 
     private void ConversationScroll_ScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        if (!_isJumpingToDot && ConversationBottomSpacer.Height > 0)
+        {
+            var contentHeightWithoutSpacer = Math.Max(0, ConversationScroll.Extent.Height - ConversationBottomSpacer.Height);
+            if (ConversationScroll.Offset.Y + ConversationScroll.Viewport.Height <= contentHeightWithoutSpacer - 4)
+            {
+                ConversationBottomSpacer.Height = 0;
+            }
+        }
+
         if (ViewModel?.SelectedAgent is not { HasUserMessageDots: true } agent)
         {
             return;
         }
 
-        UpdateActiveDotFromScroll(ConversationScroll, ConversationItems, agent.UserMessageDots, agent.SetActiveUserMessageIndex);
+        if (!_isJumpingToDot)
+        {
+            UpdateActiveDotFromScroll(ConversationScroll, ConversationItems, agent.UserMessageDots, agent.SetActiveUserMessageIndex);
+        }
     }
 
     private void SubagentConversationScroll_ScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        if (!_isJumpingToDot && SubagentBottomSpacer.Height > 0)
+        {
+            var contentHeightWithoutSpacer = Math.Max(0, SubagentConversationScroll.Extent.Height - SubagentBottomSpacer.Height);
+            if (SubagentConversationScroll.Offset.Y + SubagentConversationScroll.Viewport.Height <= contentHeightWithoutSpacer - 4)
+            {
+                SubagentBottomSpacer.Height = 0;
+            }
+        }
+
         if (ViewModel?.SelectedSubagent is not { HasUserMessageDots: true } sub)
         {
             return;
         }
 
-        UpdateActiveDotFromScroll(SubagentConversationScroll, SubagentConversationItems, sub.UserMessageDots, sub.SetActiveUserMessageIndex);
+        if (!_isJumpingToDot)
+        {
+            UpdateActiveDotFromScroll(SubagentConversationScroll, SubagentConversationItems, sub.UserMessageDots, sub.SetActiveUserMessageIndex);
+        }
     }
 
     private static void UpdateActiveDotFromScroll(

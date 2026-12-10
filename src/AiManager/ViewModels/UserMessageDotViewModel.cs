@@ -1,3 +1,4 @@
+using System.Text;
 using AiManager.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -5,21 +6,109 @@ namespace AiManager.ViewModels;
 
 public sealed partial class UserMessageDotViewModel : ObservableObject
 {
+    public const int MaxVisibleDots = 15;
+
     public UserMessageDotViewModel(int index, UserMessageItem message)
+        : this(index, index, [message])
     {
-        Index = index;
-        Message = message;
-        TooltipText = BuildTooltip(index, message.Text);
+    }
+
+    public UserMessageDotViewModel(int dotIndex, int startMessageIndex, IReadOnlyList<UserMessageItem> messages)
+    {
+        Index = dotIndex;
+        StartMessageIndex = startMessageIndex;
+        EndMessageIndex = startMessageIndex + messages.Count - 1;
+        Messages = messages;
+        Message = messages[0];
+        TooltipText = BuildTooltip(startMessageIndex, EndMessageIndex, messages);
     }
 
     public int Index { get; }
+    public int StartMessageIndex { get; }
+    public int EndMessageIndex { get; }
+    public IReadOnlyList<UserMessageItem> Messages { get; }
     public UserMessageItem Message { get; }
+    public bool IsMerged => Messages.Count > 1;
     public string TooltipText { get; }
 
     [ObservableProperty]
     private bool _isActive;
 
-    private static string BuildTooltip(int index, string text)
+    public static List<UserMessageDotViewModel> BuildDots(IEnumerable<ConversationItem> items, int maxDots = MaxVisibleDots)
+    {
+        var userMessages = new List<UserMessageItem>();
+        foreach (var item in items)
+        {
+            if (item is UserMessageItem userMsg && !userMsg.IsSystemNotice)
+            {
+                userMessages.Add(userMsg);
+            }
+        }
+
+        var count = userMessages.Count;
+        var result = new List<UserMessageDotViewModel>();
+        if (count == 0)
+        {
+            return result;
+        }
+
+        var cap = Math.Max(1, maxDots);
+        if (count <= cap)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                result.Add(new UserMessageDotViewModel(i + 1, userMessages[i]));
+            }
+
+            return result;
+        }
+
+        for (var b = 0; b < cap; b++)
+        {
+            var start = b * count / cap;
+            var nextStart = (b + 1) * count / cap;
+            var sliceCount = nextStart - start;
+            if (sliceCount <= 0)
+            {
+                continue;
+            }
+
+            var slice = userMessages.GetRange(start, sliceCount);
+            result.Add(new UserMessageDotViewModel(b + 1, start + 1, slice));
+        }
+
+        return result;
+    }
+
+    public static string FormatPreview(int messageNumber, string text)
+    {
+        return $"{messageNumber}. {CleanPreview(text)}";
+    }
+
+    private static string BuildTooltip(int startIndex, int endIndex, IReadOnlyList<UserMessageItem> messages)
+    {
+        if (messages.Count == 1)
+        {
+            return FormatPreview(startIndex, messages[0].Text);
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"{startIndex}\u2013{endIndex} ({messages.Count} messages)");
+        var previewLimit = Math.Min(5, messages.Count);
+        for (var i = 0; i < previewLimit; i++)
+        {
+            sb.AppendLine(FormatPreview(startIndex + i, messages[i].Text));
+        }
+
+        if (messages.Count > previewLimit)
+        {
+            sb.Append($"\u2026 +{messages.Count - previewLimit} more");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string CleanPreview(string text)
     {
         var clean = text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Trim();
         while (clean.Contains("  ", StringComparison.Ordinal))
@@ -32,6 +121,6 @@ public sealed partial class UserMessageDotViewModel : ObservableObject
             clean = clean[..71] + "\u2026";
         }
 
-        return $"{index}. {clean}";
+        return clean;
     }
 }

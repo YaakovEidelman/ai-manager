@@ -29,7 +29,8 @@ public enum AppAction
     ToggleSubagents,
     ToggleTasks,
     OpenSettings,
-    CyclePermissionMode
+    CyclePermissionMode,
+    ToggleTerminal
 }
 
 public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
@@ -163,6 +164,12 @@ public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
             case "comma":
                 key = Key.OemComma;
                 return true;
+            case "`":
+            case "backtick":
+            case "tilde":
+            case "~":
+                key = Key.OemTilde;
+                return true;
         }
 
         if (token.Length == 1 && char.IsDigit(token[0]) && Enum.TryParse<Key>($"D{token}", true, out key))
@@ -188,6 +195,11 @@ public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
         if (key == Key.OemComma)
         {
             return ",";
+        }
+
+        if (key == Key.OemTilde)
+        {
+            return "`";
         }
 
         if (key is >= Key.D0 and <= Key.D9)
@@ -234,7 +246,8 @@ public sealed class KeybindRegistry
         new(AppAction.ToggleSubagents, "toggle_subagents", KeybindScope.Global, string.Empty),
         new(AppAction.ToggleTasks, "toggle_tasks", KeybindScope.Global, string.Empty),
         new(AppAction.OpenSettings, "open_settings", KeybindScope.Global, "Ctrl+,"),
-        new(AppAction.CyclePermissionMode, "cycle_permission_mode", KeybindScope.Global, "Shift+Tab")
+        new(AppAction.CyclePermissionMode, "cycle_permission_mode", KeybindScope.Global, "Shift+Tab"),
+        new(AppAction.ToggleTerminal, "toggle_terminal", KeybindScope.Global, "Ctrl+`")
     ];
 
     private readonly Dictionary<AppAction, (KeybindScope Scope, KeyChord? Chord)> _bindings = [];

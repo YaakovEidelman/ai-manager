@@ -17,6 +17,59 @@ public sealed class UserMessageItem : ConversationItem
     public bool IsSystemNotice { get; init; }
 }
 
+public sealed partial class LocalShellCommandItem : ConversationItem
+{
+    public required string Command { get; init; }
+    public string WorkingDirectory { get; init; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOutput))]
+    private string _output = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusGlyph))]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(IsError))]
+    private bool _isRunning = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusGlyph))]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(IsError))]
+    private int? _exitCode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusGlyph))]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(IsError))]
+    private bool _isCancelled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExpandChevron))]
+    private bool _isExpanded = true;
+
+    public Action? StopCallback { get; set; }
+
+    public string PromptLine => $"! {Command}";
+    public string ExpandChevron => IsExpanded ? "▾" : "▸";
+    public bool HasOutput => !string.IsNullOrWhiteSpace(Output);
+    public string StatusGlyph => IsRunning ? "◐" : IsCancelled ? "×" : ExitCode == 0 ? "✓" : "×";
+    public string StatusText => IsRunning ? "running..." : IsCancelled ? "stopped" : ExitCode.HasValue ? $"exit {ExitCode.Value}" : "done";
+    public bool IsError => !IsRunning && (IsCancelled || (ExitCode.HasValue && ExitCode.Value != 0));
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        IsExpanded = !IsExpanded;
+    }
+
+    [RelayCommand]
+    private void Stop()
+    {
+        StopCallback?.Invoke();
+    }
+}
+
 public sealed partial class AssistantMessageItem : ConversationItem
 {
     [ObservableProperty]
@@ -40,6 +93,8 @@ public sealed partial class ToolCallEntry : ObservableObject
     public required string ToolName { get; init; }
     public ToolCategory Category { get; init; }
     public string Target { get; init; } = string.Empty;
+    public string? SubagentPrompt { get; init; }
+    public string? SubagentType { get; init; }
     public int AddedLines { get; init; }
     public int RemovedLines { get; init; }
 
@@ -57,6 +112,7 @@ public sealed partial class ToolCallEntry : ObservableObject
     public string StatusGlyph => IsError ? "×" : IsCompleted ? "✓" : "◐";
 
     public bool IsCommand => Category == ToolCategory.Command && !string.IsNullOrWhiteSpace(Target);
+    public bool HasSubagentPrompt => !string.IsNullOrWhiteSpace(SubagentPrompt);
 
     public string DisplayLine
     {

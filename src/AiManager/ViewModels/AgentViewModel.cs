@@ -17,6 +17,9 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Action<List<SlashCommandInfo>> _onSlashCommands;
     private readonly Action<List<ModelOptionInfo>>? _onAvailableModels;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
+    private readonly List<RunningShellHandle> _activeLocalShells = [];
+    private const int MaxLocalShellOutputChars = 64 * 1024;
     private ClaudeAgentProcess? _process;
     private bool _stoppingIntentional;
     private bool _hasExactContextWindow;
@@ -29,6 +32,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private IReadOnlyDictionary<string, string>? _lastGlobalEnvironment;
     private bool _lastEnableChrome = true;
     private bool? _lastAutoRemoteControl;
+    private string _draftInput = string.Empty;
 
     public AgentViewModel(
         AgentRecord record,
@@ -48,15 +52,25 @@ public sealed partial class AgentViewModel : ObservableObject
         _permissionMode = record.PermissionMode;
         _modelName = record.Model;
         _notes = record.Notes ?? string.Empty;
+        _draftInput = record.DraftInput ?? string.Empty;
         _isViewed = record.IsViewed;
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
         RefreshGitBranch();
+        Terminal = new BuiltInTerminalViewModel(record.WorkingDirectory, _dispatch);
+        Terminal.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(BuiltInTerminalViewModel.IsRunning))
+            {
+                OnPropertyChanged(nameof(TerminalButtonLabel));
+            }
+        };
         Items.CollectionChanged += OnItemsCollectionChanged;
         Subagents.CollectionChanged += (_, _) => RefreshVisibleSubagents();
         BackgroundTasks.CollectionChanged += (_, _) => RefreshVisibleBackgroundTasks();
     }
 
     public AgentRecord Record { get; }
+    public BuiltInTerminalViewModel Terminal { get; }
     public string Id => Record.Id;
     public string WorkingDirectory => Record.WorkingDirectory;
     public string FolderShortName => GetFolderShortName(Record.WorkingDirectory);
@@ -135,6 +149,38 @@ public sealed partial class AgentViewModel : ObservableObject
     private double _totalCostUsd;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LastTotalInputTokens))]
+    [NotifyPropertyChangedFor(nameof(LastUncachedTokens))]
+    [NotifyPropertyChangedFor(nameof(HasCacheStats))]
+    [NotifyPropertyChangedFor(nameof(CacheHitPercent))]
+    [NotifyPropertyChangedFor(nameof(IsCacheUncachedWarning))]
+    [NotifyPropertyChangedFor(nameof(CacheStatusText))]
+    [NotifyPropertyChangedFor(nameof(CacheTooltip))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _lastInputTokens;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LastTotalInputTokens))]
+    [NotifyPropertyChangedFor(nameof(LastUncachedTokens))]
+    [NotifyPropertyChangedFor(nameof(HasCacheStats))]
+    [NotifyPropertyChangedFor(nameof(CacheHitPercent))]
+    [NotifyPropertyChangedFor(nameof(IsCacheUncachedWarning))]
+    [NotifyPropertyChangedFor(nameof(CacheStatusText))]
+    [NotifyPropertyChangedFor(nameof(CacheTooltip))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _lastCacheCreationTokens;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LastTotalInputTokens))]
+    [NotifyPropertyChangedFor(nameof(HasCacheStats))]
+    [NotifyPropertyChangedFor(nameof(CacheHitPercent))]
+    [NotifyPropertyChangedFor(nameof(IsCacheUncachedWarning))]
+    [NotifyPropertyChangedFor(nameof(CacheStatusText))]
+    [NotifyPropertyChangedFor(nameof(CacheTooltip))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private int _lastCacheReadTokens;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HeaderName))]
     [NotifyPropertyChangedFor(nameof(HeaderNameTooltip))]
     private string _name;
@@ -160,6 +206,28 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _isNotesOpen;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TerminalButtonLabel))]
+    private bool _isTerminalOpen;
+
+    public bool HasRunningLocalShell => _activeLocalShells.Count > 0;
+
+    public string DraftInput
+    {
+        get => _draftInput;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (_draftInput == next)
+            {
+                return;
+            }
+
+            _draftInput = next;
+            Record.DraftInput = string.IsNullOrEmpty(next) ? null : next;
+        }
+    }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemoteControlButtonLabel))]
     [NotifyPropertyChangedFor(nameof(RemoteControlTooltip))]
     [NotifyPropertyChangedFor(nameof(IsRemoteControlActive))]
@@ -179,6 +247,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
     public string NotesButtonLabel => HasNotes ? "notes \u25cf" : "notes";
+    public string TerminalButtonLabel => Terminal.IsRunning ? "terminal \u25cf" : "terminal";
     public string BedrockLabel => !string.IsNullOrWhiteSpace(BedrockRegion) ? $"bedrock \u00b7 {BedrockRegion}" : "bedrock";
     public bool HasRemoteControlUrl => !string.IsNullOrWhiteSpace(RemoteControlUrl);
     public bool IsRemoteControlActive => IsRemoteControlConnected || IsRemoteControlConnecting;
@@ -292,6 +361,37 @@ public sealed partial class AgentViewModel : ObservableObject
     public string ContextShortText =>
         $"{FormatTokens(ContextUsedTokens)} / {FormatTokens(ContextWindowTokens)} \u00b7 {FormatTokens(ContextRemainingTokens)} left ({ContextRemainingPercent}%)";
     public string ShortModelLabel => FormatShortModel(ModelName);
+    public int LastTotalInputTokens => LastInputTokens + LastCacheCreationTokens + LastCacheReadTokens;
+    public int LastUncachedTokens => LastInputTokens + LastCacheCreationTokens;
+    public bool HasCacheStats => LastTotalInputTokens > 0;
+    public int CacheHitPercent => LastTotalInputTokens > 0
+        ? (int)Math.Clamp(Math.Round(LastCacheReadTokens * 100.0 / LastTotalInputTokens), 0, 100)
+        : 0;
+    public bool IsCacheUncachedWarning => HasCacheStats &&
+        (LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastUncachedTokens >= 2_000);
+    public string CacheStatusText => !HasCacheStats
+        ? string.Empty
+        : IsCacheUncachedWarning
+            ? $"{FormatTokens(LastUncachedTokens)} uncached"
+            : $"{CacheHitPercent}% cached";
+    public string CacheTooltip
+    {
+        get
+        {
+            if (!HasCacheStats)
+            {
+                return string.Empty;
+            }
+
+            return string.Join(Environment.NewLine, new[]
+            {
+                $"cache read: {LastCacheReadTokens:N0} ({CacheHitPercent}%)",
+                $"cache write: {LastCacheCreationTokens:N0}",
+                $"uncached input: {LastInputTokens:N0}",
+                $"total uncached: {LastUncachedTokens:N0}"
+            });
+        }
+    }
     public string ContextTooltip
     {
         get
@@ -302,6 +402,12 @@ public sealed partial class AgentViewModel : ObservableObject
                 $"left: {ContextRemainingTokens:N0} tokens ({ContextRemainingPercent}%)",
                 $"window: {ContextWindowTokens:N0} tokens"
             };
+            if (HasCacheStats)
+            {
+                lines.Add($"cache read: {LastCacheReadTokens:N0} ({CacheHitPercent}%)");
+                lines.Add($"uncached: {LastUncachedTokens:N0} (write {LastCacheCreationTokens:N0}, input {LastInputTokens:N0})");
+            }
+
             if (!string.IsNullOrWhiteSpace(ModelName))
             {
                 lines.Add($"model: {ModelName}");
@@ -354,6 +460,24 @@ public sealed partial class AgentViewModel : ObservableObject
     public void ToggleNotes()
     {
         IsNotesOpen = !IsNotesOpen;
+    }
+
+    [RelayCommand]
+    public void ToggleTerminal()
+    {
+        IsTerminalOpen = !IsTerminalOpen;
+    }
+
+    public void EnsureTerminalStarted(IReadOnlyDictionary<string, string>? globalEnvironment, int cols = 80, int rows = 24)
+    {
+        var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
+        Terminal.EnsureStarted(mergedEnv, cols, rows);
+    }
+
+    public void RestartTerminal(IReadOnlyDictionary<string, string>? globalEnvironment, int cols = 80, int rows = 24)
+    {
+        var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
+        Terminal.Restart(mergedEnv, cols, rows);
     }
 
     partial void OnNotesChanged(string value)
@@ -530,6 +654,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         BackgroundTasks.Clear();
         _toolMetaById.Clear();
+        _subagentPromptByToolUseId.Clear();
         TranscriptLoader.LoadFromFile(transcriptPath, Items, _builder, ApplyMetadataEvent);
         NotifyTasksChanged();
         ConversationUpdated?.Invoke();
@@ -540,11 +665,22 @@ public sealed partial class AgentViewModel : ObservableObject
         switch (ev)
         {
             case UsageUpdateEvent usageEv:
-                ApplyUsageUpdate(usageEv);
+                if (!string.IsNullOrWhiteSpace(usageEv.ParentToolUseId))
+                {
+                    FindSubagent(usageEv.ParentToolUseId)?.ApplyUsageUpdate(usageEv);
+                }
+                else
+                {
+                    ApplyUsageUpdate(usageEv);
+                }
                 break;
 
             case ToolUseEvent toolEv when toolEv.Entry.ToolName is "Bash" or "PowerShell" or "Monitor":
                 _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
+                break;
+
+            case ToolUseEvent toolEv when toolEv.Entry.Category == ToolCategory.Subagent && !string.IsNullOrWhiteSpace(toolEv.Entry.SubagentPrompt):
+                _subagentPromptByToolUseId[toolEv.Entry.ToolUseId] = (toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
                 break;
 
             case ToolResultEvent resEv when !string.IsNullOrWhiteSpace(resEv.BackgroundTaskId) || !string.IsNullOrWhiteSpace(resEv.BackgroundOutputFile):
@@ -985,6 +1121,151 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(QueuedHeaderText));
     }
 
+    public static bool TryParseBangCommand(string text, out string command)
+    {
+        command = string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        if (!trimmed.StartsWith('!'))
+        {
+            return false;
+        }
+
+        var rest = trimmed[1..].Trim();
+        if (string.IsNullOrEmpty(rest))
+        {
+            return false;
+        }
+
+        command = rest;
+        return true;
+    }
+
+    public async Task RunLocalShellCommandAsync(string command, IReadOnlyDictionary<string, string>? globalEnvironment)
+    {
+        var item = new LocalShellCommandItem
+        {
+            Command = command,
+            WorkingDirectory = WorkingDirectory,
+            IsRunning = true,
+            IsExpanded = true,
+            Timestamp = DateTimeOffset.UtcNow
+        };
+
+        Items.Add(item);
+        ConversationUpdated?.Invoke();
+
+        var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
+        var handle = LocalShellRunner.StartStreaming(
+            command,
+            WorkingDirectory,
+            mergedEnv,
+            trackCwd: false,
+            closeStdinImmediately: true,
+            line => _dispatch(() =>
+            {
+                var next = string.IsNullOrEmpty(item.Output)
+                    ? line
+                    : string.Concat(item.Output, Environment.NewLine, line);
+                if (next.Length > MaxLocalShellOutputChars)
+                {
+                    var sliceStart = next.Length - MaxLocalShellOutputChars;
+                    var nl = next.IndexOf('\n', sliceStart);
+                    next = nl >= 0 && nl + 1 < next.Length ? next[(nl + 1)..] : next[sliceStart..];
+                }
+
+                item.Output = next;
+                ConversationUpdated?.Invoke();
+            }));
+
+        item.StopCallback = handle.Stop;
+        _activeLocalShells.Add(handle);
+        OnPropertyChanged(nameof(HasRunningLocalShell));
+
+        ShellRunResult result;
+        try
+        {
+            result = await handle.Completion;
+        }
+        finally
+        {
+            handle.Dispose();
+        }
+
+        _dispatch(() =>
+        {
+            _activeLocalShells.Remove(handle);
+            OnPropertyChanged(nameof(HasRunningLocalShell));
+            item.StopCallback = null;
+            item.IsCancelled = result.WasCancelled;
+            item.ExitCode = result.ExitCode;
+            item.IsRunning = false;
+            ConversationUpdated?.Invoke();
+        });
+    }
+
+    public void StopRunningLocalShells()
+    {
+        if (_activeLocalShells.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var handle in _activeLocalShells.ToList())
+        {
+            handle.Stop();
+        }
+    }
+
+    public static bool IsClearSlashCommand(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        return string.Equals(trimmed, "/clear", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("/clear ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ResetConversationForClear(bool clearAllBackgroundTasks)
+    {
+        StopRunningLocalShells();
+        Items.Clear();
+        _builder.Reset();
+        _toolMetaById.Clear();
+        _subagentPromptByToolUseId.Clear();
+        Subagents.Clear();
+        VisibleSubagents.Clear();
+        NotifySubagentsSummaryChanged();
+        if (clearAllBackgroundTasks)
+        {
+            BackgroundTasks.Clear();
+            VisibleBackgroundTasks.Clear();
+            NotifyTasksChanged();
+        }
+        else
+        {
+            ClearCompletedBackgroundTasks();
+        }
+
+        PendingPermission = null;
+        PendingQuestion = null;
+        ContextUsedTokens = 0;
+        LastInputTokens = 0;
+        LastCacheCreationTokens = 0;
+        LastCacheReadTokens = 0;
+        TotalCostUsd = 0;
+        ErrorMessage = null;
+        SessionId = null;
+        ConversationUpdated?.Invoke();
+    }
+
     private async Task DispatchMessageDirectAsync(
         string trimmed,
         string? claudePath,
@@ -994,6 +1275,36 @@ public sealed partial class AgentViewModel : ObservableObject
         bool enableChrome,
         bool? autoRemoteControl)
     {
+        if (IsClearSlashCommand(trimmed))
+        {
+            IsInExternalTerminal = false;
+            var wasRunning = _process is { IsRunning: true };
+            ResetConversationForClear(clearAllBackgroundTasks: !wasRunning);
+            if (!wasRunning)
+            {
+                Status = AgentStatus.Done;
+                IsViewed = IsSelected;
+                SyncRecord();
+                return;
+            }
+
+            Status = AgentStatus.Working;
+            IsViewed = false;
+            SyncRecord();
+            try
+            {
+                await _process!.SendUserMessageAsync(trimmed);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+                Status = AgentStatus.NeedsYou;
+                SyncRecord();
+            }
+
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(claudePath))
         {
             ErrorMessage = "claude CLI not found on PATH";
@@ -1240,6 +1551,9 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public async Task StopProcessAsync()
     {
+        StopRunningLocalShells();
+        Terminal.StopRunning();
+
         var proc = _process;
         if (proc is null)
         {
@@ -1320,6 +1634,11 @@ public sealed partial class AgentViewModel : ObservableObject
 
                 if (!string.IsNullOrWhiteSpace(initEv.SessionId) && SessionId != initEv.SessionId)
                 {
+                    if (!string.IsNullOrWhiteSpace(SessionId))
+                    {
+                        ResetConversationForClear(clearAllBackgroundTasks: false);
+                    }
+
                     SessionId = initEv.SessionId;
                     SyncRecord();
                 }
@@ -1415,6 +1734,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     isLive: true);
                 startedSub.IsBackground = startedEv.IsBackground;
                 startedSub.Status = AgentStatus.Working;
+                startedSub.SetInitialPrompt(startedEv.Prompt, startedEv.Timestamp);
                 NotifySubagentsSummaryChanged();
                 break;
 
@@ -1500,7 +1820,14 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case UsageUpdateEvent usageEv:
-                ApplyUsageUpdate(usageEv);
+                if (!string.IsNullOrWhiteSpace(usageEv.ParentToolUseId))
+                {
+                    FindSubagent(usageEv.ParentToolUseId)?.ApplyUsageUpdate(usageEv);
+                }
+                else
+                {
+                    ApplyUsageUpdate(usageEv);
+                }
                 break;
 
             case PermissionControlRequestEvent permEv:
@@ -1622,13 +1949,14 @@ public sealed partial class AgentViewModel : ObservableObject
 
                 if (toolEv.Entry.Category == ToolCategory.Subagent && toolEv.Entry.ParentToolUseId is null)
                 {
-                    GetOrCreateSubagent(
+                    var toolSub = GetOrCreateSubagent(
                         toolEv.Entry.ToolUseId,
                         null,
                         toolEv.Entry.Target,
-                        toolEv.Entry.ToolName,
+                        toolEv.Entry.SubagentType ?? toolEv.Entry.ToolName,
                         1,
                         isLive: true);
+                    toolSub.SetInitialPrompt(toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
                 }
 
                 if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
@@ -1945,6 +2273,10 @@ public sealed partial class AgentViewModel : ObservableObject
 
             var sub = GetOrCreateSubagent(toolUseId, taskId, description, subagentType, spawnDepth, isLive: false);
             sub.TranscriptFilePath = filePath;
+            if (_subagentPromptByToolUseId.TryGetValue(toolUseId, out var savedPrompt))
+            {
+                sub.SetInitialPrompt(savedPrompt.Prompt, savedPrompt.Timestamp);
+            }
             sub.Status = AgentStatus.Done;
         }
 
@@ -2174,9 +2506,12 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (u.InputTokens.HasValue || u.CacheCreationTokens.HasValue || u.CacheReadTokens.HasValue)
         {
-            ContextUsedTokens = (u.InputTokens ?? 0)
-                + (u.CacheCreationTokens ?? 0)
-                + (u.CacheReadTokens ?? 0)
+            LastInputTokens = u.InputTokens ?? 0;
+            LastCacheCreationTokens = u.CacheCreationTokens ?? 0;
+            LastCacheReadTokens = u.CacheReadTokens ?? 0;
+            ContextUsedTokens = LastInputTokens
+                + LastCacheCreationTokens
+                + LastCacheReadTokens
                 + (u.OutputTokens ?? 0);
         }
     }
@@ -2184,13 +2519,9 @@ public sealed partial class AgentViewModel : ObservableObject
     private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UserMessageDots.Clear();
-        var idx = 1;
-        foreach (var item in Items)
+        foreach (var dot in UserMessageDotViewModel.BuildDots(Items))
         {
-            if (item is UserMessageItem userMsg && !userMsg.IsSystemNotice)
-            {
-                UserMessageDots.Add(new UserMessageDotViewModel(idx++, userMsg));
-            }
+            UserMessageDots.Add(dot);
         }
 
         if (UserMessageDots.Count > 0)
@@ -2201,7 +2532,7 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUserMessageDots));
     }
 
-    private static string FormatTokens(int tokens)
+    public static string FormatTokens(int tokens)
     {
         if (tokens >= 1_000_000)
         {
@@ -2216,7 +2547,7 @@ public sealed partial class AgentViewModel : ObservableObject
         return tokens.ToString();
     }
 
-    private static string FormatShortModel(string? model)
+    public static string FormatShortModel(string? model)
     {
         if (string.IsNullOrWhiteSpace(model) ||
             string.Equals(model.Trim(), "default", StringComparison.OrdinalIgnoreCase))
