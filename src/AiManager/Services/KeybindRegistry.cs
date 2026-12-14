@@ -33,7 +33,8 @@ public enum AppAction
     ToggleTerminal,
     SwitchModel,
     ToggleSidebar,
-    OpenShortcuts
+    OpenShortcuts,
+    OpenPermissions
 }
 
 public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
@@ -345,7 +346,8 @@ public sealed class KeybindRegistry
         new(AppAction.ToggleTerminal, "toggle_terminal", KeybindScope.Global, "Ctrl+`"),
         new(AppAction.SwitchModel, "switch_model", KeybindScope.Global, string.Empty),
         new(AppAction.ToggleSidebar, "toggle_sidebar", KeybindScope.Global, string.Empty),
-        new(AppAction.OpenShortcuts, "open_shortcuts", KeybindScope.Global, string.Empty)
+        new(AppAction.OpenShortcuts, "open_shortcuts", KeybindScope.Global, string.Empty),
+        new(AppAction.OpenPermissions, "open_permissions", KeybindScope.Global, string.Empty)
     ];
 
     public static Key NormalizeKey(Key key) => key == Key.Divide ? Key.OemQuestion : key;

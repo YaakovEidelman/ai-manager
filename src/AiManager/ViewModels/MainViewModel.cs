@@ -36,14 +36,16 @@ public sealed partial class MainViewModel : ObservableObject
     private Task _pendingSaveTask = Task.CompletedTask;
     private AgentViewModel? _editingAgent;
     private bool _isSwappingDraft;
+    private readonly string? _userProfileOverride;
 
     public MainViewModel() : this(new AgentStore(), new ClaudeSessionCatalog())
     {
     }
 
-    public MainViewModel(AgentStore store, ClaudeSessionCatalog? catalog = null)
+    public MainViewModel(AgentStore store, ClaudeSessionCatalog? catalog = null, string? userProfileOverride = null)
     {
         _store = store;
+        _userProfileOverride = userProfileOverride;
         _catalog = catalog ?? new ClaudeSessionCatalog();
         _config = _store.LoadConfig();
         _isSidebarOpen = _config.IsSidebarOpen ?? true;
@@ -471,6 +473,50 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasShortcutsStatusMessage => !string.IsNullOrWhiteSpace(ShortcutsStatusMessage);
     public bool HasAnyCustomShortcuts => _config.Keybindings is { Count: > 0 };
 
+    [ObservableProperty]
+    private bool _isPermissionsModalOpen;
+
+    [ObservableProperty]
+    private string _permissionsModalTitle = "permissions";
+
+    [ObservableProperty]
+    private string _permissionsModalSummary = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPermScopeProjectLocal))]
+    [NotifyPropertyChangedFor(nameof(IsPermScopeProjectShared))]
+    [NotifyPropertyChangedFor(nameof(IsPermScopeGlobal))]
+    [NotifyPropertyChangedFor(nameof(PermissionsTargetFilePath))]
+    private PermissionScopeTarget _permissionsTargetScope = PermissionScopeTarget.ProjectLocal;
+
+    [ObservableProperty]
+    private string _permissionsCustomRuleText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPermissionsStatusMessage))]
+    private string _permissionsStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _permissionsNeedsRestartHint;
+
+    private AgentViewModel? _permissionsModalAgent;
+
+    public ObservableCollection<PermissionConflictItem> PermissionConflicts { get; } = [];
+    public ObservableCollection<BlockedPermissionItemViewModel> DashboardBlockedPermissions { get; } = [];
+    public ObservableCollection<PermissionRuleEntry> ActivePermissionRules { get; } = [];
+    public bool HasPermissionsStatusMessage => !string.IsNullOrWhiteSpace(PermissionsStatusMessage);
+    public bool IsPermScopeProjectLocal => PermissionsTargetScope == PermissionScopeTarget.ProjectLocal;
+    public bool IsPermScopeProjectShared => PermissionsTargetScope == PermissionScopeTarget.ProjectShared;
+    public bool IsPermScopeGlobal => PermissionsTargetScope == PermissionScopeTarget.Global;
+    public bool HasPermissionConflicts => PermissionConflicts.Count > 0;
+    public bool HasDashboardBlockedPermissions => DashboardBlockedPermissions.Count > 0;
+    public bool HasActivePermissionRules => ActivePermissionRules.Count > 0;
+    public bool CanUseProjectPermissionScope => !string.IsNullOrWhiteSpace((_permissionsModalAgent ?? SelectedAgent)?.WorkingDirectory);
+    public string PermissionsTargetFilePath => ClaudePermissionsService.GetSettingsFilePath(
+        PermissionsTargetScope,
+        (_permissionsModalAgent ?? SelectedAgent)?.WorkingDirectory,
+        _userProfileOverride);
+
     partial void OnShortcutsSearchTextChanged(string value)
     {
         RefreshShortcutsCatalog();
@@ -768,6 +814,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
         IsShortcutsModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -849,6 +896,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsRawJsonModalOpen = false;
         IsShortcutsModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -960,6 +1008,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsShortcutsModalOpen = false;
+        ClosePermissionsModal();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
@@ -1001,6 +1050,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -1024,6 +1074,260 @@ public sealed partial class MainViewModel : ObservableObject
     {
         CancelShortcutCapture();
         IsShortcutsModalOpen = false;
+    }
+
+    public void OpenPermissionsDashboard(AgentViewModel? agent = null)
+    {
+        var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
+        IsShortcutsModalOpen = false;
+        CancelShortcutCapture();
+        IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
+        IsSessionsManagerOpen = false;
+
+        AttachPermissionsAgent(target);
+        PermissionsTargetScope = CanUseProjectPermissionScope
+            ? PermissionScopeTarget.ProjectLocal
+            : PermissionScopeTarget.Global;
+        PermissionsCustomRuleText = string.Empty;
+        PermissionsStatusMessage = string.Empty;
+        PermissionsNeedsRestartHint = false;
+        PermissionsModalTitle = target is not null
+            ? $"permissions · {target.HeaderName}"
+            : "permissions · global";
+        RefreshPermissionsDashboard();
+        IsPermissionsModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void ClosePermissionsModal()
+    {
+        IsPermissionsModalOpen = false;
+        DetachPermissionsAgent();
+    }
+
+    [RelayCommand]
+    public void RefreshPermissionsDashboard()
+    {
+        var target = _permissionsModalAgent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        var projectDir = target?.WorkingDirectory;
+        var rules = ClaudePermissionsService.LoadAllRules(projectDir, _userProfileOverride);
+        var conflicts = ClaudePermissionsService.DetectConflicts(rules);
+
+        PermissionConflicts.Clear();
+        foreach (var conflict in conflicts)
+        {
+            PermissionConflicts.Add(conflict);
+        }
+
+        ActivePermissionRules.Clear();
+        foreach (var rule in rules
+            .OrderByDescending(r => r.HasConflict)
+            .ThenBy(r => r.Kind == PermissionRuleKind.Deny ? 0 : r.Kind == PermissionRuleKind.Ask ? 1 : 2)
+            .ThenBy(r => r.Scope)
+            .ThenBy(r => r.Rule, StringComparer.OrdinalIgnoreCase))
+        {
+            ActivePermissionRules.Add(rule);
+        }
+
+        DashboardBlockedPermissions.Clear();
+        if (target is not null)
+        {
+            foreach (var blocked in target.BlockedPermissions.OrderByDescending(b => b.Timestamp))
+            {
+                var deny = rules.FirstOrDefault(r =>
+                    r.Kind == PermissionRuleKind.Deny &&
+                    ClaudePermissionsService.RuleCovers(r.Rule, blocked.ExactRule));
+                var allow = rules.FirstOrDefault(r =>
+                    r.Kind == PermissionRuleKind.Allow &&
+                    ClaudePermissionsService.RuleCovers(r.Rule, blocked.ExactRule));
+
+                DashboardBlockedPermissions.Add(new BlockedPermissionItemViewModel
+                {
+                    Record = blocked,
+                    ConflictingDenyRule = deny,
+                    IsAlreadyAllowed = allow is not null && deny is null
+                });
+            }
+        }
+
+        PermissionsModalSummary = $"{ActivePermissionRules.Count} rules · {PermissionConflicts.Count} conflicts · {DashboardBlockedPermissions.Count} blocked";
+        OnPropertyChanged(nameof(HasPermissionConflicts));
+        OnPropertyChanged(nameof(HasDashboardBlockedPermissions));
+        OnPropertyChanged(nameof(HasActivePermissionRules));
+        OnPropertyChanged(nameof(CanUseProjectPermissionScope));
+        OnPropertyChanged(nameof(PermissionsTargetFilePath));
+    }
+
+    [RelayCommand]
+    public void SetPermissionsTargetScope(string scope)
+    {
+        PermissionsTargetScope = scope?.Trim().ToLowerInvariant() switch
+        {
+            "project_shared" => CanUseProjectPermissionScope ? PermissionScopeTarget.ProjectShared : PermissionScopeTarget.Global,
+            "global" => PermissionScopeTarget.Global,
+            _ => CanUseProjectPermissionScope ? PermissionScopeTarget.ProjectLocal : PermissionScopeTarget.Global
+        };
+    }
+
+    public void AddPermissionRuleToSelectedScope(string rule, PermissionRuleKind kind)
+    {
+        var clean = rule?.Trim();
+        if (string.IsNullOrWhiteSpace(clean))
+        {
+            return;
+        }
+
+        var path = PermissionsTargetFilePath;
+        var added = ClaudePermissionsService.AddRule(path, kind, clean);
+        var kindText = kind == PermissionRuleKind.Allow ? "allow" : kind == PermissionRuleKind.Ask ? "ask" : "deny";
+        PermissionsStatusMessage = added
+            ? $"added {kindText} rule: {clean}"
+            : $"rule already exists: {clean}";
+
+        if (added && (_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
+        {
+            PermissionsNeedsRestartHint = true;
+        }
+
+        RefreshPermissionsDashboard();
+    }
+
+    [RelayCommand]
+    public void AddCustomAllowRule()
+    {
+        if (string.IsNullOrWhiteSpace(PermissionsCustomRuleText))
+        {
+            return;
+        }
+
+        var rule = PermissionsCustomRuleText;
+        PermissionsCustomRuleText = string.Empty;
+        AddPermissionRuleToSelectedScope(rule, PermissionRuleKind.Allow);
+    }
+
+    [RelayCommand]
+    public void AddCustomDenyRule()
+    {
+        if (string.IsNullOrWhiteSpace(PermissionsCustomRuleText))
+        {
+            return;
+        }
+
+        var rule = PermissionsCustomRuleText;
+        PermissionsCustomRuleText = string.Empty;
+        AddPermissionRuleToSelectedScope(rule, PermissionRuleKind.Deny);
+    }
+
+    public void RemovePermissionRule(PermissionRuleEntry entry)
+    {
+        if (ClaudePermissionsService.RemoveRule(entry.FilePath, entry.Kind, entry.Rule))
+        {
+            PermissionsStatusMessage = $"removed {entry.KindLabel} rule: {entry.Rule}";
+            if ((_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
+            {
+                PermissionsNeedsRestartHint = true;
+            }
+        }
+
+        RefreshPermissionsDashboard();
+    }
+
+    public void ReplaceConflictWithAllow(PermissionConflictItem conflict)
+    {
+        ClaudePermissionsService.ReplaceDenyWithAllow(conflict.DenyRule, conflict.AllowRule.Rule, PermissionsTargetFilePath);
+        PermissionsStatusMessage = $"replaced deny rule {conflict.DenyRule.Rule} with allow {conflict.AllowRule.Rule}";
+        if ((_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
+        {
+            PermissionsNeedsRestartHint = true;
+        }
+
+        RefreshPermissionsDashboard();
+    }
+
+    public void ReplaceBlockedDenyWithAllow(BlockedPermissionItemViewModel item, bool useBroad = false)
+    {
+        var allowRule = useBroad && item.HasBroadRule ? item.BroadRule! : item.ExactRule;
+        if (item.ConflictingDenyRule is not null)
+        {
+            ClaudePermissionsService.ReplaceDenyWithAllow(item.ConflictingDenyRule, allowRule, PermissionsTargetFilePath);
+            PermissionsStatusMessage = $"replaced deny rule {item.ConflictingDenyRule.Rule} with allow {allowRule}";
+        }
+        else
+        {
+            ClaudePermissionsService.AddRule(PermissionsTargetFilePath, PermissionRuleKind.Allow, allowRule);
+            PermissionsStatusMessage = $"added allow rule: {allowRule}";
+        }
+
+        if ((_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
+        {
+            PermissionsNeedsRestartHint = true;
+        }
+
+        RefreshPermissionsDashboard();
+    }
+
+    [RelayCommand]
+    public async Task ApplyPermissionsToRunningAgentAsync()
+    {
+        var target = _permissionsModalAgent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        try
+        {
+            await target.RestartProcessAsync(
+                _claudePath,
+                DisableHooks,
+                _config.PermissionMode,
+                _config.Environment,
+                EnableChrome,
+                _config.AutoRemoteControl);
+            PermissionsNeedsRestartHint = false;
+            PermissionsStatusMessage = $"restarted {target.Name} with updated permissions";
+        }
+        catch (Exception ex)
+        {
+            PermissionsStatusMessage = ex.Message;
+        }
+    }
+
+    private void AttachPermissionsAgent(AgentViewModel? agent)
+    {
+        DetachPermissionsAgent();
+        _permissionsModalAgent = agent;
+        if (_permissionsModalAgent is not null)
+        {
+            _permissionsModalAgent.BlockedPermissionsChanged += OnInspectedBlockedPermissionsChanged;
+        }
+    }
+
+    private void DetachPermissionsAgent()
+    {
+        if (_permissionsModalAgent is not null)
+        {
+            _permissionsModalAgent.BlockedPermissionsChanged -= OnInspectedBlockedPermissionsChanged;
+            _permissionsModalAgent = null;
+        }
+    }
+
+    private void OnInspectedBlockedPermissionsChanged()
+    {
+        if (IsPermissionsModalOpen)
+        {
+            RefreshPermissionsDashboard();
+        }
     }
 
     public void BeginShortcutCapture(ShortcutItem item)
@@ -1881,6 +2185,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -2010,6 +2315,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -2080,11 +2386,13 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
         IsGroupModalOpen = false;
         IsShortcutsModalOpen = false;
+        ClosePermissionsModal();
         SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
         SettingsBedrockEnvText = EnvVarParser.Format(_config.BedrockEnvironment);
@@ -2212,6 +2520,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -2332,6 +2641,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -2716,6 +3026,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsGroupModalOpen = false;
         PendingDeleteAgent = agent;
@@ -2926,6 +3237,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
@@ -3032,6 +3344,14 @@ public sealed partial class MainViewModel : ObservableObject
             CloseRawJsonModal();
             FilteredRawJsonEntries.Clear();
             SelectedRawJsonEntry = null;
+        }
+
+        if (ReferenceEquals(_permissionsModalAgent, agent))
+        {
+            ClosePermissionsModal();
+            ActivePermissionRules.Clear();
+            PermissionConflicts.Clear();
+            DashboardBlockedPermissions.Clear();
         }
 
         if (ReferenceEquals(_editingAgent, agent))
@@ -3671,6 +3991,7 @@ public sealed partial class MainViewModel : ObservableObject
             }),
             new("Toggle Left Sidebar", Keybinds.GetDisplayShortcut(AppAction.ToggleSidebar), "sidebar panel hide show collapse expand left", ToggleSidebar),
             new("Keyboard Shortcuts", Keybinds.GetDisplayShortcut(AppAction.OpenShortcuts), "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
+            new("Permissions Dashboard", Keybinds.GetDisplayShortcut(AppAction.OpenPermissions), "permissions allow deny conflict blocked rules settings", () => OpenPermissionsDashboard()),
             new("Inspect Agent Prompt & Memory", string.Empty, "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
             new("Inspect Raw JSON Responses", string.Empty, "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),

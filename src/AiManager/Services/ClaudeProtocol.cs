@@ -24,6 +24,8 @@ public sealed record AskUserQuestionEvent(AskUserQuestionPromptItem Prompt) : Cl
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
 public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp, string? ParentToolUseId = null) : ClaudeEvent;
 public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null) : ClaudeEvent;
+public sealed record PermissionDenialInfo(string ToolName, string? ToolUseId, string? Target, string? Reason);
+public sealed record PermissionDenialsEvent(IReadOnlyList<PermissionDenialInfo> Denials, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record BackgroundTaskSnapshot(string TaskId, string TaskType, string Description, DateTimeOffset? StartedAtUtc);
 public sealed record BackgroundTaskStartedEvent(string TaskId, string? ToolUseId, string TaskType, string Description, string? Command, string? OutputFile, DateTimeOffset StartedAtUtc) : ClaudeEvent;
 public sealed record BackgroundTasksChangedEvent(List<BackgroundTaskSnapshot> Tasks) : ClaudeEvent;
@@ -275,6 +277,7 @@ public static class ClaudeProtocol
                     break;
                 case "result":
                     ParseResultUsage(root, events);
+                    ParsePermissionDenials(root, events);
                     events.Add(new TurnResultEvent(
                         sessionId,
                         GetBool(root, "is_error"),
@@ -716,6 +719,72 @@ public static class ClaudeProtocol
         {
             events.Add(new UsageUpdateEvent(null, null, null, null, contextWindow, model, cost));
         }
+    }
+
+    private static void ParsePermissionDenials(JsonElement root, List<ClaudeEvent> events)
+    {
+        if (!root.TryGetProperty("permission_denials", out var denialsEl) ||
+            denialsEl.ValueKind != JsonValueKind.Array ||
+            denialsEl.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        var denials = new List<PermissionDenialInfo>();
+        foreach (var item in denialsEl.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var toolName = GetString(item, "tool_name") ?? GetString(item, "toolName");
+            if (string.IsNullOrWhiteSpace(toolName))
+            {
+                continue;
+            }
+
+            var toolUseId = GetString(item, "tool_use_id") ?? GetString(item, "toolUseId");
+            var reason = GetString(item, "reason") ?? GetString(item, "message");
+            string? target = null;
+            if (item.TryGetProperty("tool_input", out var inputEl) && inputEl.ValueKind == JsonValueKind.Object)
+            {
+                target = ExtractRawToolTarget(toolName, inputEl);
+            }
+            else if (item.TryGetProperty("input", out var altInputEl) && altInputEl.ValueKind == JsonValueKind.Object)
+            {
+                target = ExtractRawToolTarget(toolName, altInputEl);
+            }
+
+            denials.Add(new PermissionDenialInfo(toolName, toolUseId, target, reason));
+        }
+
+        if (denials.Count > 0)
+        {
+            events.Add(new PermissionDenialsEvent(denials, GetTimestamp(root)));
+        }
+    }
+
+    public static string ExtractRawToolTarget(string toolName, JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object)
+        {
+            return string.Empty;
+        }
+
+        var direct = GetString(input, "command")
+            ?? GetString(input, "file_path")
+            ?? GetString(input, "notebook_path")
+            ?? GetString(input, "path")
+            ?? GetString(input, "url")
+            ?? GetString(input, "pattern");
+
+        if (!string.IsNullOrWhiteSpace(direct))
+        {
+            return FirstLine(direct);
+        }
+
+        return ExtractToolTarget(toolName, ClassifyTool(toolName), input);
     }
 
     public static int InferContextWindowFromModel(string? model)

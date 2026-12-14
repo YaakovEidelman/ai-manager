@@ -1356,4 +1356,12 @@
     <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
   </Style>
+
+  <Style Selector="Border.perm-conflict-card">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="12,10" />
+  </Style>
 </Styles>

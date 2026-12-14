@@ -90,9 +90,13 @@ public sealed partial class AgentViewModel : ObservableObject
     public ObservableCollection<QueuedMessageItem> QueuedMessages { get; } = [];
     public ObservableCollection<RawJsonEntry> RawJsonEntries { get; } = [];
     public ObservableCollection<RawJsonRailItem> RawJsonRailItems { get; } = [];
+    public ObservableCollection<BlockedPermissionRecord> BlockedPermissions { get; } = [];
     public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
     public string RawJsonCountText => RawJsonEntries.Count.ToString();
+    public bool HasBlockedPermissions => BlockedPermissions.Count > 0;
+    public string PermissionsButtonLabel => BlockedPermissions.Count > 0 ? $"perms ({BlockedPermissions.Count})" : "perms";
     public event Action<RawJsonEntry>? RawJsonEntryAdded;
+    public event Action? BlockedPermissionsChanged;
 
     [ObservableProperty]
     private bool _showCompletedSubagents;
@@ -694,6 +698,10 @@ public sealed partial class AgentViewModel : ObservableObject
         _toolMetaById.Clear();
         _subagentPromptByToolUseId.Clear();
         _subagentParentByToolUseId.Clear();
+        BlockedPermissions.Clear();
+        OnPropertyChanged(nameof(HasBlockedPermissions));
+        OnPropertyChanged(nameof(PermissionsButtonLabel));
+        BlockedPermissionsChanged?.Invoke();
         RawJsonEntries.Clear();
         RawJsonRailItems.Clear();
         Interlocked.Exchange(ref _rawJsonSequence, 0);
@@ -741,32 +749,58 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
                 break;
 
-            case ToolUseEvent toolEv when toolEv.Entry.ToolName is "Bash" or "PowerShell" or "Monitor":
+            case ToolUseEvent toolEv:
                 _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
+                if (toolEv.Entry.Category == ToolCategory.Subagent)
+                {
+                    if (!string.IsNullOrWhiteSpace(toolEv.Entry.SubagentPrompt))
+                    {
+                        _subagentPromptByToolUseId[toolEv.Entry.ToolUseId] = (toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
+                    {
+                        _subagentParentByToolUseId[toolEv.Entry.ToolUseId] = toolEv.Entry.ParentToolUseId;
+                    }
+                }
                 break;
 
-            case ToolUseEvent toolEv when toolEv.Entry.Category == ToolCategory.Subagent:
-                if (!string.IsNullOrWhiteSpace(toolEv.Entry.SubagentPrompt))
+            case ToolResultEvent resEv:
+                if (resEv.IsError && ClaudePermissionsService.LooksLikePermissionError(resEv.Preview))
                 {
-                    _subagentPromptByToolUseId[toolEv.Entry.ToolUseId] = (toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+                    var hasMeta = _toolMetaById.TryGetValue(resEv.ToolUseId, out var meta);
+                    RecordBlockedPermission(
+                        hasMeta ? meta.ToolName : "Tool",
+                        hasMeta ? meta.Target : string.Empty,
+                        resEv.Preview ?? string.Empty,
+                        resEv.ToolUseId,
+                        DateTimeOffset.UtcNow);
                 }
 
-                if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
+                if (!string.IsNullOrWhiteSpace(resEv.BackgroundTaskId) || !string.IsNullOrWhiteSpace(resEv.BackgroundOutputFile))
                 {
-                    _subagentParentByToolUseId[toolEv.Entry.ToolUseId] = toolEv.Entry.ParentToolUseId;
+                    var task = GetOrCreateBackgroundTask(
+                        resEv.BackgroundTaskId ?? resEv.ToolUseId,
+                        resEv.ToolUseId,
+                        "local_bash",
+                        string.Empty,
+                        null,
+                        resEv.BackgroundOutputFile,
+                        DateTimeOffset.UtcNow);
+                    task.Status = "completed";
                 }
                 break;
 
-            case ToolResultEvent resEv when !string.IsNullOrWhiteSpace(resEv.BackgroundTaskId) || !string.IsNullOrWhiteSpace(resEv.BackgroundOutputFile):
-                var task = GetOrCreateBackgroundTask(
-                    resEv.BackgroundTaskId ?? resEv.ToolUseId,
-                    resEv.ToolUseId,
-                    "local_bash",
-                    string.Empty,
-                    null,
-                    resEv.BackgroundOutputFile,
-                    DateTimeOffset.UtcNow);
-                task.Status = "completed";
+            case PermissionDenialsEvent denialsEv:
+                foreach (var denial in denialsEv.Denials)
+                {
+                    RecordBlockedPermission(
+                        denial.ToolName,
+                        denial.Target,
+                        denial.Reason,
+                        denial.ToolUseId,
+                        denialsEv.Timestamp);
+                }
                 break;
 
             case SubagentUpdatedEvent updatedEv:
@@ -1385,6 +1419,10 @@ public sealed partial class AgentViewModel : ObservableObject
         _toolMetaById.Clear();
         _subagentPromptByToolUseId.Clear();
         _subagentParentByToolUseId.Clear();
+        BlockedPermissions.Clear();
+        OnPropertyChanged(nameof(HasBlockedPermissions));
+        OnPropertyChanged(nameof(PermissionsButtonLabel));
+        BlockedPermissionsChanged?.Invoke();
         RawJsonEntries.Clear();
         RawJsonRailItems.Clear();
         Interlocked.Exchange(ref _rawJsonSequence, 0);
@@ -1543,6 +1581,12 @@ public sealed partial class AgentViewModel : ObservableObject
 
         prompt.IsResolved = true;
         prompt.ResolutionText = allow ? (always ? "always allowed" : "allowed") : "denied";
+
+        if (!allow)
+        {
+            var deniedTarget = ClaudeProtocol.ExtractRawToolTarget(prompt.ToolName, prompt.RawInput);
+            RecordBlockedPermission(prompt.ToolName, deniedTarget, "denied by user", prompt.ToolUseId, DateTimeOffset.UtcNow);
+        }
 
         if (ReferenceEquals(PendingPermission, prompt))
         {
@@ -2280,11 +2324,20 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
                 break;
 
-            case ToolUseEvent toolEv:
-                if (toolEv.Entry.ToolName is "Bash" or "PowerShell" or "Monitor")
+            case PermissionDenialsEvent denialsEv:
+                foreach (var denial in denialsEv.Denials)
                 {
-                    _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
+                    RecordBlockedPermission(
+                        denial.ToolName,
+                        denial.Target,
+                        denial.Reason,
+                        denial.ToolUseId,
+                        denialsEv.Timestamp);
                 }
+                break;
+
+            case ToolUseEvent toolEv:
+                _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
 
                 if (toolEv.Entry.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
@@ -2327,6 +2380,17 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case ToolResultEvent toolResEv:
+                if (toolResEv.IsError && ClaudePermissionsService.LooksLikePermissionError(toolResEv.Preview))
+                {
+                    var hasMeta = _toolMetaById.TryGetValue(toolResEv.ToolUseId, out var meta);
+                    RecordBlockedPermission(
+                        hasMeta ? meta.ToolName : "Tool",
+                        hasMeta ? meta.Target : string.Empty,
+                        toolResEv.Preview ?? string.Empty,
+                        toolResEv.ToolUseId,
+                        DateTimeOffset.UtcNow);
+                }
+
                 var finishedSub = FindSubagent(toolResEv.ToolUseId);
                 if (finishedSub is not null && !finishedSub.IsBackground)
                 {
@@ -3126,5 +3190,42 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             FindSubagent(entry.ParentToolUseId)?.RecordRawJsonLine(entry.RawJson);
         }
+    }
+
+    public void RecordBlockedPermission(
+        string toolName,
+        string? target,
+        string? reason,
+        string? toolUseId,
+        DateTimeOffset timestamp)
+    {
+        var cleanTool = string.IsNullOrWhiteSpace(toolName) ? "Unknown" : toolName.Trim();
+        var cleanTarget = (target ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var cleanReason = (reason ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var (exactRule, broadRule) = ClaudePermissionsService.BuildSuggestedRules(cleanTool, cleanTarget);
+
+        foreach (var existing in BlockedPermissions)
+        {
+            if (string.Equals(existing.ExactRule, exactRule, StringComparison.OrdinalIgnoreCase))
+            {
+                existing.Timestamp = timestamp;
+                return;
+            }
+        }
+
+        BlockedPermissions.Add(new BlockedPermissionRecord
+        {
+            Id = !string.IsNullOrWhiteSpace(toolUseId) ? toolUseId : Guid.NewGuid().ToString("N")[..10],
+            ToolName = cleanTool,
+            Target = cleanTarget,
+            Reason = cleanReason,
+            ExactRule = exactRule,
+            BroadRule = broadRule,
+            Timestamp = timestamp
+        });
+
+        OnPropertyChanged(nameof(HasBlockedPermissions));
+        OnPropertyChanged(nameof(PermissionsButtonLabel));
+        BlockedPermissionsChanged?.Invoke();
     }
 }

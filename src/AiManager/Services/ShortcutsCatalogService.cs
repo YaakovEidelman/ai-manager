@@ -42,7 +42,8 @@ public static class ShortcutsCatalogService
                     FromAction(registry, "Chat & Tools", AppAction.EditAgentDetails, "Edit Agent Details", "Open or close the modal to rename or edit the selected agent."),
                     FromAction(registry, "Chat & Tools", AppAction.RemoveAgent, "Remove Selected Agent", "Delete the currently selected agent after confirmation."),
                     FromAction(registry, "Chat & Tools", AppAction.ToggleSubagents, "Toggle Subagents Tree", "Expand or collapse the subagents tree for the selected agent."),
-                    FromAction(registry, "Chat & Tools", AppAction.ToggleTasks, "Toggle Shells & Monitors", "Show or hide background shells and monitor tasks.")
+                    FromAction(registry, "Chat & Tools", AppAction.ToggleTasks, "Toggle Shells & Monitors", "Show or hide background shells and monitor tasks."),
+                    FromAction(registry, "Chat & Tools", AppAction.OpenPermissions, "Permissions Dashboard", "Manage blocked tools, allow/deny rules, and conflicts.")
                 ]),
             BuildGroup(
                 "Composer & Input",

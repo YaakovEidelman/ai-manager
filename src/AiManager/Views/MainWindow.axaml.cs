@@ -410,7 +410,8 @@ public sealed partial class MainWindow : Window
         var isTextBoxFocusedBefore = focusedBefore is TextBox;
         var hasOpenModal = vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
             vm.IsDeleteAgentConfirmOpen || vm.IsGroupModalOpen || vm.IsShellsModalOpen ||
-            vm.IsPromptModalOpen || vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen || vm.IsSessionsManagerOpen;
+            vm.IsPromptModalOpen || vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen ||
+            vm.IsPermissionsModalOpen || vm.IsSessionsManagerOpen;
 
         if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Global, out var globalAction))
         {
@@ -632,6 +633,22 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsShortcutsModalOpen)
         {
+            return;
+        }
+
+        if (vm.IsPermissionsModalOpen)
+        {
+            if (PermissionRuleInput.IsFocused && e.Key == Key.Enter)
+            {
+                vm.AddCustomAllowRule();
+                e.Handled = true;
+            }
+            else if (!PermissionRuleInput.IsFocused && e.KeyModifiers == KeyModifiers.None && e.Key == Key.R)
+            {
+                vm.RefreshPermissionsDashboard();
+                e.Handled = true;
+            }
+
             return;
         }
 
@@ -954,6 +971,12 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.IsPermissionsModalOpen)
+        {
+            vm.ClosePermissionsModal();
+            return true;
+        }
+
         if (vm.IsSessionsManagerOpen)
         {
             if (vm.SessionsManager.IsConfirmingDelete)
@@ -1149,7 +1172,8 @@ public sealed partial class MainWindow : Window
             case AppAction.CyclePermissionMode:
                 if (vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
                     vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsPromptModalOpen ||
-                    vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen || vm.IsSessionsManagerOpen)
+                    vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen || vm.IsPermissionsModalOpen ||
+                    vm.IsSessionsManagerOpen)
                 {
                     return false;
                 }
@@ -1182,6 +1206,17 @@ public sealed partial class MainWindow : Window
                 {
                     vm.OpenShortcutsModal();
                     Dispatcher.UIThread.Post(() => ShortcutsSearchInput.Focus(), DispatcherPriority.Background);
+                }
+                return true;
+
+            case AppAction.OpenPermissions:
+                if (vm.IsPermissionsModalOpen)
+                {
+                    vm.ClosePermissionsModal();
+                }
+                else
+                {
+                    vm.OpenPermissionsDashboard();
                 }
                 return true;
 
@@ -2318,6 +2353,7 @@ public sealed partial class MainWindow : Window
         ViewModel.ClosePromptModal();
         ViewModel.CloseRawJsonModal();
         ViewModel.CloseShortcutsModal();
+        ViewModel.ClosePermissionsModal();
         ViewModel.CancelDeleteAgent();
         ViewModel.CloseGroupModal();
     }
@@ -2362,6 +2398,69 @@ public sealed partial class MainWindow : Window
         if (sender is Button { DataContext: AiManager.Models.ShortcutItem item } && ViewModel is not null)
         {
             ViewModel.ResetShortcut(item);
+        }
+    }
+
+    private void OpenPermissions_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.OpenPermissionsDashboard();
+    }
+
+    private void ReplaceConflict_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.PermissionConflictItem conflict } && ViewModel is not null)
+        {
+            ViewModel.ReplaceConflictWithAllow(conflict);
+        }
+    }
+
+    private void RemoveConflictDeny_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.PermissionConflictItem conflict } && ViewModel is not null)
+        {
+            ViewModel.RemovePermissionRule(conflict.DenyRule);
+        }
+    }
+
+    private void RemoveConflictAllow_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.PermissionConflictItem conflict } && ViewModel is not null)
+        {
+            ViewModel.RemovePermissionRule(conflict.AllowRule);
+        }
+    }
+
+    private void AddBlockedExact_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.BlockedPermissionItemViewModel item } && ViewModel is not null)
+        {
+            ViewModel.AddPermissionRuleToSelectedScope(item.ExactRule, AiManager.Models.PermissionRuleKind.Allow);
+        }
+    }
+
+    private void AddBlockedBroad_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.BlockedPermissionItemViewModel item } &&
+            item.HasBroadRule &&
+            ViewModel is not null)
+        {
+            ViewModel.AddPermissionRuleToSelectedScope(item.BroadRule!, AiManager.Models.PermissionRuleKind.Allow);
+        }
+    }
+
+    private void ReplaceBlockedDeny_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.BlockedPermissionItemViewModel item } && ViewModel is not null)
+        {
+            ViewModel.ReplaceBlockedDenyWithAllow(item);
+        }
+    }
+
+    private void RemovePermissionRule_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.PermissionRuleEntry rule } && ViewModel is not null)
+        {
+            ViewModel.RemovePermissionRule(rule);
         }
     }
 
