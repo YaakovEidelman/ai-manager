@@ -24,16 +24,19 @@ public static class ShortcutsCatalogService
                     BuiltIn("Workspace & Navigation", "Expand Subagents", "Expand visible subagents for the selected agent or subagent.", "Ctrl+Right"),
                     BuiltIn("Workspace & Navigation", "Collapse Subagents / Back to Parent", "Collapse expanded subagents or return to the parent agent.", "Ctrl+Left"),
                     FromAction(registry, "Workspace & Navigation", AppAction.OpenSessionsManager, "Manage All Sessions", "Open or close the sessions manager modal."),
-                    FromAction(registry, "Workspace & Navigation", AppAction.OpenSettings, "Settings & Environment", "Open or close global settings and environment variables.")
+                    FromAction(registry, "Workspace & Navigation", AppAction.OpenSettings, "Settings & Environment", "Open or close global settings and environment variables."),
+                    FromAction(registry, "Workspace & Navigation", AppAction.ToggleSidebar, "Toggle Left Sidebar", "Show or hide the left agents sidebar."),
+                    FromAction(registry, "Workspace & Navigation", AppAction.OpenShortcuts, "Keyboard Shortcuts", "Open or close the keyboard shortcuts page.")
                 ]),
             BuildGroup(
                 "Chat & Tools",
                 [
                     FromAction(registry, "Chat & Tools", AppAction.ToggleTerminal, "Toggle Built-in Terminal", "Show or hide the built-in terminal drawer for the selected agent."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenInTerminal, "Open Agent in Terminal", "Launch the selected session in an external terminal window."),
+                    FromAction(registry, "Chat & Tools", AppAction.SwitchModel, "Switch Model", "Open the model switcher menu for the active chat."),
                     FromAction(registry, "Chat & Tools", AppAction.CyclePermissionMode, "Cycle Permission Mode", "Cycle through permission modes for the selected agent."),
                     FromAction(registry, "Chat & Tools", AppAction.InterruptOrCancel, "Interrupt or Cancel", "Close active modals or interrupt the running agent turn."),
-                    FromAction(registry, "Chat & Tools", AppAction.FocusInput, "Focus Message Input", "Move keyboard focus to the composer message input."),
+                    FromAction(registry, "Chat & Tools", AppAction.FocusInput, "Focus Message Input", "Move keyboard focus to the composer message input (also works with Ctrl+/ outside inputs)."),
                     FromAction(registry, "Chat & Tools", AppAction.ExpandAllTools, "Expand All Tool Groups", "Expand every collapsible tool call group in the conversation."),
                     FromAction(registry, "Chat & Tools", AppAction.CollapseAllTools, "Collapse All Tool Groups", "Collapse every collapsible tool call group in the conversation."),
                     FromAction(registry, "Chat & Tools", AppAction.EditAgentDetails, "Edit Agent Details", "Open or close the modal to rename or edit the selected agent."),
@@ -107,9 +110,11 @@ public static class ShortcutsCatalogService
         new()
         {
             Category = category,
+            Action = action,
             ActionName = actionName,
             Description = description,
             Keys = registry.GetDisplayShortcut(action),
+            DefaultKeys = registry.GetDefaultDisplayShortcut(action),
             ConfigKey = ConfigKeysByAction.GetValueOrDefault(action)
         };
 

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using AiManager.Models;
 using AiManager.Services;
+using Avalonia.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -69,7 +70,7 @@ public sealed partial class MainViewModel : ObservableObject
         RebuildSlashCommands();
     }
 
-    public KeybindRegistry Keybinds { get; }
+    public KeybindRegistry Keybinds { get; private set; }
     public SessionsManagerViewModel SessionsManager { get; }
     public double DetectedDesktopScale { get; }
 
@@ -456,8 +457,19 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _shortcutsSearchText = string.Empty;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCapturingShortcut))]
+    private ShortcutItem? _capturingShortcutItem;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasShortcutsStatusMessage))]
+    private string _shortcutsStatusMessage = string.Empty;
+
     public ObservableCollection<ShortcutGroup> ShortcutGroups { get; } = [];
     public string ShortcutsConfigPath => PlatformPaths.GetConfigFilePath();
+    public bool IsCapturingShortcut => CapturingShortcutItem is not null;
+    public bool HasShortcutsStatusMessage => !string.IsNullOrWhiteSpace(ShortcutsStatusMessage);
+    public bool HasAnyCustomShortcuts => _config.Keybindings is { Count: > 0 };
 
     partial void OnShortcutsSearchTextChanged(string value)
     {
@@ -993,6 +1005,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
+        CancelShortcutCapture();
+        ShortcutsStatusMessage = string.Empty;
         if (!string.IsNullOrEmpty(ShortcutsSearchText))
         {
             ShortcutsSearchText = string.Empty;
@@ -1001,17 +1015,201 @@ public sealed partial class MainViewModel : ObservableObject
         {
             RefreshShortcutsCatalog();
         }
+
         IsShortcutsModalOpen = true;
     }
 
     [RelayCommand]
     public void CloseShortcutsModal()
     {
+        CancelShortcutCapture();
         IsShortcutsModalOpen = false;
+    }
+
+    public void BeginShortcutCapture(ShortcutItem item)
+    {
+        if (!item.HasConfigKey)
+        {
+            return;
+        }
+
+        CancelShortcutCapture();
+        item.IsCapturing = true;
+        CapturingShortcutItem = item;
+        ShortcutsStatusMessage = $"press new key combo for {item.ActionName} · backspace to clear · esc to cancel";
+    }
+
+    public void CancelShortcutCapture()
+    {
+        if (CapturingShortcutItem is not null)
+        {
+            CapturingShortcutItem.IsCapturing = false;
+            CapturingShortcutItem = null;
+        }
+    }
+
+    public bool AssignCapturedShortcut(Key key, KeyModifiers modifiers)
+    {
+        if (CapturingShortcutItem is not { ConfigKey: { } configKey } item)
+        {
+            return false;
+        }
+
+        if (key is Key.None or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
+            or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.System or Key.DeadCharProcessed)
+        {
+            return true;
+        }
+
+        var normalizedMods = KeyChord.NormalizeModifiers(modifiers);
+        if (key == Key.Escape && normalizedMods == KeyModifiers.None)
+        {
+            CancelShortcutCapture();
+            ShortcutsStatusMessage = string.Empty;
+            return true;
+        }
+
+        if ((key == Key.Back || key == Key.Delete) && normalizedMods == KeyModifiers.None)
+        {
+            ClearShortcut(item);
+            return true;
+        }
+
+        var chord = new KeyChord(KeybindRegistry.NormalizeKey(key), normalizedMods);
+        AssignShortcut(configKey, chord.FormatDisplay());
+        return true;
+    }
+
+    public void AssignShortcut(string configKey, string spec)
+    {
+        var def = KeybindRegistry.Definitions.FirstOrDefault(d =>
+            string.Equals(d.ConfigKey, configKey, StringComparison.OrdinalIgnoreCase));
+        if (def is null)
+        {
+            return;
+        }
+
+        CancelShortcutCapture();
+        _config.Keybindings ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var trimmed = spec?.Trim() ?? string.Empty;
+        string statusMessage;
+
+        if (!string.IsNullOrWhiteSpace(trimmed) &&
+            !string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase) &&
+            KeyChord.TryParse(trimmed, out var newChord))
+        {
+            var normalizedDisplay = newChord.FormatDisplay();
+            string? conflictKey = null;
+            if (Keybinds.TryFindActionForChord(newChord, def.Scope, out var conflictAction) &&
+                conflictAction != def.Action)
+            {
+                var conflictDef = KeybindRegistry.Definitions.FirstOrDefault(d => d.Action == conflictAction);
+                if (conflictDef is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(conflictDef.DefaultSpec))
+                    {
+                        _config.Keybindings.Remove(conflictDef.ConfigKey);
+                    }
+                    else
+                    {
+                        _config.Keybindings[conflictDef.ConfigKey] = "none";
+                    }
+
+                    conflictKey = conflictDef.ConfigKey;
+                }
+            }
+
+            if (string.Equals(normalizedDisplay, Keybinds.GetDefaultDisplayShortcut(def.Action), StringComparison.OrdinalIgnoreCase))
+            {
+                _config.Keybindings.Remove(def.ConfigKey);
+            }
+            else
+            {
+                _config.Keybindings[def.ConfigKey] = normalizedDisplay;
+            }
+
+            statusMessage = conflictKey is not null
+                ? $"assigned {normalizedDisplay} to {def.ConfigKey} (cleared {conflictKey})"
+                : $"assigned {normalizedDisplay} to {def.ConfigKey}";
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(def.DefaultSpec))
+            {
+                _config.Keybindings.Remove(def.ConfigKey);
+            }
+            else
+            {
+                _config.Keybindings[def.ConfigKey] = "none";
+            }
+
+            statusMessage = $"cleared shortcut for {def.ConfigKey}";
+        }
+
+        if (_config.Keybindings.Count == 0)
+        {
+            _config.Keybindings = null;
+        }
+
+        ApplyKeybindsUpdated(statusMessage);
+    }
+
+    public void ClearShortcut(ShortcutItem item)
+    {
+        if (!item.HasConfigKey)
+        {
+            return;
+        }
+
+        AssignShortcut(item.ConfigKey!, string.Empty);
+    }
+
+    public void ResetShortcut(ShortcutItem item)
+    {
+        if (!item.HasConfigKey)
+        {
+            return;
+        }
+
+        CancelShortcutCapture();
+        if (_config.Keybindings is not null)
+        {
+            _config.Keybindings.Remove(item.ConfigKey!);
+            if (_config.Keybindings.Count == 0)
+            {
+                _config.Keybindings = null;
+            }
+        }
+
+        ApplyKeybindsUpdated($"reset {item.ActionName} to default");
+    }
+
+    [RelayCommand]
+    public void ResetAllShortcuts()
+    {
+        CancelShortcutCapture();
+        _config.Keybindings = null;
+        ApplyKeybindsUpdated("reset all shortcuts to defaults");
+    }
+
+    private void ApplyKeybindsUpdated(string statusMessage)
+    {
+        _store.SaveConfig(_config);
+        Keybinds = new KeybindRegistry(_config.Keybindings);
+        ShortcutsStatusMessage = statusMessage;
+        OnPropertyChanged(nameof(HasAnyCustomShortcuts));
+        OnPropertyChanged(nameof(EmptyHintNewAgent));
+        OnPropertyChanged(nameof(EmptyHintSessions));
+        OnPropertyChanged(nameof(EmptyHintCommands));
+        OnPropertyChanged(nameof(SidebarSessionsShortcut));
+        OnPropertyChanged(nameof(SidebarSettingsShortcut));
+        RefreshShortcutsCatalog();
     }
 
     private void RefreshShortcutsCatalog()
     {
+        CancelShortcutCapture();
         ShortcutGroups.Clear();
         foreach (var group in ShortcutsCatalogService.BuildGroups(Keybinds, ShortcutsSearchText))
         {
@@ -3458,7 +3656,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Toggle Shells & Monitors", Keybinds.GetDisplayShortcut(AppAction.ToggleTasks), "background shell bash powershell monitor tasks", ToggleSelectedTasksDrawer),
             new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
-            new("Switch Model", string.Empty, "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
+            new("Switch Model", Keybinds.GetDisplayShortcut(AppAction.SwitchModel), "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
             new("Toggle Remote Control", string.Empty, "remote control mobile browser phone bridge", () => _ = ToggleSelectedRemoteControlAsync(announceUrl: true)),
             new("Toggle Session Notes", string.Empty, "notes memo scratchpad write", () =>
             {
@@ -3471,8 +3669,8 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
             }),
-            new("Toggle Left Sidebar", string.Empty, "sidebar panel hide show collapse expand left", ToggleSidebar),
-            new("Keyboard Shortcuts", string.Empty, "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
+            new("Toggle Left Sidebar", Keybinds.GetDisplayShortcut(AppAction.ToggleSidebar), "sidebar panel hide show collapse expand left", ToggleSidebar),
+            new("Keyboard Shortcuts", Keybinds.GetDisplayShortcut(AppAction.OpenShortcuts), "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
             new("Inspect Agent Prompt & Memory", string.Empty, "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
             new("Inspect Raw JSON Responses", string.Empty, "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),

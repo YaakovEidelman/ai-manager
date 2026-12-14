@@ -1,6 +1,7 @@
 using AiManager.Models;
 using AiManager.Services;
 using AiManager.ViewModels;
+using Avalonia.Input;
 using Xunit;
 
 namespace AiManager.Tests;
@@ -46,12 +47,18 @@ public sealed class ShortcutsCatalogTests
         Assert.Equal("Ctrl+K", itemsByConfigKey["command_palette"].Keys);
         Assert.Equal("Ctrl+N", itemsByConfigKey["new_agent"].Keys);
         Assert.Equal("Ctrl+O", itemsByConfigKey["open_sessions"].Keys);
-        Assert.Equal("Ctrl+,", itemsByConfigKey["open_settings"].Keys);
+        Assert.Equal("Ctrl+,", itemsByConfigKey["previous_agent"].Keys);
+        Assert.Equal("Ctrl+.", itemsByConfigKey["next_agent"].Keys);
         Assert.Equal("Shift+Tab", itemsByConfigKey["cycle_permission_mode"].Keys);
         Assert.Equal("Ctrl+`", itemsByConfigKey["toggle_terminal"].Keys);
         Assert.Equal("Esc", itemsByConfigKey["interrupt_or_cancel"].Keys);
-        Assert.Equal("unassigned", itemsByConfigKey["focus_input"].DisplayKeys);
-        Assert.False(itemsByConfigKey["focus_input"].HasKeys);
+        Assert.Equal("/", itemsByConfigKey["focus_input"].Keys);
+        Assert.Equal("unassigned", itemsByConfigKey["jump_next_needs_you"].DisplayKeys);
+        Assert.False(itemsByConfigKey["jump_next_needs_you"].HasKeys);
+        Assert.Equal("unassigned", itemsByConfigKey["open_settings"].DisplayKeys);
+        Assert.Contains("switch_model", itemsByConfigKey.Keys);
+        Assert.Contains("toggle_sidebar", itemsByConfigKey.Keys);
+        Assert.Contains("open_shortcuts", itemsByConfigKey.Keys);
     }
 
     [Fact]
@@ -60,8 +67,9 @@ public sealed class ShortcutsCatalogTests
         var overrides = new Dictionary<string, string>
         {
             ["command_palette"] = "Alt+P",
-            ["open_settings"] = "none",
-            ["focus_input"] = "Ctrl+L"
+            ["previous_agent"] = "none",
+            ["open_settings"] = "Ctrl+Alt+S",
+            ["switch_model"] = "Ctrl+M"
         };
         var registry = new KeybindRegistry(overrides);
 
@@ -73,11 +81,12 @@ public sealed class ShortcutsCatalogTests
 
         Assert.Equal("Alt+P", itemsByConfigKey["command_palette"].Keys);
         Assert.Equal("Alt+P", itemsByConfigKey["command_palette"].DisplayKeys);
-        Assert.Equal(string.Empty, itemsByConfigKey["open_settings"].Keys);
-        Assert.Equal("unassigned", itemsByConfigKey["open_settings"].DisplayKeys);
-        Assert.False(itemsByConfigKey["open_settings"].HasKeys);
-        Assert.Equal("Ctrl+L", itemsByConfigKey["focus_input"].Keys);
-        Assert.True(itemsByConfigKey["focus_input"].HasKeys);
+        Assert.Equal(string.Empty, itemsByConfigKey["previous_agent"].Keys);
+        Assert.Equal("unassigned", itemsByConfigKey["previous_agent"].DisplayKeys);
+        Assert.False(itemsByConfigKey["previous_agent"].HasKeys);
+        Assert.Equal("Ctrl+Alt+S", itemsByConfigKey["open_settings"].Keys);
+        Assert.True(itemsByConfigKey["open_settings"].HasKeys);
+        Assert.Equal("Ctrl+M", itemsByConfigKey["switch_model"].Keys);
     }
 
     [Fact]
@@ -153,6 +162,77 @@ public sealed class ShortcutsCatalogTests
 
             vm.CloseShortcutsModal();
             Assert.False(vm.IsShortcutsModalOpen);
+            await vm.ShutdownAllAsync();
+        }
+        finally
+        {
+            await Task.Delay(50);
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task MainViewModel_AssignClearResetAndPersistShortcuts()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-assign-keys-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, "claude");
+        var archiveDir = Path.Combine(root, "archive");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(claudeRoot);
+        Directory.CreateDirectory(archiveDir);
+
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "models.json"));
+            var catalog = new ClaudeSessionCatalog(
+                claudeRoot,
+                archiveDir,
+                Path.Combine(root, "meta.json"),
+                Path.Combine(root, "cache.json"));
+
+            var vm = new MainViewModel(store, catalog);
+            vm.OpenShortcutsModal();
+
+            var switchModelItem = vm.ShortcutGroups.SelectMany(g => g.Items).Single(i => i.ConfigKey == "switch_model");
+            vm.BeginShortcutCapture(switchModelItem);
+            Assert.True(vm.IsCapturingShortcut);
+            Assert.True(switchModelItem.IsCapturing);
+
+            Assert.True(vm.AssignCapturedShortcut(Key.M, KeyModifiers.Control));
+            Assert.False(vm.IsCapturingShortcut);
+            Assert.Equal("Ctrl+M", vm.Keybinds.GetDisplayShortcut(AppAction.SwitchModel));
+            Assert.True(vm.HasAnyCustomShortcuts);
+
+            var toggleSidebarItem = vm.ShortcutGroups.SelectMany(g => g.Items).Single(i => i.ConfigKey == "toggle_sidebar");
+            vm.BeginShortcutCapture(toggleSidebarItem);
+            Assert.True(vm.AssignCapturedShortcut(Key.M, KeyModifiers.Control));
+            Assert.Equal("Ctrl+M", vm.Keybinds.GetDisplayShortcut(AppAction.ToggleSidebar));
+            Assert.Equal(string.Empty, vm.Keybinds.GetDisplayShortcut(AppAction.SwitchModel));
+
+            var reloaded = new MainViewModel(store, catalog);
+            Assert.Equal("Ctrl+M", reloaded.Keybinds.GetDisplayShortcut(AppAction.ToggleSidebar));
+            Assert.Equal(string.Empty, reloaded.Keybinds.GetDisplayShortcut(AppAction.SwitchModel));
+
+            reloaded.OpenShortcutsModal();
+            var reloadedSidebar = reloaded.ShortcutGroups.SelectMany(g => g.Items).Single(i => i.ConfigKey == "toggle_sidebar");
+            Assert.True(reloadedSidebar.IsCustomized);
+            reloaded.ResetShortcut(reloadedSidebar);
+            Assert.Equal(string.Empty, reloaded.Keybinds.GetDisplayShortcut(AppAction.ToggleSidebar));
+
+            var prevAgentItem = reloaded.ShortcutGroups.SelectMany(g => g.Items).Single(i => i.ConfigKey == "previous_agent");
+            reloaded.ClearShortcut(prevAgentItem);
+            Assert.Equal(string.Empty, reloaded.Keybinds.GetDisplayShortcut(AppAction.PreviousAgent));
+
+            reloaded.ResetAllShortcuts();
+            Assert.Equal("Ctrl+,", reloaded.Keybinds.GetDisplayShortcut(AppAction.PreviousAgent));
+            Assert.False(reloaded.HasAnyCustomShortcuts);
+            await reloaded.ShutdownAllAsync();
             await vm.ShutdownAllAsync();
         }
         finally

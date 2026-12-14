@@ -1331,4 +1331,29 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
   </Style>
+
+  <Style Selector="Button.shortcut-key-btn">
+    <Setter Property="Background" Value="{StaticResource BgCode}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="MinWidth" Value="44" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.shortcut-key-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.shortcut-key-btn.unassigned">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+  </Style>
+
+  <Style Selector="Button.shortcut-key-btn.capturing">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+  </Style>
 </Styles>

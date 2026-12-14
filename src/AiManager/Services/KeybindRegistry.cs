@@ -30,7 +30,10 @@ public enum AppAction
     ToggleTasks,
     OpenSettings,
     CyclePermissionMode,
-    ToggleTerminal
+    ToggleTerminal,
+    SwitchModel,
+    ToggleSidebar,
+    OpenShortcuts
 }
 
 public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
@@ -164,11 +167,53 @@ public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
             case "comma":
                 key = Key.OemComma;
                 return true;
+            case ".":
+            case "period":
+            case "dot":
+                key = Key.OemPeriod;
+                return true;
+            case "/":
+            case "slash":
+                key = Key.OemQuestion;
+                return true;
             case "`":
             case "backtick":
             case "tilde":
             case "~":
                 key = Key.OemTilde;
+                return true;
+            case ";":
+            case "semicolon":
+                key = Key.OemSemicolon;
+                return true;
+            case "'":
+            case "quote":
+                key = Key.OemQuotes;
+                return true;
+            case "[":
+            case "lbracket":
+                key = Key.OemOpenBrackets;
+                return true;
+            case "]":
+            case "rbracket":
+                key = Key.OemCloseBrackets;
+                return true;
+            case "\\":
+            case "backslash":
+                key = Key.OemPipe;
+                return true;
+            case "-":
+            case "minus":
+                key = Key.OemMinus;
+                return true;
+            case "=":
+            case "equal":
+            case "plus":
+                key = Key.OemPlus;
+                return true;
+            case "backspace":
+            case "back":
+                key = Key.Back;
                 return true;
         }
 
@@ -197,9 +242,59 @@ public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
             return ",";
         }
 
+        if (key == Key.OemPeriod)
+        {
+            return ".";
+        }
+
+        if (key == Key.OemQuestion || key == Key.Divide)
+        {
+            return "/";
+        }
+
         if (key == Key.OemTilde)
         {
             return "`";
+        }
+
+        if (key == Key.OemSemicolon)
+        {
+            return ";";
+        }
+
+        if (key == Key.OemQuotes)
+        {
+            return "'";
+        }
+
+        if (key == Key.OemOpenBrackets)
+        {
+            return "[";
+        }
+
+        if (key == Key.OemCloseBrackets)
+        {
+            return "]";
+        }
+
+        if (key == Key.OemPipe || key == Key.OemBackslash)
+        {
+            return "\\";
+        }
+
+        if (key == Key.OemMinus)
+        {
+            return "-";
+        }
+
+        if (key == Key.OemPlus)
+        {
+            return "=";
+        }
+
+        if (key == Key.Back)
+        {
+            return "Backspace";
         }
 
         if (key is >= Key.D0 and <= Key.D9)
@@ -229,15 +324,15 @@ public sealed class KeybindRegistry
     [
         new(AppAction.NewAgent, "new_agent", KeybindScope.Global, "Ctrl+N"),
         new(AppAction.CommandPalette, "command_palette", KeybindScope.Global, "Ctrl+K"),
-        new(AppAction.JumpNextNeedsYou, "jump_next_needs_you", KeybindScope.Global, "Ctrl+J"),
-        new(AppAction.PreviousAgent, "previous_agent", KeybindScope.Global, "Ctrl+Up"),
-        new(AppAction.NextAgent, "next_agent", KeybindScope.Global, "Ctrl+Down"),
+        new(AppAction.JumpNextNeedsYou, "jump_next_needs_you", KeybindScope.Global, string.Empty),
+        new(AppAction.PreviousAgent, "previous_agent", KeybindScope.Global, "Ctrl+,"),
+        new(AppAction.NextAgent, "next_agent", KeybindScope.Global, "Ctrl+."),
         new(AppAction.OpenInTerminal, "open_in_terminal", KeybindScope.Global, "Ctrl+T"),
         new(AppAction.InterruptOrCancel, "interrupt_or_cancel", KeybindScope.Global, "Esc"),
         new(AppAction.AllowPermission, "allow_permission", KeybindScope.PermissionPrompt, "Y"),
         new(AppAction.AlwaysAllowPermission, "always_allow_permission", KeybindScope.PermissionPrompt, "A"),
         new(AppAction.DenyPermission, "deny_permission", KeybindScope.PermissionPrompt, "N"),
-        new(AppAction.FocusInput, "focus_input", KeybindScope.Global, string.Empty),
+        new(AppAction.FocusInput, "focus_input", KeybindScope.Global, "/"),
         new(AppAction.ExpandAllTools, "expand_all_tools", KeybindScope.Global, string.Empty),
         new(AppAction.CollapseAllTools, "collapse_all_tools", KeybindScope.Global, string.Empty),
         new(AppAction.RemoveAgent, "remove_agent", KeybindScope.Global, string.Empty),
@@ -245,10 +340,15 @@ public sealed class KeybindRegistry
         new(AppAction.EditAgentDetails, "edit_agent", KeybindScope.Global, string.Empty),
         new(AppAction.ToggleSubagents, "toggle_subagents", KeybindScope.Global, string.Empty),
         new(AppAction.ToggleTasks, "toggle_tasks", KeybindScope.Global, string.Empty),
-        new(AppAction.OpenSettings, "open_settings", KeybindScope.Global, "Ctrl+,"),
+        new(AppAction.OpenSettings, "open_settings", KeybindScope.Global, string.Empty),
         new(AppAction.CyclePermissionMode, "cycle_permission_mode", KeybindScope.Global, "Shift+Tab"),
-        new(AppAction.ToggleTerminal, "toggle_terminal", KeybindScope.Global, "Ctrl+`")
+        new(AppAction.ToggleTerminal, "toggle_terminal", KeybindScope.Global, "Ctrl+`"),
+        new(AppAction.SwitchModel, "switch_model", KeybindScope.Global, string.Empty),
+        new(AppAction.ToggleSidebar, "toggle_sidebar", KeybindScope.Global, string.Empty),
+        new(AppAction.OpenShortcuts, "open_shortcuts", KeybindScope.Global, string.Empty)
     ];
+
+    public static Key NormalizeKey(Key key) => key == Key.Divide ? Key.OemQuestion : key;
 
     private readonly Dictionary<AppAction, (KeybindScope Scope, KeyChord? Chord)> _bindings = [];
 
@@ -290,6 +390,7 @@ public sealed class KeybindRegistry
 
     public bool TryMatch(Key key, KeyModifiers modifiers, KeybindScope scope, out AppAction action)
     {
+        var normalizedKey = NormalizeKey(key);
         var normalized = KeyChord.NormalizeModifiers(modifiers);
         foreach (var def in Definitions)
         {
@@ -298,7 +399,7 @@ public sealed class KeybindRegistry
                 continue;
             }
 
-            if (chord.Key == key && chord.Modifiers == normalized)
+            if (NormalizeKey(chord.Key) == normalizedKey && chord.Modifiers == normalized)
             {
                 action = def.Action;
                 return true;
@@ -309,11 +410,29 @@ public sealed class KeybindRegistry
         return false;
     }
 
+    public bool TryFindActionForChord(KeyChord chord, KeybindScope scope, out AppAction action)
+    {
+        return TryMatch(chord.Key, chord.Modifiers, scope, out action);
+    }
+
     public string GetDisplayShortcut(AppAction action)
     {
         if (_bindings.TryGetValue(action, out var entry) && entry.Chord is { } chord)
         {
             return chord.FormatDisplay();
+        }
+
+        return string.Empty;
+    }
+
+    public string GetDefaultDisplayShortcut(AppAction action)
+    {
+        foreach (var def in Definitions)
+        {
+            if (def.Action == action)
+            {
+                return KeyChord.TryParse(def.DefaultSpec, out var parsed) ? parsed.FormatDisplay() : string.Empty;
+            }
         }
 
         return string.Empty;

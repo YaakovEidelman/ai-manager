@@ -395,7 +395,22 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsShortcutsModalOpen && vm.IsCapturingShortcut)
+        {
+            if (vm.AssignCapturedShortcut(e.Key, e.KeyModifiers))
+            {
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        var focusedBefore = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        var isTextBoxFocusedBefore = focusedBefore is TextBox;
+        var hasOpenModal = vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
+            vm.IsDeleteAgentConfirmOpen || vm.IsGroupModalOpen || vm.IsShellsModalOpen ||
+            vm.IsPromptModalOpen || vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen || vm.IsSessionsManagerOpen;
 
         if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Global, out var globalAction))
         {
@@ -406,19 +421,42 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            if (globalAction == AppAction.InterruptOrCancel)
+            var normalizedMods = KeyChord.NormalizeModifiers(e.KeyModifiers);
+            var isUnmodifiedTypingKey = !normalizedMods.HasFlag(KeyModifiers.Control) &&
+                !normalizedMods.HasFlag(KeyModifiers.Alt) &&
+                !normalizedMods.HasFlag(KeyModifiers.Meta) &&
+                e.Key != Key.Escape &&
+                e.Key != Key.Tab &&
+                e.Key is not (>= Key.F1 and <= Key.F12);
+
+            if (!(isUnmodifiedTypingKey && (isTextBoxFocusedBefore || hasOpenModal)))
             {
-                if (HandleCancelOrInterrupt(vm))
+                if (globalAction == AppAction.InterruptOrCancel)
+                {
+                    if (HandleCancelOrInterrupt(vm))
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+                }
+                else if (TryExecuteGlobalAction(vm, globalAction, hasOpenModal))
                 {
                     e.Handled = true;
                     return;
                 }
             }
-            else if (TryExecuteGlobalAction(vm, globalAction))
-            {
-                e.Handled = true;
-                return;
-            }
+        }
+
+        if (!hasOpenModal &&
+            !SideTerminalControl.IsFocused &&
+            KeyChord.NormalizeModifiers(e.KeyModifiers) == KeyModifiers.Control &&
+            KeybindRegistry.NormalizeKey(e.Key) == Key.OemQuestion &&
+            vm.SelectedAgent is not null)
+        {
+            MessageInput.Focus();
+            MessageInput.CaretIndex = (MessageInput.Text ?? string.Empty).Length;
+            e.Handled = true;
+            return;
         }
 
         if (SideTerminalControl.IsFocused)
@@ -999,7 +1037,7 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private bool TryExecuteGlobalAction(MainViewModel vm, AppAction action)
+    private bool TryExecuteGlobalAction(MainViewModel vm, AppAction action, bool hasOpenModal)
     {
         switch (action)
         {
@@ -1044,11 +1082,13 @@ public sealed partial class MainWindow : Window
                 return true;
 
             case AppAction.FocusInput:
-                if (vm.SelectedAgent is not null)
+                if (!hasOpenModal && vm.SelectedAgent is not null)
                 {
                     MessageInput.Focus();
+                    MessageInput.CaretIndex = (MessageInput.Text ?? string.Empty).Length;
+                    return true;
                 }
-                return true;
+                return false;
 
             case AppAction.ExpandAllTools:
                 vm.SelectedAgent?.SetAllToolGroupsExpanded(true);
@@ -1119,6 +1159,30 @@ public sealed partial class MainWindow : Window
 
             case AppAction.ToggleTerminal:
                 vm.ToggleSelectedTerminal();
+                return true;
+
+            case AppAction.SwitchModel:
+                if (!hasOpenModal && vm.SelectedAgent is not null)
+                {
+                    ShowModelSwitcherFlyout();
+                    return true;
+                }
+                return false;
+
+            case AppAction.ToggleSidebar:
+                vm.ToggleSidebar();
+                return true;
+
+            case AppAction.OpenShortcuts:
+                if (vm.IsShortcutsModalOpen)
+                {
+                    vm.CloseShortcutsModal();
+                }
+                else
+                {
+                    vm.OpenShortcutsModal();
+                    Dispatcher.UIThread.Post(() => ShortcutsSearchInput.Focus(), DispatcherPriority.Background);
+                }
                 return true;
 
             default:
@@ -2273,6 +2337,31 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.OpenShortcutsModal();
             Dispatcher.UIThread.Post(() => ShortcutsSearchInput.Focus(), DispatcherPriority.Background);
+        }
+    }
+
+    private void ShortcutAssign_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.ShortcutItem item } && ViewModel is not null)
+        {
+            Focus();
+            ViewModel.BeginShortcutCapture(item);
+        }
+    }
+
+    private void ShortcutClear_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.ShortcutItem item } && ViewModel is not null)
+        {
+            ViewModel.ClearShortcut(item);
+        }
+    }
+
+    private void ShortcutReset_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.ShortcutItem item } && ViewModel is not null)
+        {
+            ViewModel.ResetShortcut(item);
         }
     }
 

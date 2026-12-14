@@ -17,14 +17,22 @@ public sealed class KeybindRegistryTests
         Assert.True(registry.TryMatch(Key.K, KeyModifiers.Control, KeybindScope.Global, out var palette));
         Assert.Equal(AppAction.CommandPalette, palette);
 
-        Assert.True(registry.TryMatch(Key.J, KeyModifiers.Control, KeybindScope.Global, out var jump));
-        Assert.Equal(AppAction.JumpNextNeedsYou, jump);
+        Assert.False(registry.TryMatch(Key.J, KeyModifiers.Control, KeybindScope.Global, out _));
+        Assert.Equal(string.Empty, registry.GetDisplayShortcut(AppAction.JumpNextNeedsYou));
+        Assert.Equal(string.Empty, registry.GetDisplayShortcut(AppAction.OpenSettings));
 
-        Assert.True(registry.TryMatch(Key.Up, KeyModifiers.Control, KeybindScope.Global, out var prev));
+        Assert.True(registry.TryMatch(Key.OemComma, KeyModifiers.Control, KeybindScope.Global, out var prev));
         Assert.Equal(AppAction.PreviousAgent, prev);
 
-        Assert.True(registry.TryMatch(Key.Down, KeyModifiers.Control, KeybindScope.Global, out var next));
+        Assert.True(registry.TryMatch(Key.OemPeriod, KeyModifiers.Control, KeybindScope.Global, out var next));
         Assert.Equal(AppAction.NextAgent, next);
+
+        Assert.True(registry.TryMatch(Key.OemQuestion, KeyModifiers.None, KeybindScope.Global, out var focus));
+        Assert.Equal(AppAction.FocusInput, focus);
+
+        Assert.True(registry.TryMatch(Key.Divide, KeyModifiers.None, KeybindScope.Global, out var focusNumPad));
+        Assert.Equal(AppAction.FocusInput, focusNumPad);
+        Assert.Equal("/", registry.GetDisplayShortcut(AppAction.FocusInput));
 
         Assert.True(registry.TryMatch(Key.T, KeyModifiers.Control, KeybindScope.Global, out var term));
         Assert.Equal(AppAction.OpenInTerminal, term);
