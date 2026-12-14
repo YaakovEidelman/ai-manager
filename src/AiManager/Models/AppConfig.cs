@@ -13,4 +13,6 @@ public sealed class AppConfig
     public Dictionary<string, string>? BedrockEnvironment { get; set; }
     public Dictionary<string, string>? Keybindings { get; set; }
     public List<string>? Groups { get; set; }
+    public bool? IsSidebarOpen { get; set; }
+    public double? UiScale { get; set; }
 }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using AiManager.Models;
 using AiManager.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -44,6 +45,9 @@ public sealed partial class MainViewModel : ObservableObject
         _store = store;
         _catalog = catalog ?? new ClaudeSessionCatalog();
         _config = _store.LoadConfig();
+        _isSidebarOpen = _config.IsSidebarOpen ?? true;
+        DetectedDesktopScale = OperatingSystem.IsLinux() ? DisplayScaleService.DetectLinuxDesktopScale() : 1.0;
+        _configuredUiScale = _config.UiScale is > 0 ? DisplayScaleService.ClampScale(_config.UiScale.Value) : null;
         Keybinds = new KeybindRegistry(_config.Keybindings);
         SessionsManager = new SessionsManagerViewModel(
             _catalog,
@@ -67,6 +71,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public KeybindRegistry Keybinds { get; }
     public SessionsManagerViewModel SessionsManager { get; }
+    public double DetectedDesktopScale { get; }
 
     public ObservableCollection<AgentViewModel> NeedsYouAgents { get; } = [];
     public ObservableCollection<AgentViewModel> WorkingAgents { get; } = [];
@@ -293,6 +298,24 @@ public sealed partial class MainViewModel : ObservableObject
     private string _settingsAutoRemoteControl = string.Empty;
 
     [ObservableProperty]
+    private double? _configuredUiScale;
+
+    [ObservableProperty]
+    private string _effectiveUiScaleLabel = "100%";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScaleAuto))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale90))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale100))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale110))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale125))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale140))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale150))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale175))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsScale200))]
+    private string _settingsUiScale = string.Empty;
+
+    [ObservableProperty]
     private bool _isSessionsManagerOpen;
 
     [ObservableProperty]
@@ -425,6 +448,23 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    private bool _isSidebarOpen = true;
+
+    [ObservableProperty]
+    private bool _isShortcutsModalOpen;
+
+    [ObservableProperty]
+    private string _shortcutsSearchText = string.Empty;
+
+    public ObservableCollection<ShortcutGroup> ShortcutGroups { get; } = [];
+    public string ShortcutsConfigPath => PlatformPaths.GetConfigFilePath();
+
+    partial void OnShortcutsSearchTextChanged(string value)
+    {
+        RefreshShortcutsCatalog();
+    }
+
+    [ObservableProperty]
     private bool _isDeleteAgentConfirmOpen;
 
     [ObservableProperty]
@@ -458,6 +498,15 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsSettingsRcDefault => string.IsNullOrWhiteSpace(SettingsAutoRemoteControl);
     public bool IsSettingsRcOn => string.Equals(SettingsAutoRemoteControl, "true", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsRcOff => string.Equals(SettingsAutoRemoteControl, "false", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsScaleAuto => string.IsNullOrWhiteSpace(SettingsUiScale);
+    public bool IsSettingsScale90 => IsScaleSelected(0.9);
+    public bool IsSettingsScale100 => IsScaleSelected(1.0);
+    public bool IsSettingsScale110 => IsScaleSelected(1.1);
+    public bool IsSettingsScale125 => IsScaleSelected(1.25);
+    public bool IsSettingsScale140 => IsScaleSelected(1.4);
+    public bool IsSettingsScale150 => IsScaleSelected(1.5);
+    public bool IsSettingsScale175 => IsScaleSelected(1.75);
+    public bool IsSettingsScale200 => IsScaleSelected(2.0);
     public bool IsNewAgentStandard => !NewAgentUseBedrock;
     private bool DisableHooks => _config.DisableHooks ?? true;
     private bool EnableChrome => _config.EnableChrome ?? true;
@@ -706,6 +755,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsPromptModalOpen = false;
         IsRawJsonModalOpen = false;
+        IsShortcutsModalOpen = false;
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -786,6 +836,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsRawJsonModalOpen = false;
+        IsShortcutsModalOpen = false;
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -896,6 +947,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsShortcutsModalOpen = false;
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
@@ -917,6 +969,54 @@ public sealed partial class MainViewModel : ObservableObject
 
         RefreshRawJsonFilter(initialEntry ?? GetCurrentRawJsonSource().LastOrDefault());
         IsRawJsonModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void ToggleSidebar()
+    {
+        IsSidebarOpen = !IsSidebarOpen;
+        _config.IsSidebarOpen = IsSidebarOpen;
+        _store.SaveConfig(_config);
+    }
+
+    [RelayCommand]
+    public void OpenShortcutsModal()
+    {
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
+        IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
+        IsSessionsManagerOpen = false;
+        if (!string.IsNullOrEmpty(ShortcutsSearchText))
+        {
+            ShortcutsSearchText = string.Empty;
+        }
+        else
+        {
+            RefreshShortcutsCatalog();
+        }
+        IsShortcutsModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseShortcutsModal()
+    {
+        IsShortcutsModalOpen = false;
+    }
+
+    private void RefreshShortcutsCatalog()
+    {
+        ShortcutGroups.Clear();
+        foreach (var group in ShortcutsCatalogService.BuildGroups(Keybinds, ShortcutsSearchText))
+        {
+            ShortcutGroups.Add(group);
+        }
     }
 
     [RelayCommand]
@@ -1786,6 +1886,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
         IsGroupModalOpen = false;
+        IsShortcutsModalOpen = false;
         SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
         SettingsBedrockEnvText = EnvVarParser.Format(_config.BedrockEnvironment);
@@ -1796,6 +1897,7 @@ public sealed partial class MainViewModel : ObservableObject
             false => "false",
             _ => string.Empty
         };
+        SettingsUiScale = FormatScaleSetting(ConfiguredUiScale);
         IsSettingsOpen = true;
     }
 
@@ -1824,6 +1926,20 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void SetSettingsUiScale(string value)
+    {
+        SettingsUiScale = value?.Trim() ?? string.Empty;
+    }
+
+    public void UpdateEffectiveUiScale(double layoutMultiplier, double renderScaling)
+    {
+        var totalPct = (int)Math.Round(layoutMultiplier * Math.Max(0.5, renderScaling) * 100.0);
+        EffectiveUiScaleLabel = ConfiguredUiScale.HasValue
+            ? $"{(int)Math.Round(ConfiguredUiScale.Value * 100)}%"
+            : $"auto ({totalPct}%)";
+    }
+
+    [RelayCommand]
     public void SaveSettings()
     {
         _config.PermissionMode = string.IsNullOrWhiteSpace(SettingsPermissionMode)
@@ -1836,6 +1952,21 @@ public sealed partial class MainViewModel : ObservableObject
             "false" => false,
             _ => null
         };
+        if (string.IsNullOrWhiteSpace(SettingsUiScale))
+        {
+            _config.UiScale = null;
+        }
+        else if (double.TryParse(SettingsUiScale, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedScale) &&
+                 parsedScale > 0)
+        {
+            _config.UiScale = DisplayScaleService.ClampScale(parsedScale);
+        }
+        else
+        {
+            _config.UiScale = null;
+        }
+
+        ConfiguredUiScale = _config.UiScale;
         var parsedEnv = EnvVarParser.Parse(SettingsGlobalEnvText);
         _config.Environment = parsedEnv.Count == 0 ? null : parsedEnv;
         var parsedBedrock = EnvVarParser.Parse(SettingsBedrockEnvText);
@@ -1844,6 +1975,33 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshAllAgentsStartupInfo();
         RebuildSlashCommands();
         IsSettingsOpen = false;
+    }
+
+    private bool IsScaleSelected(double target)
+    {
+        return double.TryParse(SettingsUiScale, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) &&
+               Math.Abs(val - target) < 0.005;
+    }
+
+    private static string FormatScaleSetting(double? scale)
+    {
+        if (scale is not > 0)
+        {
+            return string.Empty;
+        }
+
+        var clamped = DisplayScaleService.ClampScale(scale.Value);
+        if (Math.Abs(clamped - 1.0) < 0.005)
+        {
+            return "1.0";
+        }
+
+        if (Math.Abs(clamped - 2.0) < 0.005)
+        {
+            return "2.0";
+        }
+
+        return clamped.ToString("0.##", CultureInfo.InvariantCulture);
     }
 
     [RelayCommand]
@@ -3313,6 +3471,8 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
             }),
+            new("Toggle Left Sidebar", string.Empty, "sidebar panel hide show collapse expand left", ToggleSidebar),
+            new("Keyboard Shortcuts", string.Empty, "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
             new("Inspect Agent Prompt & Memory", string.Empty, "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
             new("Inspect Raw JSON Responses", string.Empty, "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),

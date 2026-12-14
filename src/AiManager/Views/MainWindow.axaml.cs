@@ -27,6 +27,7 @@ public sealed partial class MainWindow : Window
     private bool _initialScrollDone;
     private bool _userScrolledManually;
     private double _savedTerminalWidth = 480;
+    private double _activeLayoutScale = 1.0;
 
     public MainWindow()
     {
@@ -37,6 +38,7 @@ public sealed partial class MainWindow : Window
         DataContextChanged += OnDataContextChanged;
         Opened += OnWindowOpened;
         Closed += OnWindowClosed;
+        ScalingChanged += (_, _) => ApplyUiScale();
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
@@ -74,6 +76,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusTerminalRequested += OnFocusTerminalRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
+        ApplyUiScale();
         _initialScrollDone = false;
         if (IsLoaded)
         {
@@ -83,7 +86,22 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowOpened(object? sender, EventArgs e)
     {
+        ApplyUiScale();
         ScheduleInitialScrollToBottom();
+    }
+
+    private void ApplyUiScale()
+    {
+        var nextScale = DisplayScaleService.ComputeLayoutMultiplier(
+            ViewModel?.ConfiguredUiScale,
+            ViewModel?.DetectedDesktopScale ?? 1.0,
+            RenderScaling,
+            OperatingSystem.IsLinux());
+        ViewModel?.UpdateEffectiveUiScale(nextScale, RenderScaling);
+        _activeLayoutScale = nextScale;
+        RootScaleHost.LayoutTransform = Math.Abs(nextScale - 1.0) < 0.005
+            ? null
+            : new ScaleTransform(nextScale, nextScale);
     }
 
     private void ScheduleInitialScrollToBottom()
@@ -230,6 +248,12 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
         {
             HookSelectedAgentTerminal(ViewModel.SelectedAgent);
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.ConfiguredUiScale))
+        {
+            ApplyUiScale();
             return;
         }
 
@@ -568,6 +592,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsShortcutsModalOpen)
+        {
+            return;
+        }
+
         if (vm.IsPromptModalOpen)
         {
             if (e.Key == Key.Up)
@@ -881,6 +910,12 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.IsShortcutsModalOpen)
+        {
+            vm.CloseShortcutsModal();
+            return true;
+        }
+
         if (vm.IsSessionsManagerOpen)
         {
             if (vm.SessionsManager.IsConfirmingDelete)
@@ -1074,7 +1109,7 @@ public sealed partial class MainWindow : Window
             case AppAction.CyclePermissionMode:
                 if (vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
                     vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsPromptModalOpen ||
-                    vm.IsRawJsonModalOpen || vm.IsSessionsManagerOpen)
+                    vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen || vm.IsSessionsManagerOpen)
                 {
                     return false;
                 }
@@ -1540,16 +1575,33 @@ public sealed partial class MainWindow : Window
 
         foreach (var option in primary)
         {
-            flyout.Items.Add(CreateModelMenuItem(vm, target, option));
+            var menuItem = CreateModelMenuItem(vm, target, option);
+            if (Math.Abs(_activeLayoutScale - 1.0) >= 0.005)
+            {
+                menuItem.FontSize = 12.0 * _activeLayoutScale;
+            }
+
+            flyout.Items.Add(menuItem);
         }
 
         if (overflow.Count > 0)
         {
             flyout.Items.Add(new Separator());
             var moreItem = new MenuItem { Header = "More models" };
+            if (Math.Abs(_activeLayoutScale - 1.0) >= 0.005)
+            {
+                moreItem.FontSize = 12.0 * _activeLayoutScale;
+            }
+
             foreach (var option in overflow)
             {
-                moreItem.Items.Add(CreateModelMenuItem(vm, target, option));
+                var subItem = CreateModelMenuItem(vm, target, option);
+                if (Math.Abs(_activeLayoutScale - 1.0) >= 0.005)
+                {
+                    subItem.FontSize = 12.0 * _activeLayoutScale;
+                }
+
+                moreItem.Items.Add(subItem);
             }
 
             flyout.Items.Add(moreItem);
@@ -1974,7 +2026,13 @@ public sealed partial class MainWindow : Window
         rootPanel.Children.Add(scroll);
 
         card.Child = rootPanel;
-        flyout.Content = card;
+        flyout.Content = Math.Abs(_activeLayoutScale - 1.0) >= 0.005
+            ? new LayoutTransformControl
+            {
+                LayoutTransform = new ScaleTransform(_activeLayoutScale, _activeLayoutScale),
+                Child = card
+            }
+            : card;
         flyout.Opened += (_, _) =>
         {
             if (activeRow is not null)
@@ -2195,6 +2253,7 @@ public sealed partial class MainWindow : Window
         ViewModel.CloseShellsModal();
         ViewModel.ClosePromptModal();
         ViewModel.CloseRawJsonModal();
+        ViewModel.CloseShortcutsModal();
         ViewModel.CancelDeleteAgent();
         ViewModel.CloseGroupModal();
     }
@@ -2205,6 +2264,15 @@ public sealed partial class MainWindow : Window
         {
             _ = ViewModel.OpenSessionsManagerAsync();
             Dispatcher.UIThread.Post(() => SessionsSearchInput.Focus(), DispatcherPriority.Background);
+        }
+    }
+
+    private void SidebarShortcuts_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.OpenShortcutsModal();
+            Dispatcher.UIThread.Post(() => ShortcutsSearchInput.Focus(), DispatcherPriority.Background);
         }
     }
 

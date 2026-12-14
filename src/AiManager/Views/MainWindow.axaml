@@ -910,11 +910,31 @@
     </DataTemplate>
   </Window.DataTemplates>
 
+  <LayoutTransformControl x:Name="RootScaleHost">
   <Grid>
-    <Grid ColumnDefinitions="248,*">
-      <Border Grid.Column="0" Classes="sidebar">
-        <Grid RowDefinitions="*,Auto">
-          <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+    <Grid ColumnDefinitions="Auto,*">
+      <Border Grid.Column="0"
+              Width="248"
+              IsVisible="{Binding IsSidebarOpen}"
+              Classes="sidebar">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <Border Grid.Row="0" Classes="sidebar-header">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="agents"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{StaticResource TextMuted}"
+                         VerticalAlignment="Center" />
+              <Button Grid.Column="1"
+                      Classes="sidebar-toggle-btn"
+                      Command="{Binding ToggleSidebarCommand}"
+                      ToolTip.Tip="hide sidebar">
+                <TextBlock Text="&#171;" FontSize="13" />
+              </Button>
+            </Grid>
+          </Border>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="0,14,0,14" Spacing="16">
             <StackPanel IsVisible="{Binding HasNeedsYou}" Spacing="2">
               <TextBlock Text="NEEDS YOU" Classes="group-header-accent" />
@@ -1004,9 +1024,9 @@
             </Button>
           </StackPanel>
           </ScrollViewer>
-          <Border Grid.Row="1"
+          <Border Grid.Row="2"
                   Classes="sidebar-footer-bar">
-            <Grid ColumnDefinitions="*,Auto,*">
+            <Grid ColumnDefinitions="*,Auto,*,Auto,*">
               <Border Grid.Column="0"
                       Classes="sidebar-footer-cell"
                       PointerPressed="SidebarSessions_PointerPressed">
@@ -1023,6 +1043,16 @@
               </Border>
               <Border Grid.Column="1" Classes="sidebar-footer-sep" />
               <Border Grid.Column="2"
+                      Classes="sidebar-footer-cell"
+                      PointerPressed="SidebarShortcuts_PointerPressed"
+                      ToolTip.Tip="view all keyboard shortcuts">
+                <TextBlock Text="keys"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextDim}"
+                           HorizontalAlignment="Center" />
+              </Border>
+              <Border Grid.Column="3" Classes="sidebar-footer-sep" />
+              <Border Grid.Column="4"
                       Classes="sidebar-footer-cell"
                       PointerPressed="SidebarSettings_PointerPressed">
                 <Grid ColumnDefinitions="*,Auto">
@@ -1043,6 +1073,18 @@
 
       <Grid Grid.Column="1" Background="{StaticResource BgMain}">
         <Grid IsVisible="{Binding !HasActiveSelection}">
+          <Button Classes="sidebar-toggle-btn"
+                  IsVisible="{Binding !IsSidebarOpen}"
+                  Command="{Binding ToggleSidebarCommand}"
+                  ToolTip.Tip="show sidebar"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Top"
+                  Margin="16,14">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="&#187;" FontSize="13" />
+              <TextBlock Text="sidebar" FontSize="11.5" />
+            </StackPanel>
+          </Button>
           <StackPanel HorizontalAlignment="Center"
                       VerticalAlignment="Center"
                       Spacing="10">
@@ -1069,9 +1111,20 @@
                     RowDefinitions="Auto,Auto,*,Auto,Auto"
                     IsVisible="{Binding IsViewingParentAgent}">
             <Border Grid.Row="0"
-                    DataContext="{Binding SelectedAgent}"
                     Classes="chat-header">
-              <Grid ColumnDefinitions="*,Auto">
+              <Grid ColumnDefinitions="Auto,*">
+                <Button Grid.Column="0"
+                        Classes="sidebar-toggle-btn"
+                        IsVisible="{Binding !IsSidebarOpen}"
+                        Command="{Binding ToggleSidebarCommand}"
+                        ToolTip.Tip="show sidebar"
+                        Margin="0,0,10,0"
+                        VerticalAlignment="Center">
+                  <TextBlock Text="&#187;" FontSize="13" />
+                </Button>
+                <Grid Grid.Column="1"
+                      ColumnDefinitions="*,Auto"
+                      DataContext="{Binding SelectedAgent}">
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
                   <TextBlock Text="{Binding StatusSymbol}"
                              FontSize="{StaticResource FontSizeBase}"
@@ -1167,6 +1220,7 @@
                                Foreground="{StaticResource TextDim}" />
                   </Button>
                 </StackPanel>
+              </Grid>
               </Grid>
             </Border>
 
@@ -1337,9 +1391,20 @@
                     RowDefinitions="Auto,*,Auto"
                     IsVisible="{Binding IsViewingSubagent}">
                 <Border Grid.Row="0"
-                        DataContext="{Binding SelectedSubagent}"
                         Classes="subagent-chat-header">
-                  <Grid ColumnDefinitions="Auto,*,Auto">
+                  <Grid ColumnDefinitions="Auto,*">
+                    <Button Grid.Column="0"
+                            Classes="sidebar-toggle-btn"
+                            IsVisible="{Binding !IsSidebarOpen}"
+                            Command="{Binding ToggleSidebarCommand}"
+                            ToolTip.Tip="show sidebar"
+                            Margin="0,0,10,0"
+                            VerticalAlignment="Center">
+                      <TextBlock Text="&#187;" FontSize="13" />
+                    </Button>
+                    <Grid Grid.Column="1"
+                          ColumnDefinitions="Auto,*,Auto"
+                          DataContext="{Binding SelectedSubagent}">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0" VerticalAlignment="Center">
                       <Button Classes="flat-action"
                               Click="BackToParent_Click">
@@ -1391,6 +1456,7 @@
                     <TextBlock Text="stop" FontSize="11.5" Foreground="{StaticResource AccentNeedsYou}" />
                   </Button>
                 </StackPanel>
+              </Grid>
               </Grid>
             </Border>
 
@@ -2512,6 +2578,9 @@
               HorizontalAlignment="Center"
               VerticalAlignment="Center"
               PointerPressed="ModalCard_PointerPressed">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto"
+                      MaxHeight="680">
         <StackPanel Spacing="16">
           <TextBlock Text="settings"
                      FontSize="{StaticResource FontSizeMd}"
@@ -2594,6 +2663,81 @@
                        TextWrapping="Wrap" />
           </StackPanel>
 
+          <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="ui scale"
+                         FontSize="11.5"
+                         Foreground="{StaticResource TextDim}"
+                         VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1"
+                         Text="{Binding EffectiveUiScaleLabel}"
+                         FontSize="11"
+                         Foreground="{StaticResource TextMuted}"
+                         VerticalAlignment="Center" />
+            </Grid>
+            <WrapPanel Orientation="Horizontal">
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScaleAuto}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter=""
+                      Content="auto"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale90}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="0.9"
+                      Content="90%"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale100}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="1.0"
+                      Content="100%"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale110}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="1.1"
+                      Content="110%"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale125}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="1.25"
+                      Content="125%"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale140}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="1.4"
+                      Content="140%"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale150}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="1.5"
+                      Content="150%"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale175}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="1.75"
+                      Content="175%"
+                      Margin="0,0,6,6" />
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsSettingsScale200}"
+                      Command="{Binding SetSettingsUiScaleCommand}"
+                      CommandParameter="2.0"
+                      Content="200%"
+                      Margin="0,0,6,6" />
+            </WrapPanel>
+            <TextBlock Text="auto detects Linux desktop scaling · takes effect immediately on save"
+                       FontSize="11"
+                       Foreground="{StaticResource TextMuted}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+
           <StackPanel Spacing="6">
             <TextBlock Text="global environment variables" FontSize="11.5" Foreground="{StaticResource TextDim}" />
             <TextBox x:Name="SettingsGlobalEnvInput"
@@ -2637,6 +2781,7 @@
             </Button>
           </StackPanel>
         </StackPanel>
+        </ScrollViewer>
       </Border>
     </Border>
 
@@ -3137,6 +3282,113 @@
       </Border>
     </Border>
 
+    <Border IsVisible="{Binding IsShortcutsModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              MaxWidth="780"
+              Margin="24,20"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="shell-tabs-header">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
+                  <TextBlock Text="keyboard shortcuts"
+                             FontSize="{StaticResource FontSizeMd}"
+                             FontWeight="Medium"
+                             Foreground="{StaticResource TextPrimary}" />
+                  <TextBlock Text="{Binding ShortcutsConfigPath, StringFormat='customize keybindings in {0}'}"
+                             FontSize="11"
+                             Foreground="{StaticResource TextMuted}"
+                             TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Classes="flat-action"
+                        Command="{Binding CloseShortcutsModalCommand}"
+                        VerticalAlignment="Center">
+                  <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
+                </Button>
+              </Grid>
+              <TextBox x:Name="ShortcutsSearchInput"
+                       Text="{Binding ShortcutsSearchText, Mode=TwoWay}"
+                       PlaceholderText="filter shortcuts..."
+                       FontSize="{StaticResource FontSizeSm}"
+                       Padding="8,5" />
+            </StackPanel>
+          </Border>
+
+          <ScrollViewer Grid.Row="1"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding ShortcutGroups}"
+                          Margin="20,14,20,20">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="16" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="m:ShortcutGroup">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding Category}"
+                               Classes="shortcut-section-header" />
+                    <ItemsControl ItemsSource="{Binding Items}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="4" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="m:ShortcutItem">
+                          <Border Classes="shortcut-row">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                              <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <TextBlock Text="{Binding ActionName}"
+                                             FontSize="{StaticResource FontSizeSm}"
+                                             FontWeight="Medium"
+                                             Foreground="{StaticResource TextPrimary}"
+                                             VerticalAlignment="Center" />
+                                  <Border Classes="tag-pill"
+                                          IsVisible="{Binding HasConfigKey}"
+                                          VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ConfigKeyLabel}"
+                                               FontSize="10"
+                                               Foreground="{StaticResource TextMuted}" />
+                                  </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding Description}"
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextDim}"
+                                           TextWrapping="Wrap" />
+                              </StackPanel>
+                              <Border Grid.Column="1"
+                                      Classes="shortcut-key-badge"
+                                      Classes.unassigned="{Binding !HasKeys}"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DisplayKeys}"
+                                           FontSize="11.5"
+                                           FontWeight="Medium"
+                                           Foreground="{StaticResource TextPrimary}"
+                                           HorizontalAlignment="Center" />
+                              </Border>
+                            </Grid>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Border>
+
     <Border IsVisible="{Binding IsDeleteAgentConfirmOpen}"
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
@@ -3213,4 +3465,5 @@
       </Border>
     </Border>
   </Grid>
+  </LayoutTransformControl>
 </Window>
