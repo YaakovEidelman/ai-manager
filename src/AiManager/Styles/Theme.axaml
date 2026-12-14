@@ -42,6 +42,16 @@
     <SolidColorBrush x:Key="RemoteOnText">#1D7A46</SolidColorBrush>
     <SolidColorBrush x:Key="RemoteOnBg">#EAF7EF</SolidColorBrush>
     <SolidColorBrush x:Key="RemoteOnBorder">#B9E2C9</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeBg">#FDF8EE</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeHeaderBg">#F7ECD6</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeBorder">#D89A3C</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeText">#9A5706</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeBg">#F3F7FD</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeHeaderBg">#E6EFFC</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeBorder">#90B6EC</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeText">#1A62C6</SolidColorBrush>
+    <SolidColorBrush x:Key="CompactBg">#F4F4F0</SolidColorBrush>
+    <SolidColorBrush x:Key="CompactBorder">#D9D9D1</SolidColorBrush>
   </Styles.Resources>
 
   <Style Selector="Window">
@@ -106,6 +116,8 @@
 
   <Style Selector="Border.agent-row">
     <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="10,8" />
     <Setter Property="Margin" Value="8,1" />
@@ -118,9 +130,11 @@
 
   <Style Selector="Border.agent-row.selected">
     <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
   </Style>
 
   <Style Selector="Border.chat-header">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
     <Setter Property="Padding" Value="28,14" />
@@ -276,6 +290,7 @@
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="BoxShadow" Value="0 6 20 0 #18000000" />
   </Style>
 
   <Style Selector="Border.modal-backdrop">
@@ -287,6 +302,7 @@
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
+    <Setter Property="BoxShadow" Value="0 12 36 0 #26000000" />
   </Style>
 
   <Style Selector="ListBox.minimal-list">
@@ -307,6 +323,35 @@
 
   <Style Selector="ListBox.minimal-list ListBoxItem:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="ListBox.raw-json-list">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="ListBox.raw-json-list ListBoxItem">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="8,7" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+
+  <Style Selector="ListBox.raw-json-list ListBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="ListBox.raw-json-list ListBoxItem:selected">
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+  </Style>
+
+  <Style Selector="ListBox.raw-json-list ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
   </Style>
 
   <Style Selector="Border.md-code-block">
@@ -439,6 +484,8 @@
 
   <Style Selector="Border.subagent-row">
     <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="8,6" />
     <Setter Property="Margin" Value="0,1" />
@@ -451,6 +498,7 @@
 
   <Style Selector="Border.subagent-row.selected">
     <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
   </Style>
 
   <Style Selector="Border.subagent-row.done">
@@ -495,6 +543,8 @@
 
   <Style Selector="Border.fork-row">
     <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="8,6" />
     <Setter Property="Margin" Value="0,1" />
@@ -507,6 +557,7 @@
 
   <Style Selector="Border.fork-row.selected">
     <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
   </Style>
 
   <Style Selector="TextBlock.agent-glyph">
@@ -673,14 +724,94 @@
   </Style>
 
   <Style Selector="Border.message-dots-rail">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="5,7" />
+    <Setter Property="Margin" Value="0,0,10,0" />
+  </Style>
+
+  <Style Selector="Border.raw-json-rail">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="5,7" />
+    <Setter Property="Margin" Value="0,0,10,0" />
+  </Style>
+
+  <Style Selector="Border.json-dot-pill">
+    <Setter Property="Width" Value="8" />
+    <Setter Property="Height" Value="3" />
+    <Setter Property="CornerRadius" Value="1.5" />
+    <Setter Property="Background" Value="{StaticResource BorderFocus}" />
+  </Style>
+
+  <Style Selector="Border.json-dot-pill.llm">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="3.5" />
+    <Setter Property="CornerRadius" Value="1.75" />
+    <Setter Property="Background" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Button.message-dot:pointerover Border.json-dot-pill">
+    <Setter Property="Background" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.json-filter-chip">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Padding" Value="4,8,10,8" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Button.json-filter-chip:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.json-filter-chip.active">
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.json-filter-chip.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  </Style>
+
+  <Style Selector="Button.message-counter-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="FontSize" Value="9.5" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Button.message-counter-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
   <Style Selector="Button.message-dot">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="5,2" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="11" />
+    <Setter Property="Padding" Value="4,0" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
@@ -689,16 +820,17 @@
   </Style>
 
   <Style Selector="Border.dot-pill">
-    <Setter Property="Width" Value="6" />
-    <Setter Property="Height" Value="6" />
-    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Width" Value="8" />
+    <Setter Property="Height" Value="3" />
+    <Setter Property="CornerRadius" Value="1.5" />
     <Setter Property="Background" Value="{StaticResource BorderFocus}" />
   </Style>
 
   <Style Selector="Border.dot-pill.merged">
-    <Setter Property="Width" Value="6" />
-    <Setter Property="Height" Value="10" />
-    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Width" Value="16" />
+    <Setter Property="Height" Value="5" />
+    <Setter Property="CornerRadius" Value="2.5" />
+    <Setter Property="Background" Value="{StaticResource TextMuted}" />
   </Style>
 
   <Style Selector="Button.message-dot:pointerover Border.dot-pill">
@@ -706,17 +838,53 @@
   </Style>
 
   <Style Selector="Border.dot-pill.active">
-    <Setter Property="Width" Value="8" />
-    <Setter Property="Height" Value="8" />
-    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="4" />
+    <Setter Property="CornerRadius" Value="2" />
     <Setter Property="Background" Value="{StaticResource TextPrimary}" />
   </Style>
 
   <Style Selector="Border.dot-pill.merged.active">
-    <Setter Property="Width" Value="8" />
-    <Setter Property="Height" Value="12" />
-    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Width" Value="20" />
+    <Setter Property="Height" Value="5" />
+    <Setter Property="CornerRadius" Value="2.5" />
     <Setter Property="Background" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="FlyoutPresenter.jump-flyout-presenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="Border.jump-popover">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Width" Value="320" />
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="BoxShadow" Value="0 6 20 0 #18000000" />
+  </Style>
+
+  <Style Selector="Button.jump-popover-row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="9,6" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.jump-popover-row:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.jump-popover-row.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
   </Style>
 
   <Style Selector="Border.context-bar-track">
@@ -797,8 +965,23 @@
   <Style Selector="SelectableTextBlock.user-bubble-text">
     <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="TextWrapping" Value="WrapWithOverflow" />
     <Setter Property="LineHeight" Value="21" />
+  </Style>
+
+  <Style Selector="Button.user-bubble-toggle">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4,1" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+  </Style>
+
+  <Style Selector="Button.user-bubble-toggle:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
   <Style Selector="SelectableTextBlock.user-bubble-text.notice">
@@ -894,6 +1077,14 @@
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
+  <Style Selector="Border.fork-tree Button.subagent-drawer-toggle, Border.subagent-tree Button.subagent-drawer-toggle">
+    <Setter Property="Margin" Value="10,0,4,2" />
+  </Style>
+
+  <Style Selector="Border.fork-tree Border.subagent-tree, Border.subagent-tree Border.subagent-tree, Border.fork-tree Border.fork-tree">
+    <Setter Property="Margin" Value="10,2,0,4" />
+  </Style>
+
   <Style Selector="Button.remote-btn">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
@@ -933,15 +1124,15 @@
   </Style>
 
   <Style Selector="Border.local-shell-card">
-    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{StaticResource ShellModeBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+    <Setter Property="BorderThickness" Value="2,1,1,1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="12,10" />
   </Style>
 
   <Style Selector="Border.local-shell-card.error">
-    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+    <Setter Property="BorderBrush" Value="{StaticResource ShellModeBorder}" />
   </Style>
 
   <Style Selector="Border.local-shell-output">
@@ -950,6 +1141,98 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Padding" Value="10,8" />
+  </Style>
+
+  <Style Selector="Border.compact-card">
+    <Setter Property="Background" Value="{StaticResource CompactBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource CompactBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="12,8" />
+  </Style>
+
+  <Style Selector="Border.slash-command-card">
+    <Setter Property="Background" Value="{StaticResource SlashModeBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource SlashModeBorder}" />
+    <Setter Property="BorderThickness" Value="2,1,1,1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="12,9" />
+  </Style>
+
+  <Style Selector="Border.slash-command-card.error">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+  </Style>
+
+  <Style Selector="Border.tag-pill-shell">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+
+  <Style Selector="Border.tag-pill-slash">
+    <Setter Property="Background" Value="{StaticResource BedrockBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BedrockBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+
+  <Style Selector="Border.composer-box">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Border.composer-box:focus-within">
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+  </Style>
+
+  <Style Selector="Border.composer-box.shell-mode">
+    <Setter Property="Background" Value="{StaticResource ShellModeBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource ShellModeBorder}" />
+    <Setter Property="BorderThickness" Value="2,1,1,1" />
+  </Style>
+
+  <Style Selector="Border.composer-box.slash-mode">
+    <Setter Property="Background" Value="{StaticResource SlashModeBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource SlashModeBorder}" />
+    <Setter Property="BorderThickness" Value="2,1,1,1" />
+  </Style>
+
+  <Style Selector="Border.composer-mode-bar">
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+
+  <Style Selector="Border.composer-mode-bar.shell-mode">
+    <Setter Property="Background" Value="{StaticResource ShellModeHeaderBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+  </Style>
+
+  <Style Selector="Border.composer-mode-bar.slash-mode">
+    <Setter Property="Background" Value="{StaticResource SlashModeHeaderBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BedrockBorder}" />
+  </Style>
+
+  <Style Selector="TextBox.composer-input">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+  </Style>
+
+  <Style Selector="TextBox.composer-input:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <Style Selector="TextBox.composer-input:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
   </Style>
 
   <Style Selector="Border.terminal-side-pane">

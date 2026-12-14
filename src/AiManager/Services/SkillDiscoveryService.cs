@@ -161,7 +161,8 @@ public static class SkillDiscoveryService
             return new SlashCommandInfo(
                 resolvedName,
                 Truncate(description ?? string.Empty, 72),
-                Truncate(argumentHint ?? string.Empty, 40));
+                Truncate(argumentHint ?? string.Empty, 40),
+                "skill");
         }
         catch
         {
@@ -310,7 +311,8 @@ public static class SkillDiscoveryService
 
         var desc = !string.IsNullOrWhiteSpace(incoming.Description) ? incoming.Description : existing.Description;
         var hint = !string.IsNullOrWhiteSpace(incoming.ArgumentHint) ? incoming.ArgumentHint : existing.ArgumentHint;
-        byName[incoming.Name] = new SlashCommandInfo(existing.Name, desc, hint);
+        var source = !string.IsNullOrWhiteSpace(incoming.Source) ? incoming.Source : existing.Source;
+        byName[incoming.Name] = new SlashCommandInfo(existing.Name, desc, hint, source);
     }
 
     private static string UnquoteYaml(string value)

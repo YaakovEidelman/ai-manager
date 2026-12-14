@@ -11,10 +11,101 @@ public abstract partial class ConversationItem : ObservableObject
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;
 }
 
-public sealed class UserMessageItem : ConversationItem
+public sealed partial class UserMessageItem : ConversationItem
 {
+    public const int CollapseCharThreshold = 600;
+    public const int CollapseLineThreshold = 10;
+    public const int CollapsedPreviewMaxLines = 4;
+    public const int CollapsedPreviewMaxChars = 280;
+
     public required string Text { get; init; }
     public bool IsSystemNotice { get; init; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayText))]
+    [NotifyPropertyChangedFor(nameof(ExpandChevron))]
+    [NotifyPropertyChangedFor(nameof(ToggleTooltip))]
+    [NotifyPropertyChangedFor(nameof(CollapsedToggleHint))]
+    private bool _isExpanded = true;
+
+    public int LineCount => CountLines(Text);
+
+    public bool IsCollapsible => !IsSystemNotice && (Text.Length > CollapseCharThreshold || LineCount > CollapseLineThreshold);
+
+    public string DisplayText => !IsCollapsible || IsExpanded ? Text : CollapsedPreviewText;
+
+    public string CollapsedPreviewText => BuildCollapsedPreview(Text);
+
+    public string ExpandChevron => IsExpanded ? "▾" : "▸";
+
+    public string ToggleTooltip => IsExpanded ? "collapse long prompt" : "expand full prompt";
+
+    public string CollapsedToggleHint => IsExpanded ? $"{LineCount} lines" : $"{LineCount} lines · {Text.Length:N0} chars";
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        if (IsCollapsible)
+        {
+            IsExpanded = !IsExpanded;
+        }
+    }
+
+    private static int CountLines(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0;
+        }
+
+        var normalized = text.Replace("\r\n", "\n").Replace("\r", "\n");
+        var count = 1;
+        for (var i = 0; i < normalized.Length; i++)
+        {
+            if (normalized[i] == '\n')
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static string BuildCollapsedPreview(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var normalized = text.Replace("\r\n", "\n").Replace("\r", "\n");
+        var lines = normalized.Split('\n');
+        var shortened = false;
+        string preview;
+
+        if (lines.Length > CollapsedPreviewMaxLines)
+        {
+            preview = string.Join('\n', lines.Take(CollapsedPreviewMaxLines));
+            shortened = true;
+        }
+        else
+        {
+            preview = normalized;
+        }
+
+        if (preview.Length > CollapsedPreviewMaxChars)
+        {
+            preview = preview[..CollapsedPreviewMaxChars];
+            shortened = true;
+        }
+
+        if (!shortened)
+        {
+            return preview;
+        }
+
+        return preview.TrimEnd() + "...";
+    }
 }
 
 public sealed partial class LocalShellCommandItem : ConversationItem
@@ -256,6 +347,121 @@ public sealed partial class ToolActivityGroupItem : ConversationItem
     public void ToggleExpanded()
     {
         IsExpanded = !IsExpanded;
+    }
+}
+
+public sealed partial class CompactSummaryItem : ConversationItem
+{
+    public string Trigger { get; init; } = string.Empty;
+    public int? PreTokens { get; init; }
+    public int? DurationMs { get; init; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSummaryContent))]
+    [NotifyPropertyChangedFor(nameof(PrefixSymbol))]
+    [NotifyPropertyChangedFor(nameof(SummaryLine))]
+    private string _summaryContent = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PrefixSymbol))]
+    [NotifyPropertyChangedFor(nameof(SummaryLine))]
+    private bool _isExpanded;
+
+    public bool HasSummaryContent => !string.IsNullOrWhiteSpace(SummaryContent);
+
+    public string PrefixSymbol => !HasSummaryContent
+        ? "\u00b7"
+        : IsExpanded ? "\u25be" : "\u25b8";
+
+    public string TitleText
+    {
+        get
+        {
+            var label = string.Equals(Trigger, "auto", StringComparison.OrdinalIgnoreCase)
+                ? "auto-compacted conversation"
+                : "conversation compacted";
+            return PreTokens is > 0
+                ? $"{label} \u00b7 from {FormatCompactTokens(PreTokens.Value)} tokens"
+                : label;
+        }
+    }
+
+    public string SummaryLine => $"{PrefixSymbol} {TitleText}";
+
+    [RelayCommand]
+    public void ToggleExpanded()
+    {
+        if (HasSummaryContent)
+        {
+            IsExpanded = !IsExpanded;
+        }
+    }
+
+    private static string FormatCompactTokens(int tokens)
+    {
+        if (tokens >= 1_000_000)
+        {
+            return $"{tokens / 1_000_000.0:0.#}M";
+        }
+
+        if (tokens >= 1_000)
+        {
+            return $"{tokens / 1_000.0:0.#}k";
+        }
+
+        return tokens.ToString();
+    }
+}
+
+public sealed partial class SlashCommandItem : ConversationItem
+{
+    public required string CommandName { get; init; }
+    public string Arguments { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusGlyph))]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
+    [NotifyPropertyChangedFor(nameof(IsErrorState))]
+    private bool _isRunning;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusGlyph))]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
+    [NotifyPropertyChangedFor(nameof(IsErrorState))]
+    private bool _isError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
+    private string _statusLabel = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOutput))]
+    [NotifyPropertyChangedFor(nameof(CanToggleExpanded))]
+    private string _output = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExpandChevron))]
+    private bool _isExpanded = true;
+
+    public string CommandLine => string.IsNullOrWhiteSpace(Arguments) ? CommandName : $"{CommandName} {Arguments}";
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+    public bool HasOutput => !string.IsNullOrWhiteSpace(Output);
+    public bool CanToggleExpanded => HasOutput;
+    public bool IsErrorState => !IsRunning && IsError;
+    public string StatusGlyph => IsRunning ? "\u25d0" : IsError ? "\u00d7" : "\u2713";
+    public string StatusBadgeText => !string.IsNullOrWhiteSpace(StatusLabel)
+        ? StatusLabel
+        : (IsRunning ? "running..." : IsError ? "failed" : "done");
+    public string ExpandChevron => IsExpanded ? "\u25be" : "\u25b8";
+
+    [RelayCommand]
+    public void ToggleExpanded()
+    {
+        if (HasOutput)
+        {
+            IsExpanded = !IsExpanded;
+        }
     }
 }
 

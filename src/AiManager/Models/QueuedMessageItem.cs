@@ -8,6 +8,7 @@ public sealed partial class QueuedMessageItem : ObservableObject
 {
     public required string Id { get; init; }
     public required string Text { get; init; }
+    public string? SlashDescription { get; init; }
 
     public string PreviewText => BuildPreview(Text);
 

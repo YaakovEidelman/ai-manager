@@ -192,6 +192,99 @@ public sealed class ConversationBuilder
                     });
                 }
                 break;
+
+            case CompactBoundaryEvent compactEv:
+                if (!_seenUuids.Add(compactEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && compactEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                items.Add(new CompactSummaryItem
+                {
+                    Trigger = compactEv.Trigger,
+                    PreTokens = compactEv.PreTokens,
+                    DurationMs = compactEv.DurationMs,
+                    IsExpanded = false,
+                    ParentToolUseId = compactEv.ParentToolUseId,
+                    Timestamp = compactEv.Timestamp
+                });
+                break;
+
+            case CompactSummaryEvent summaryEv:
+                if (!_seenUuids.Add(summaryEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && summaryEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                if (items.Count > 0 && items[^1] is CompactSummaryItem existingCompact && !existingCompact.HasSummaryContent)
+                {
+                    existingCompact.SummaryContent = summaryEv.SummaryContent;
+                }
+                else
+                {
+                    items.Add(new CompactSummaryItem
+                    {
+                        Trigger = "compact",
+                        SummaryContent = summaryEv.SummaryContent,
+                        IsExpanded = false,
+                        ParentToolUseId = summaryEv.ParentToolUseId,
+                        Timestamp = summaryEv.Timestamp
+                    });
+                }
+                break;
+
+            case SlashCommandOutputEvent slashOutEv:
+                if (!_seenUuids.Add(slashOutEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && slashOutEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                if (items.Count > 0 && items[^1] is SlashCommandItem existingSlash)
+                {
+                    existingSlash.Output = string.IsNullOrWhiteSpace(existingSlash.Output)
+                        ? slashOutEv.Output
+                        : $"{existingSlash.Output}\n{slashOutEv.Output}";
+                    if (slashOutEv.IsError)
+                    {
+                        existingSlash.IsError = true;
+                    }
+                }
+                else if (items.Count > 0 &&
+                         items[^1] is CompactSummaryItem &&
+                         string.Equals(slashOutEv.Output.Trim(), "Compacted", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+                else if (!string.IsNullOrWhiteSpace(slashOutEv.Output))
+                {
+                    items.Add(new SlashCommandItem
+                    {
+                        CommandName = "/command",
+                        Output = slashOutEv.Output,
+                        IsRunning = false,
+                        IsError = slashOutEv.IsError,
+                        StatusLabel = slashOutEv.IsError ? "failed" : "done",
+                        IsExpanded = true,
+                        ParentToolUseId = slashOutEv.ParentToolUseId,
+                        Timestamp = slashOutEv.Timestamp
+                    });
+                }
+                break;
         }
     }
 }

@@ -29,6 +29,9 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
 
     protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
 
+    public static string NormalizeLineEndings(string text) =>
+        string.IsNullOrEmpty(text) ? string.Empty : text.Replace("\r\n", "\n").Replace("\r", "\n");
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -51,6 +54,7 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
             return;
         }
 
+        Text = null;
         inlines.Clear();
         _links.Clear();
         var offset = 0;
@@ -110,27 +114,51 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
                 offset += 1;
             }
         }
+
+        InvalidateMeasure();
+        InvalidateVisual();
     }
 
     private void RenderPlainLinkText()
     {
-        var text = PlainLinkText;
+        var normalized = NormalizeLineEndings(PlainLinkText);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            Inlines?.Clear();
+            _links.Clear();
+            Text = string.Empty;
+            InvalidateMeasure();
+            InvalidateVisual();
+            return;
+        }
+
+        var segments = InlineLinkParser.ParsePlainTextLinks(normalized);
+        var hasLinks = segments.Any(s => s.Kind == InlineSegmentKind.Link && !string.IsNullOrWhiteSpace(s.Target));
+        if (!hasLinks)
+        {
+            Inlines?.Clear();
+            _links.Clear();
+            Text = normalized;
+            InvalidateMeasure();
+            InvalidateVisual();
+            return;
+        }
+
         var inlines = Inlines;
         if (inlines is null)
         {
-            Text = text;
+            _links.Clear();
+            Text = normalized;
+            InvalidateMeasure();
+            InvalidateVisual();
             return;
         }
 
+        Text = null;
         inlines.Clear();
         _links.Clear();
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
 
         var linkBrush = ResolveBrush("TextLink", "#1A62C6");
-        var segments = InlineLinkParser.ParsePlainTextLinks(text);
         var offset = 0;
 
         foreach (var segment in segments)
@@ -140,22 +168,42 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
                 continue;
             }
 
-            if (segment.Kind == InlineSegmentKind.Link && !string.IsNullOrWhiteSpace(segment.Target))
+            var isLink = segment.Kind == InlineSegmentKind.Link && !string.IsNullOrWhiteSpace(segment.Target);
+            var parts = segment.Text.Split('\n');
+            for (var i = 0; i < parts.Length; i++)
             {
-                inlines.Add(new Run(segment.Text)
+                if (i > 0)
                 {
-                    Foreground = linkBrush,
-                    TextDecorations = global::Avalonia.Media.TextDecorations.Underline
-                });
-                _links.Add((offset, segment.Text.Length, segment.Target));
-            }
-            else
-            {
-                inlines.Add(new Run(segment.Text));
-            }
+                    inlines.Add(new LineBreak());
+                    offset += 1;
+                }
 
-            offset += segment.Text.Length;
+                var part = parts[i];
+                if (part.Length == 0)
+                {
+                    continue;
+                }
+
+                if (isLink)
+                {
+                    inlines.Add(new Run(part)
+                    {
+                        Foreground = linkBrush,
+                        TextDecorations = global::Avalonia.Media.TextDecorations.Underline
+                    });
+                    _links.Add((offset, part.Length, segment.Target!));
+                }
+                else
+                {
+                    inlines.Add(new Run(part));
+                }
+
+                offset += part.Length;
+            }
         }
+
+        InvalidateMeasure();
+        InvalidateVisual();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)

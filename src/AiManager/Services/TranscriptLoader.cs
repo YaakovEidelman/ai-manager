@@ -9,7 +9,8 @@ public static class TranscriptLoader
         string transcriptPath,
         ObservableCollection<ConversationItem> targetItems,
         ConversationBuilder builder,
-        Action<ClaudeEvent>? onMetadataEvent = null)
+        Action<ClaudeEvent>? onMetadataEvent = null,
+        Action<string>? onRawLine = null)
     {
         builder.Reset();
         targetItems.Clear();
@@ -28,6 +29,8 @@ public static class TranscriptLoader
             {
                 continue;
             }
+
+            onRawLine?.Invoke(line);
 
             var events = ClaudeProtocol.ParseStreamLine(line);
             foreach (var ev in events)

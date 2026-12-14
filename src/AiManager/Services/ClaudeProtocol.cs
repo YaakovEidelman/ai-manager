@@ -22,12 +22,16 @@ public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Pre
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
 public sealed record AskUserQuestionEvent(AskUserQuestionPromptItem Prompt) : ClaudeEvent;
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
-public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp, string? ParentToolUseId = null) : ClaudeEvent;
 public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null) : ClaudeEvent;
 public sealed record BackgroundTaskSnapshot(string TaskId, string TaskType, string Description, DateTimeOffset? StartedAtUtc);
 public sealed record BackgroundTaskStartedEvent(string TaskId, string? ToolUseId, string TaskType, string Description, string? Command, string? OutputFile, DateTimeOffset StartedAtUtc) : ClaudeEvent;
 public sealed record BackgroundTasksChangedEvent(List<BackgroundTaskSnapshot> Tasks) : ClaudeEvent;
 public sealed record UsageUpdateEvent(int? InputTokens, int? CacheCreationTokens, int? CacheReadTokens, int? OutputTokens, int? ContextWindow, string? Model, double? TotalCostUsd, string? ParentToolUseId = null) : ClaudeEvent;
+public sealed record CompactBoundaryEvent(string Uuid, string Trigger, int? PreTokens, int? DurationMs, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record CompactSummaryEvent(string Uuid, string SummaryContent, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record CompactingStatusEvent(bool IsCompacting) : ClaudeEvent;
+public sealed record SlashCommandOutputEvent(string Uuid, string Output, bool IsError, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 
 public static class ClaudeProtocol
 {
@@ -489,6 +493,10 @@ public static class ClaudeProtocol
                 var prompt = GetString(root, "prompt");
                 var spawnDepth = GetInt(root, "spawn_depth", 1);
                 var isBackground = GetBool(root, "is_backgrounded");
+                var parentToolUseId = GetString(root, "parent_tool_use_id")
+                    ?? GetString(root, "parentToolUseId")
+                    ?? GetString(root, "parent_task_id")
+                    ?? GetString(root, "parentTaskId");
                 events.Add(new SubagentStartedEvent(
                     taskId,
                     toolUseId,
@@ -497,7 +505,8 @@ public static class ClaudeProtocol
                     prompt,
                     spawnDepth,
                     isBackground,
-                    timestamp));
+                    timestamp,
+                    parentToolUseId));
             }
             else
             {
@@ -572,12 +581,64 @@ public static class ClaudeProtocol
 
             events.Add(new BackgroundTasksChangedEvent(snapshots));
         }
+        else if (subtype is "compact_boundary" or "microcompact_boundary")
+        {
+            var uuid = GetString(root, "uuid") ?? Guid.NewGuid().ToString("N");
+            var parentToolUseId = GetString(root, "parent_tool_use_id");
+            var timestamp = GetTimestamp(root);
+            var trigger = subtype == "microcompact_boundary" ? "auto" : "manual";
+            int? preTokens = null;
+            int? durationMs = null;
+
+            if ((root.TryGetProperty("compactMetadata", out var meta) ||
+                 root.TryGetProperty("compact_metadata", out meta)) &&
+                meta.ValueKind == JsonValueKind.Object)
+            {
+                trigger = GetString(meta, "trigger") ?? trigger;
+                var pt = GetInt(meta, "preTokens", 0);
+                if (pt <= 0)
+                {
+                    pt = GetInt(meta, "pre_tokens", 0);
+                }
+
+                if (pt > 0)
+                {
+                    preTokens = pt;
+                }
+
+                var dur = GetInt(meta, "durationMs", 0);
+                if (dur <= 0)
+                {
+                    dur = GetInt(meta, "duration_ms", 0);
+                }
+
+                if (dur > 0)
+                {
+                    durationMs = dur;
+                }
+            }
+
+            events.Add(new CompactBoundaryEvent(uuid, trigger, preTokens, durationMs, parentToolUseId, timestamp));
+        }
         else if (subtype == "status")
         {
             var mode = GetString(root, "permissionMode");
             if (!string.IsNullOrWhiteSpace(mode))
             {
                 events.Add(new PermissionModeChangedEvent(mode));
+            }
+
+            if (root.TryGetProperty("status", out var statusEl))
+            {
+                if (statusEl.ValueKind == JsonValueKind.String &&
+                    string.Equals(statusEl.GetString(), "compacting", StringComparison.OrdinalIgnoreCase))
+                {
+                    events.Add(new CompactingStatusEvent(true));
+                }
+                else if (statusEl.ValueKind == JsonValueKind.Null)
+                {
+                    events.Add(new CompactingStatusEvent(false));
+                }
             }
         }
         else if (subtype == "bridge_state")
@@ -597,7 +658,7 @@ public static class ClaudeProtocol
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var list = new List<SlashCommandInfo>();
 
-            void ReadNameArray(string propName)
+            void ReadNameArray(string propName, string source)
             {
                 if (!root.TryGetProperty(propName, out var arr) || arr.ValueKind != JsonValueKind.Array)
                 {
@@ -612,14 +673,14 @@ public static class ClaudeProtocol
                         var clean = name.Trim().TrimStart('/');
                         if (seen.Add(clean))
                         {
-                            list.Add(new SlashCommandInfo(clean, string.Empty, string.Empty));
+                            list.Add(new SlashCommandInfo(clean, string.Empty, string.Empty, source));
                         }
                     }
                 }
             }
 
-            ReadNameArray("skills");
-            ReadNameArray("slash_commands");
+            ReadNameArray("skills", "skill");
+            ReadNameArray("slash_commands", "claude");
 
             if (list.Count > 0)
             {
@@ -761,6 +822,8 @@ public static class ClaudeProtocol
     {
         var isMeta = GetBool(root, "isMeta");
         var isSynthetic = GetBool(root, "isSynthetic");
+        var isCompactSummary = GetBool(root, "isCompactSummary") || GetBool(root, "is_compact_summary");
+        var isVisibleInTranscriptOnly = GetBool(root, "isVisibleInTranscriptOnly") || GetBool(root, "is_visible_in_transcript_only");
         var sourceToolUseId = GetString(root, "sourceToolUseID");
 
         if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
@@ -780,7 +843,7 @@ public static class ClaudeProtocol
         if (content.ValueKind == JsonValueKind.String)
         {
             var text = content.GetString();
-            EmitUserTextBlock($"{uuid}:user", text, isMeta, isSynthetic, sourceToolUseId, parentToolUseId, timestamp, events);
+            EmitUserTextBlock($"{uuid}:user", text, isMeta, isSynthetic, isCompactSummary, isVisibleInTranscriptOnly, sourceToolUseId, parentToolUseId, timestamp, events);
             return;
         }
 
@@ -813,7 +876,7 @@ public static class ClaudeProtocol
             else if (blockType == "text")
             {
                 var text = GetString(block, "text");
-                EmitUserTextBlock($"{uuid}:user:{index}", text, isMeta, isSynthetic, sourceToolUseId, parentToolUseId, timestamp, events);
+                EmitUserTextBlock($"{uuid}:user:{index}", text, isMeta, isSynthetic, isCompactSummary, isVisibleInTranscriptOnly, sourceToolUseId, parentToolUseId, timestamp, events);
             }
 
             index++;
@@ -825,6 +888,8 @@ public static class ClaudeProtocol
         string? text,
         bool isMeta,
         bool isSynthetic,
+        bool isCompactSummary,
+        bool isVisibleInTranscriptOnly,
         string? sourceToolUseId,
         string? parentToolUseId,
         DateTimeOffset timestamp,
@@ -842,6 +907,22 @@ public static class ClaudeProtocol
             return;
         }
 
+        if (IsCompactSummaryText(text, isCompactSummary, isVisibleInTranscriptOnly))
+        {
+            events.Add(new CompactSummaryEvent(eventUuid, text!.Trim(), parentToolUseId, timestamp));
+            return;
+        }
+
+        if (TryParseLocalCommandOutputXml(eventUuid, text, parentToolUseId, timestamp, out var localCmdOutEv))
+        {
+            if (localCmdOutEv is not null)
+            {
+                events.Add(localCmdOutEv);
+            }
+
+            return;
+        }
+
         if (IsIgnoredUserText(text))
         {
             return;
@@ -853,7 +934,7 @@ public static class ClaudeProtocol
             return;
         }
 
-        if (isMeta)
+        if (isMeta || isVisibleInTranscriptOnly)
         {
             return;
         }
@@ -1191,6 +1272,70 @@ public static class ClaudeProtocol
         }
 
         return text.Replace("\r\n", "\n").Split('\n').Length;
+    }
+
+    private static bool IsCompactSummaryText(string? text, bool isCompactSummary, bool isVisibleInTranscriptOnly)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        if (isCompactSummary)
+        {
+            return true;
+        }
+
+        var trimmed = text.TrimStart();
+        if (trimmed.StartsWith("This session is being continued from a previous conversation", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return isVisibleInTranscriptOnly &&
+            trimmed.Contains("The summary below covers the earlier portion of the conversation", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryParseLocalCommandOutputXml(
+        string eventUuid,
+        string? text,
+        string? parentToolUseId,
+        DateTimeOffset timestamp,
+        out SlashCommandOutputEvent? outputEvent)
+    {
+        outputEvent = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        if (!trimmed.StartsWith("<local-command-stdout>", StringComparison.Ordinal) &&
+            !trimmed.StartsWith("<local-command-stderr>", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var stdout = ExtractXmlTagValue(trimmed, "local-command-stdout");
+        var stderr = ExtractXmlTagValue(trimmed, "local-command-stderr");
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(stdout))
+        {
+            parts.Add(LocalShellRunner.StripAnsi(stdout).Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(stderr))
+        {
+            parts.Add(LocalShellRunner.StripAnsi(stderr).Trim());
+        }
+
+        var combined = string.Join(Environment.NewLine, parts);
+        if (!string.IsNullOrWhiteSpace(combined))
+        {
+            outputEvent = new SlashCommandOutputEvent(eventUuid, combined, !string.IsNullOrWhiteSpace(stderr), parentToolUseId, timestamp);
+        }
+
+        return true;
     }
 
     private static bool IsIgnoredUserText(string? text)

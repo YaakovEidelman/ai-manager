@@ -10,8 +10,10 @@ namespace AiManager.ViewModels;
 
 public sealed partial class SubagentViewModel : ObservableObject
 {
+    private const int MaxRawJsonEntries = 500;
     private readonly ConversationBuilder _builder = new(acceptSubagentEvents: true);
     private bool _transcriptLoaded;
+    private int _rawJsonSequence;
 
     public SubagentViewModel(
         AgentViewModel parent,
@@ -38,13 +40,51 @@ public sealed partial class SubagentViewModel : ObservableObject
     public int SpawnDepth { get; set; }
     public string? TranscriptFilePath { get; set; }
     public bool IsBackground { get; set; }
+    public string? ParentSubagentId { get; set; }
     public string? InitialPrompt { get; private set; }
     public string DraftInput { get; set; } = string.Empty;
     private DateTimeOffset _initialPromptTimestamp = DateTimeOffset.UtcNow;
 
     public ObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
+    public ObservableCollection<SubagentViewModel> ChildSubagents { get; } = [];
+    public ObservableCollection<SubagentViewModel> VisibleChildSubagents { get; } = [];
+    public ObservableCollection<RawJsonEntry> RawJsonEntries { get; } = [];
+    public ObservableCollection<RawJsonRailItem> RawJsonRailItems { get; } = [];
+    public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
+    public string RawJsonCountText => RawJsonEntries.Count.ToString();
+    public event Action<RawJsonEntry>? RawJsonEntryAdded;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HeaderSubtitle))]
+    [NotifyPropertyChangedFor(nameof(IndentMargin))]
+    private SubagentViewModel? _parentSubagent;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExpandChevron))]
+    [NotifyPropertyChangedFor(nameof(HasExpandedChildSubagents))]
+    private bool _isChildrenExpanded;
+
+    public bool HasChildSubagents => ChildSubagents.Count > 0;
+    public bool HasVisibleChildSubagents => VisibleChildSubagents.Count > 0;
+    public bool HasExpandedChildSubagents => VisibleChildSubagents.Count > 0 && IsChildrenExpanded;
+    public string ExpandChevron => IsChildrenExpanded ? "\u25be" : "\u25b8";
+    public string ChildSubagentsHeaderText => VisibleChildSubagents.Count == 1 ? "1 subagent" : $"{VisibleChildSubagents.Count} subagents";
+    public bool HasWorkingChildSubagent => ChildSubagents.Any(HasWorkingInSubtree);
+    public bool HasNeedsYouChildSubagent => ChildSubagents.Any(HasNeedsYouInSubtree);
     public bool HasUserMessageDots => UserMessageDots.Count > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UserMessageCounterText))]
+    private int _totalUserMessages;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UserMessageCounterText))]
+    private int _activeUserMessageNumber;
+
+    public string UserMessageCounterText => TotalUserMessages > 0
+        ? $"{Math.Clamp(ActiveUserMessageNumber, 1, TotalUserMessages)}/{TotalUserMessages}"
+        : string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HeaderName))]
@@ -143,11 +183,13 @@ public sealed partial class SubagentViewModel : ObservableObject
     public bool HasSummary => !string.IsNullOrWhiteSpace(Summary);
     public string HeaderName => AgentViewModel.FormatHeaderName(Name);
     public string? HeaderNameTooltip => AgentViewModel.IsHeaderNameTruncated(Name) ? Name : null;
-    public string HeaderSubtitle => $"{SubagentType} \u00b7 child of {Parent.Name}";
+    public string HeaderSubtitle => ParentSubagent is not null
+        ? $"{SubagentType} \u00b7 child of {ParentSubagent.Name}"
+        : $"{SubagentType} \u00b7 child of {Parent.Name}";
     public string SubagentStatusBadge => $"subagent \u00b7 {SubagentType}";
     public string ParentNameLabel => $"parent: {Parent.HeaderName}";
     public string RoutingHint => $"messages here go to {Parent.HeaderName} about subagent \"{HeaderName}\"";
-    public Thickness IndentMargin => new(SpawnDepth > 1 ? 10 : 0, 0, 0, 0);
+    public Thickness IndentMargin => new(ParentSubagent is null && SpawnDepth > 1 ? Math.Min(3, SpawnDepth - 1) * 10 : 0, 0, 0, 0);
 
     public int ContextRemainingTokens => Math.Max(0, ContextWindowTokens - ContextUsedTokens);
     public int ContextUsedPercent => ContextWindowTokens > 0
@@ -304,13 +346,40 @@ public sealed partial class SubagentViewModel : ObservableObject
         }
 
         _transcriptLoaded = true;
+        RawJsonEntries.Clear();
+        RawJsonRailItems.Clear();
+        Interlocked.Exchange(ref _rawJsonSequence, 0);
+        var pendingLines = new Queue<string>(MaxRawJsonEntries + 1);
+        var totalLines = 0;
         TranscriptLoader.LoadFromFile(TranscriptFilePath, Items, _builder, ev =>
         {
             if (ev is UsageUpdateEvent usageEv)
             {
                 ApplyUsageUpdate(usageEv);
             }
+        }, line =>
+        {
+            totalLines++;
+            pendingLines.Enqueue(line);
+            if (pendingLines.Count > MaxRawJsonEntries)
+            {
+                pendingLines.Dequeue();
+            }
         });
+        Interlocked.Exchange(ref _rawJsonSequence, totalLines);
+        var seq = totalLines - pendingLines.Count;
+        foreach (var line in pendingLines)
+        {
+            RawJsonEntries.Add(RawJsonEntry.Parse(line, ++seq));
+        }
+
+        foreach (var railItem in RawJsonRailItem.BuildRailItems(RawJsonEntries))
+        {
+            RawJsonRailItems.Add(railItem);
+        }
+
+        OnPropertyChanged(nameof(HasRawJsonEntries));
+        OnPropertyChanged(nameof(RawJsonCountText));
         if (!string.IsNullOrWhiteSpace(InitialPrompt) &&
             !Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), InitialPrompt, StringComparison.Ordinal)))
         {
@@ -326,6 +395,79 @@ public sealed partial class SubagentViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void ToggleChildrenExpanded()
+    {
+        if (VisibleChildSubagents.Count > 0)
+        {
+            IsChildrenExpanded = !IsChildrenExpanded;
+        }
+    }
+
+    public void RefreshVisibleChildren(bool showCompleted)
+    {
+        foreach (var child in ChildSubagents)
+        {
+            child.RefreshVisibleChildren(showCompleted);
+        }
+
+        var desired = ChildSubagents
+            .Where(c => showCompleted || !c.IsDone || c.HasVisibleChildSubagents)
+            .ToList();
+        SyncCollection(VisibleChildSubagents, desired);
+        if (VisibleChildSubagents.Count == 0 && IsChildrenExpanded)
+        {
+            IsChildrenExpanded = false;
+        }
+
+        OnPropertyChanged(nameof(HasChildSubagents));
+        OnPropertyChanged(nameof(HasVisibleChildSubagents));
+        OnPropertyChanged(nameof(HasExpandedChildSubagents));
+        OnPropertyChanged(nameof(ChildSubagentsHeaderText));
+        OnPropertyChanged(nameof(HasWorkingChildSubagent));
+        OnPropertyChanged(nameof(HasNeedsYouChildSubagent));
+    }
+
+    public static bool HasWorkingInSubtree(SubagentViewModel subagent)
+    {
+        return subagent.IsWorking || subagent.ChildSubagents.Any(HasWorkingInSubtree);
+    }
+
+    public static bool HasNeedsYouInSubtree(SubagentViewModel subagent)
+    {
+        return subagent.IsNeedsYou || subagent.ChildSubagents.Any(HasNeedsYouInSubtree);
+    }
+
+    private static void SyncCollection(ObservableCollection<SubagentViewModel> target, List<SubagentViewModel> desired)
+    {
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(target[i]))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var item = desired[i];
+            if (i < target.Count && ReferenceEquals(target[i], item))
+            {
+                continue;
+            }
+
+            var existingIndex = target.IndexOf(item);
+            if (existingIndex >= 0)
+            {
+                target.Move(existingIndex, i);
+            }
+            else
+            {
+                target.Insert(i, item);
+            }
+        }
+    }
+
+    [RelayCommand]
     private Task StopAsync()
     {
         if (string.IsNullOrWhiteSpace(TaskId))
@@ -338,10 +480,20 @@ public sealed partial class SubagentViewModel : ObservableObject
 
     public void SetActiveUserMessageIndex(int index)
     {
+        var match = UserMessageDots.FirstOrDefault(d => d.Index == index);
+        SetActiveUserMessage(index, match?.EndMessageIndex ?? TotalUserMessages);
+    }
+
+    public void SetActiveUserMessage(int dotIndex, int messageNumber)
+    {
         foreach (var dot in UserMessageDots)
         {
-            dot.IsActive = dot.Index == index;
+            dot.IsActive = dot.Index == dotIndex;
         }
+
+        ActiveUserMessageNumber = TotalUserMessages > 0
+            ? Math.Clamp(messageNumber, 1, TotalUserMessages)
+            : 0;
     }
 
     private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -352,11 +504,44 @@ public sealed partial class SubagentViewModel : ObservableObject
             UserMessageDots.Add(dot);
         }
 
+        TotalUserMessages = UserMessageDots.Count > 0 ? UserMessageDots[^1].EndMessageIndex : 0;
+        ActiveUserMessageNumber = TotalUserMessages;
         if (UserMessageDots.Count > 0)
         {
             UserMessageDots[^1].IsActive = true;
         }
 
         OnPropertyChanged(nameof(HasUserMessageDots));
+    }
+
+    public void RecordRawJsonLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return;
+        }
+
+        var seq = Interlocked.Increment(ref _rawJsonSequence);
+        var entry = RawJsonEntry.Parse(line, seq);
+        RawJsonEntries.Add(entry);
+        while (RawJsonEntries.Count > MaxRawJsonEntries)
+        {
+            RawJsonEntries.RemoveAt(0);
+        }
+
+        RawJsonRailItems.Add(new RawJsonRailItem
+        {
+            Entry = entry,
+            TooltipText = entry.TooltipText,
+            IsLlmOutput = entry.IsLlmOutput
+        });
+        while (RawJsonRailItems.Count > 12)
+        {
+            RawJsonRailItems.RemoveAt(0);
+        }
+
+        OnPropertyChanged(nameof(HasRawJsonEntries));
+        OnPropertyChanged(nameof(RawJsonCountText));
+        RawJsonEntryAdded?.Invoke(entry);
     }
 }

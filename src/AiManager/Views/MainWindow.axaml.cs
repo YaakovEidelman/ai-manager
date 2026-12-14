@@ -4,9 +4,12 @@ using AiManager.Services;
 using AiManager.ViewModels;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -21,6 +24,8 @@ public sealed partial class MainWindow : Window
     private bool _scrollQueued;
     private bool _forceScroll;
     private bool _isJumpingToDot;
+    private bool _initialScrollDone;
+    private bool _userScrolledManually;
     private double _savedTerminalWidth = 480;
 
     public MainWindow()
@@ -30,6 +35,7 @@ public sealed partial class MainWindow : Window
         MessageInput.PropertyChanged += MessageInput_PropertyChanged;
         SideTerminalControl.EnvProvider = () => ViewModel?.GetMergedEnvironmentFor(ViewModel.SelectedAgent);
         DataContextChanged += OnDataContextChanged;
+        Opened += OnWindowOpened;
         Closed += OnWindowClosed;
     }
 
@@ -68,6 +74,48 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusTerminalRequested += OnFocusTerminalRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
+        _initialScrollDone = false;
+        if (IsLoaded)
+        {
+            ScheduleInitialScrollToBottom();
+        }
+    }
+
+    private void OnWindowOpened(object? sender, EventArgs e)
+    {
+        ScheduleInitialScrollToBottom();
+    }
+
+    private void ScheduleInitialScrollToBottom()
+    {
+        if (_initialScrollDone || ViewModel?.SelectedAgent is null)
+        {
+            return;
+        }
+
+        _initialScrollDone = true;
+        _userScrolledManually = false;
+        OnScrollToBottomRequested(true);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_userScrolledManually)
+            {
+                OnScrollToBottomRequested(true);
+            }
+        }, DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_userScrolledManually)
+            {
+                return;
+            }
+
+            var scroll = ViewModel?.IsViewingSubagent == true ? SubagentConversationScroll : ConversationScroll;
+            if (scroll.ScrollBarMaximum.Y > 0 && scroll.Offset.Y < scroll.ScrollBarMaximum.Y)
+            {
+                OnScrollToBottomRequested(true);
+            }
+        }, DispatcherPriority.Background);
     }
 
     private void MessageInput_PropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -182,6 +230,16 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
         {
             HookSelectedAgentTerminal(ViewModel.SelectedAgent);
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsRawJsonModalOpen))
+        {
+            if (ViewModel.IsRawJsonModalOpen && ViewModel.SelectedRawJsonEntry is { } selectedEntry)
+            {
+                Dispatcher.UIThread.Post(() => RawJsonEntryList.ScrollIntoView(selectedEntry), DispatcherPriority.Render);
+            }
+
             return;
         }
 
@@ -481,6 +539,35 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsRawJsonModalOpen)
+        {
+            if (!RawJsonSearchInput.IsFocused)
+            {
+                if (e.Key == Key.Up)
+                {
+                    vm.SelectAdjacentRawJsonEntry(-1);
+                    if (vm.SelectedRawJsonEntry is { } selectedEntry)
+                    {
+                        RawJsonEntryList.ScrollIntoView(selectedEntry);
+                    }
+
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Down)
+                {
+                    vm.SelectAdjacentRawJsonEntry(1);
+                    if (vm.SelectedRawJsonEntry is { } selectedEntry)
+                    {
+                        RawJsonEntryList.ScrollIntoView(selectedEntry);
+                    }
+
+                    e.Handled = true;
+                }
+            }
+
+            return;
+        }
+
         if (vm.IsPromptModalOpen)
         {
             if (e.Key == Key.Up)
@@ -614,26 +701,46 @@ public sealed partial class MainWindow : Window
         {
             if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
             {
-                if (e.Key == Key.Right && vm.SelectedAgent is { HasSubagents: true })
+                if (e.Key == Key.Right)
                 {
-                    vm.SelectedAgent.IsSubagentsExpanded = true;
-                    e.Handled = true;
-                    return;
+                    if (vm.SelectedSubagent is { HasVisibleChildSubagents: true } activeSub)
+                    {
+                        activeSub.IsChildrenExpanded = true;
+                        e.Handled = true;
+                        return;
+                    }
+
+                    if (vm.SelectedSubagent is null && vm.SelectedAgent is { HasVisibleSubagents: true })
+                    {
+                        vm.SelectedAgent.IsSubagentsExpanded = true;
+                        e.Handled = true;
+                        return;
+                    }
                 }
 
-                if (e.Key == Key.Left && vm.SelectedAgent is { HasSubagents: true })
+                if (e.Key == Key.Left)
                 {
-                    if (vm.SelectedSubagent is not null)
+                    if (vm.SelectedSubagent is { } activeSub)
                     {
-                        vm.ReturnToParentAgent();
-                    }
-                    else
-                    {
-                        vm.SelectedAgent.IsSubagentsExpanded = false;
+                        if (activeSub.IsChildrenExpanded)
+                        {
+                            activeSub.IsChildrenExpanded = false;
+                        }
+                        else
+                        {
+                            vm.ReturnToParentAgent();
+                        }
+
+                        e.Handled = true;
+                        return;
                     }
 
-                    e.Handled = true;
-                    return;
+                    if (vm.SelectedAgent is { HasSubagents: true })
+                    {
+                        vm.SelectedAgent.IsSubagentsExpanded = false;
+                        e.Handled = true;
+                        return;
+                    }
                 }
             }
 
@@ -765,6 +872,12 @@ public sealed partial class MainWindow : Window
         if (vm.IsPromptModalOpen)
         {
             vm.ClosePromptModal();
+            return true;
+        }
+
+        if (vm.IsRawJsonModalOpen)
+        {
+            vm.CloseRawJsonModal();
             return true;
         }
 
@@ -960,7 +1073,8 @@ public sealed partial class MainWindow : Window
 
             case AppAction.CyclePermissionMode:
                 if (vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
-                    vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsPromptModalOpen || vm.IsSessionsManagerOpen)
+                    vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsPromptModalOpen ||
+                    vm.IsRawJsonModalOpen || vm.IsSessionsManagerOpen)
                 {
                     return false;
                 }
@@ -1320,6 +1434,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void RawJsonRailHeader_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.OpenRawJsonInspector();
+    }
+
+    private void RawJsonRailDot_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.RawJsonRailItem railItem } && ViewModel is not null)
+        {
+            ViewModel.OpenRawJsonInspector(railItem.Entry);
+        }
+    }
+
     private void RemoteControlButton_Click(object? sender, RoutedEventArgs e)
     {
         var vm = ViewModel;
@@ -1661,6 +1788,30 @@ public sealed partial class MainWindow : Window
         return (targetY, spacerHeight);
     }
 
+    private void MessageCounter_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control anchor || ViewModel is null)
+        {
+            return;
+        }
+
+        var isSub = ViewModel.IsViewingSubagent;
+        IReadOnlyList<UserMessageDotViewModel>? dots = isSub
+            ? ViewModel.SelectedSubagent?.UserMessageDots
+            : ViewModel.SelectedAgent?.UserMessageDots;
+        var activeNum = isSub
+            ? ViewModel.SelectedSubagent?.ActiveUserMessageNumber ?? 0
+            : ViewModel.SelectedAgent?.ActiveUserMessageNumber ?? 0;
+
+        if (dots is null || dots.Count == 0)
+        {
+            return;
+        }
+
+        var entries = FlattenDots(dots);
+        ShowMessageJumpPopover(anchor, $"all messages ({entries.Count})", entries, activeNum, isSub);
+    }
+
     private void MessageDot_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || btn.DataContext is not UserMessageDotViewModel dot || ViewModel is null)
@@ -1671,31 +1822,187 @@ public sealed partial class MainWindow : Window
         var isSub = ViewModel.IsViewingSubagent;
         if (!dot.IsMerged)
         {
-            JumpToConversationMessage(dot.Message, dot.Index, isSub);
+            JumpToConversationMessage(dot.Message, dot.Index, dot.StartMessageIndex, isSub);
             return;
         }
 
-        var flyout = new MenuFlyout
+        IReadOnlyList<UserMessageDotViewModel>? allDots = isSub
+            ? ViewModel.SelectedSubagent?.UserMessageDots
+            : ViewModel.SelectedAgent?.UserMessageDots;
+        var activeNum = isSub
+            ? ViewModel.SelectedSubagent?.ActiveUserMessageNumber ?? 0
+            : ViewModel.SelectedAgent?.ActiveUserMessageNumber ?? 0;
+
+        var dotEntries = new List<(UserMessageItem Message, int DotIndex, int MessageNumber)>(dot.Messages.Count);
+        for (var i = 0; i < dot.Messages.Count; i++)
+        {
+            dotEntries.Add((dot.Messages[i], dot.Index, dot.StartMessageIndex + i));
+        }
+
+        ShowMessageJumpPopover(btn, $"messages {dot.RangeLabel}", dotEntries, activeNum, isSub, allDots);
+    }
+
+    private static List<(UserMessageItem Message, int DotIndex, int MessageNumber)> FlattenDots(
+        IReadOnlyList<UserMessageDotViewModel> dots)
+    {
+        var list = new List<(UserMessageItem, int, int)>();
+        foreach (var d in dots)
+        {
+            for (var i = 0; i < d.Messages.Count; i++)
+            {
+                list.Add((d.Messages[i], d.Index, d.StartMessageIndex + i));
+            }
+        }
+
+        return list;
+    }
+
+    private void ShowMessageJumpPopover(
+        Control anchor,
+        string initialHeader,
+        IReadOnlyList<(UserMessageItem Message, int DotIndex, int MessageNumber)> initialEntries,
+        int activeMessageNumber,
+        bool isSub,
+        IReadOnlyList<UserMessageDotViewModel>? allDots = null)
+    {
+        var primaryBrush = GetThemeBrush("TextPrimary", Brushes.Black);
+        var dimBrush = GetThemeBrush("TextDim", Brushes.Gray);
+        var borderBrush = GetThemeBrush("BorderSubtle", Brushes.LightGray);
+
+        var flyout = new Flyout
         {
             Placement = PlacementMode.LeftEdgeAlignedTop
         };
+        flyout.FlyoutPresenterClasses.Add("jump-flyout-presenter");
 
-        for (var i = 0; i < dot.Messages.Count; i++)
+        var card = new Border();
+        card.Classes.Add("jump-popover");
+
+        var rootPanel = new StackPanel { Spacing = 6 };
+        var headerGrid = new Grid
         {
-            var msg = dot.Messages[i];
-            var msgNum = dot.StartMessageIndex + i;
-            var item = new MenuItem
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(6, 4, 6, 2)
+        };
+
+        var headerLabel = new TextBlock
+        {
+            Text = initialHeader,
+            FontSize = 11,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = dimBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(headerLabel, 0);
+        headerGrid.Children.Add(headerLabel);
+
+        var listPanel = new StackPanel { Spacing = 2 };
+        Button? activeRow = null;
+
+        void PopulateList(IReadOnlyList<(UserMessageItem Message, int DotIndex, int MessageNumber)> entries)
+        {
+            listPanel.Children.Clear();
+            activeRow = null;
+            foreach (var (msg, dotIdx, msgNum) in entries)
             {
-                Header = UserMessageDotViewModel.FormatPreview(msgNum, msg.Text)
-            };
-            item.Click += (_, _) => JumpToConversationMessage(msg, dot.Index, isSub);
-            flyout.Items.Add(item);
+                var isActive = msgNum == activeMessageNumber;
+                var rowBtn = new Button();
+                rowBtn.Classes.Add("jump-popover-row");
+                if (isActive)
+                {
+                    rowBtn.Classes.Add("active");
+                    activeRow = rowBtn;
+                }
+
+                var label = new TextBlock
+                {
+                    Text = UserMessageDotViewModel.FormatPreview(msgNum, msg.Text),
+                    FontSize = 12,
+                    Foreground = isActive ? primaryBrush : dimBrush,
+                    FontWeight = isActive ? FontWeight.Medium : FontWeight.Normal,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                rowBtn.Content = label;
+                rowBtn.Click += (_, _) =>
+                {
+                    flyout.Hide();
+                    JumpToConversationMessage(msg, dotIdx, msgNum, isSub);
+                };
+                listPanel.Children.Add(rowBtn);
+            }
         }
 
-        flyout.ShowAt(btn);
+        if (allDots is { Count: > 1 })
+        {
+            var allEntries = FlattenDots(allDots);
+            var showAllBtn = new Button();
+            showAllBtn.Classes.Add("flat-action");
+            showAllBtn.Content = new TextBlock
+            {
+                Text = $"all ({allEntries.Count})",
+                FontSize = 10.5,
+                Foreground = dimBrush
+            };
+            showAllBtn.Click += (_, _) =>
+            {
+                headerLabel.Text = $"all messages ({allEntries.Count})";
+                showAllBtn.IsVisible = false;
+                PopulateList(allEntries);
+                Dispatcher.UIThread.Post(() => activeRow?.BringIntoView(), DispatcherPriority.Render);
+            };
+            Grid.SetColumn(showAllBtn, 1);
+            headerGrid.Children.Add(showAllBtn);
+        }
+
+        rootPanel.Children.Add(headerGrid);
+        rootPanel.Children.Add(new Border
+        {
+            Height = 1,
+            Background = borderBrush,
+            Margin = new Thickness(2, 0, 2, 2)
+        });
+
+        PopulateList(initialEntries);
+
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = 340,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = listPanel
+        };
+        rootPanel.Children.Add(scroll);
+
+        card.Child = rootPanel;
+        flyout.Content = card;
+        flyout.Opened += (_, _) =>
+        {
+            if (activeRow is not null)
+            {
+                Dispatcher.UIThread.Post(() => activeRow.BringIntoView(), DispatcherPriority.Render);
+            }
+        };
+        flyout.ShowAt(anchor);
     }
 
-    private void JumpToConversationMessage(UserMessageItem message, int dotIndex, bool isSub)
+    private IBrush GetThemeBrush(string key, IBrush fallback)
+    {
+        if (this.TryFindResource(key, out var localRes) && localRes is IBrush localBrush)
+        {
+            return localBrush;
+        }
+
+        if (Application.Current is not null &&
+            Application.Current.TryFindResource(key, out var appRes) &&
+            appRes is IBrush appBrush)
+        {
+            return appBrush;
+        }
+
+        return fallback;
+    }
+
+    private void JumpToConversationMessage(UserMessageItem message, int dotIndex, int messageNumber, bool isSub)
     {
         if (ViewModel is null)
         {
@@ -1730,11 +2037,11 @@ public sealed partial class MainWindow : Window
                     scroll.Offset = new Vector(scroll.Offset.X, targetY);
                     if (isSub)
                     {
-                        ViewModel.SelectedSubagent?.SetActiveUserMessageIndex(dotIndex);
+                        ViewModel.SelectedSubagent?.SetActiveUserMessage(dotIndex, messageNumber);
                     }
                     else
                     {
-                        ViewModel.SelectedAgent?.SetActiveUserMessageIndex(dotIndex);
+                        ViewModel.SelectedAgent?.SetActiveUserMessage(dotIndex, messageNumber);
                     }
 
                     _isJumpingToDot = false;
@@ -1745,16 +2052,21 @@ public sealed partial class MainWindow : Window
 
         if (isSub)
         {
-            ViewModel.SelectedSubagent?.SetActiveUserMessageIndex(dotIndex);
+            ViewModel.SelectedSubagent?.SetActiveUserMessage(dotIndex, messageNumber);
         }
         else
         {
-            ViewModel.SelectedAgent?.SetActiveUserMessageIndex(dotIndex);
+            ViewModel.SelectedAgent?.SetActiveUserMessage(dotIndex, messageNumber);
         }
     }
 
     private void ConversationScroll_ScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        if (e.OffsetDelta.Y < 0 && !_isJumpingToDot && !_scrollQueued)
+        {
+            _userScrolledManually = true;
+        }
+
         if (!_isJumpingToDot && ConversationBottomSpacer.Height > 0)
         {
             var contentHeightWithoutSpacer = Math.Max(0, ConversationScroll.Extent.Height - ConversationBottomSpacer.Height);
@@ -1771,7 +2083,7 @@ public sealed partial class MainWindow : Window
 
         if (!_isJumpingToDot)
         {
-            UpdateActiveDotFromScroll(ConversationScroll, ConversationItems, agent.UserMessageDots, agent.SetActiveUserMessageIndex);
+            UpdateActiveDotFromScroll(ConversationScroll, ConversationItems, agent.UserMessageDots, agent.SetActiveUserMessage);
         }
     }
 
@@ -1793,7 +2105,7 @@ public sealed partial class MainWindow : Window
 
         if (!_isJumpingToDot)
         {
-            UpdateActiveDotFromScroll(SubagentConversationScroll, SubagentConversationItems, sub.UserMessageDots, sub.SetActiveUserMessageIndex);
+            UpdateActiveDotFromScroll(SubagentConversationScroll, SubagentConversationItems, sub.UserMessageDots, sub.SetActiveUserMessage);
         }
     }
 
@@ -1801,7 +2113,7 @@ public sealed partial class MainWindow : Window
         ScrollViewer scroll,
         ItemsControl itemsControl,
         IReadOnlyList<UserMessageDotViewModel> dots,
-        Action<int> setActive)
+        Action<int, int> setActive)
     {
         if (scroll.Content is not Visual contentVisual || dots.Count == 0)
         {
@@ -1809,25 +2121,31 @@ public sealed partial class MainWindow : Window
         }
 
         var threshold = scroll.Offset.Y + 48;
-        var activeIndex = dots[0].Index;
+        var activeDotIndex = dots[0].Index;
+        var activeMessageNumber = dots[0].StartMessageIndex;
 
         foreach (var dot in dots)
         {
-            var container = itemsControl.ContainerFromItem(dot.Message)
-                ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, dot.Message));
-            if (container is null)
+            for (var i = 0; i < dot.Messages.Count; i++)
             {
-                continue;
-            }
+                var msg = dot.Messages[i];
+                var container = itemsControl.ContainerFromItem(msg)
+                    ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, msg));
+                if (container is null)
+                {
+                    continue;
+                }
 
-            var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
-            if (pt.HasValue && pt.Value.Y <= threshold)
-            {
-                activeIndex = dot.Index;
+                var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
+                if (pt.HasValue && pt.Value.Y <= threshold)
+                {
+                    activeDotIndex = dot.Index;
+                    activeMessageNumber = dot.StartMessageIndex + i;
+                }
             }
         }
 
-        setActive(activeIndex);
+        setActive(activeDotIndex, activeMessageNumber);
     }
 
     private void PermissionCard_PointerPressed(object? sender, PointerPressedEventArgs e)
@@ -1876,6 +2194,7 @@ public sealed partial class MainWindow : Window
         ViewModel.ClosePalette();
         ViewModel.CloseShellsModal();
         ViewModel.ClosePromptModal();
+        ViewModel.CloseRawJsonModal();
         ViewModel.CancelDeleteAgent();
         ViewModel.CloseGroupModal();
     }

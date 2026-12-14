@@ -18,6 +18,7 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
     public bool IsRunning => _process is { HasExited: false };
 
     public event Action<ClaudeEvent>? EventReceived;
+    public event Action<string>? RawLineReceived;
     public event Action<int, string?>? Exited;
 
     public string? RecentStderrText
@@ -329,6 +330,13 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
                 {
                     break;
                 }
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                RawLineReceived?.Invoke(line);
 
                 var events = ClaudeProtocol.ParseStreamLine(line);
                 foreach (var ev in events)

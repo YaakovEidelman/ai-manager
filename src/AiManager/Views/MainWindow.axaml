@@ -15,12 +15,96 @@
         WindowState="Maximized">
 
   <Window.Resources>
+    <DataTemplate x:Key="SidebarSubagentTemplate" x:DataType="vm:SubagentViewModel">
+      <StackPanel>
+        <Border Classes="subagent-row"
+                Classes.selected="{Binding IsSelected}"
+                Classes.done="{Binding IsDone}"
+                Margin="{Binding IndentMargin}"
+                PointerPressed="SubagentRow_PointerPressed">
+          <Grid ColumnDefinitions="16,*,Auto">
+            <TextBlock Grid.Column="0"
+                       Text="{Binding StatusSymbol}"
+                       FontSize="11"
+                       Foreground="{StaticResource AccentNeedsYou}"
+                       IsVisible="{Binding IsNeedsYou}"
+                       VerticalAlignment="Center" />
+            <TextBlock Grid.Column="0"
+                       Text="{Binding StatusSymbol}"
+                       FontSize="11"
+                       Foreground="{StaticResource TextDim}"
+                       IsVisible="{Binding !IsNeedsYou}"
+                       VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+              <TextBlock Classes="subagent-name"
+                         Text="{Binding Name}"
+                         TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding SubagentType}"
+                         IsVisible="{Binding !IsDone}"
+                         FontSize="10.5"
+                         Foreground="{StaticResource TextMuted}"
+                         TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <Button Grid.Column="2"
+                    Classes="row-menu-btn"
+                    Content="&#8943;"
+                    IsVisible="{Binding !IsDone}"
+                    VerticalAlignment="Center">
+              <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                  <MenuItem Header="Open" Click="SubagentMenuOpen_Click" />
+                  <MenuItem Header="Stop" IsVisible="{Binding IsWorking}" Click="SubagentMenuStop_Click" />
+                  <MenuItem Header="Close" Click="SubagentMenuDismiss_Click" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+            <Button Grid.Column="2"
+                    Classes="row-delete-btn"
+                    Content="&#215;"
+                    IsVisible="{Binding IsDone}"
+                    ToolTip.Tip="delete subagent"
+                    VerticalAlignment="Center"
+                    Click="SubagentDelete_Click" />
+          </Grid>
+        </Border>
+        <Button Classes="subagent-drawer-toggle"
+                IsVisible="{Binding HasVisibleChildSubagents}"
+                Command="{Binding ToggleChildrenExpandedCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBlock Text="{Binding ExpandChevron}"
+                       FontSize="10.5"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding ChildSubagentsHeaderText}"
+                       FontSize="11"
+                       Foreground="{StaticResource TextDim}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="&#9679;"
+                       IsVisible="{Binding HasNeedsYouChildSubagent}"
+                       FontSize="8.5"
+                       Foreground="{StaticResource AccentNeedsYou}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="&#9680;"
+                       IsVisible="{Binding HasWorkingChildSubagent}"
+                       FontSize="10"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Border Classes="subagent-tree"
+                IsVisible="{Binding HasExpandedChildSubagents}">
+          <ItemsControl ItemsSource="{Binding VisibleChildSubagents}"
+                        ItemTemplate="{DynamicResource SidebarSubagentTemplate}" />
+        </Border>
+      </StackPanel>
+    </DataTemplate>
+
     <DataTemplate x:Key="SidebarForkTemplate" x:DataType="vm:AgentViewModel">
       <StackPanel>
         <Border Classes="fork-row"
                 Classes.selected="{Binding IsSelected}"
                 PointerPressed="AgentRow_PointerPressed">
-          <Grid ColumnDefinitions="14,16,*,Auto">
+          <Grid ColumnDefinitions="14,16,*,Auto,Auto">
             <TextBlock Grid.Column="0"
                        Text="&#8627;"
                        FontSize="11"
@@ -44,6 +128,16 @@
                        TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" />
             <Button Grid.Column="3"
+                    Classes="subagent-toggle"
+                    IsVisible="{Binding HasForks}"
+                    Command="{Binding ToggleForksExpandedCommand}"
+                    VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <TextBlock Text="&#8627;" />
+                <TextBlock Text="{Binding ForkCountText}" />
+              </StackPanel>
+            </Button>
+            <Button Grid.Column="4"
                     Classes="row-menu-btn"
                     Content="&#8943;"
                     VerticalAlignment="Center">
@@ -89,118 +183,14 @@
           </StackPanel>
         </Button>
         <Border Classes="subagent-tree"
-                IsVisible="{Binding IsSubagentsExpanded}">
-          <ItemsControl ItemsSource="{Binding VisibleSubagents}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:SubagentViewModel">
-                <Border Classes="subagent-row"
-                        Classes.selected="{Binding IsSelected}"
-                        Classes.done="{Binding IsDone}"
-                        Margin="{Binding IndentMargin}"
-                        PointerPressed="SubagentRow_PointerPressed">
-                  <Grid ColumnDefinitions="16,*,Auto">
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding StatusSymbol}"
-                               FontSize="11"
-                               Foreground="{StaticResource AccentNeedsYou}"
-                               IsVisible="{Binding IsNeedsYou}"
-                               VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding StatusSymbol}"
-                               FontSize="11"
-                               Foreground="{StaticResource TextDim}"
-                               IsVisible="{Binding !IsNeedsYou}"
-                               VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                      <TextBlock Classes="subagent-name"
-                                 Text="{Binding Name}"
-                                 TextTrimming="CharacterEllipsis" />
-                      <TextBlock Text="{Binding SubagentType}"
-                                 IsVisible="{Binding !IsDone}"
-                                 FontSize="10.5"
-                                 Foreground="{StaticResource TextMuted}"
-                                 TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                    <Button Grid.Column="2"
-                            Classes="row-menu-btn"
-                            Content="&#8943;"
-                            IsVisible="{Binding !IsDone}"
-                            VerticalAlignment="Center">
-                      <Button.Flyout>
-                        <MenuFlyout Placement="BottomEdgeAlignedRight">
-                          <MenuItem Header="Open" Click="SubagentMenuOpen_Click" />
-                          <MenuItem Header="Stop" IsVisible="{Binding IsWorking}" Click="SubagentMenuStop_Click" />
-                          <MenuItem Header="Close" Click="SubagentMenuDismiss_Click" />
-                        </MenuFlyout>
-                      </Button.Flyout>
-                    </Button>
-                    <Button Grid.Column="2"
-                            Classes="row-delete-btn"
-                            Content="&#215;"
-                            IsVisible="{Binding IsDone}"
-                            ToolTip.Tip="delete subagent"
-                            VerticalAlignment="Center"
-                            Click="SubagentDelete_Click" />
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+                IsVisible="{Binding HasExpandedSubagents}">
+          <ItemsControl ItemsSource="{Binding VisibleSubagents}"
+                        ItemTemplate="{StaticResource SidebarSubagentTemplate}" />
         </Border>
         <Border Classes="fork-tree"
                 IsVisible="{Binding HasExpandedForks}">
-          <ItemsControl ItemsSource="{Binding Forks}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:AgentViewModel">
-                <Border Classes="fork-row"
-                        Classes.selected="{Binding IsSelected}"
-                        PointerPressed="AgentRow_PointerPressed">
-                  <Grid ColumnDefinitions="14,16,*,Auto">
-                    <TextBlock Grid.Column="0"
-                               Text="&#8627;"
-                               FontSize="11"
-                               Foreground="{StaticResource TextMuted}"
-                               VerticalAlignment="Top"
-                               Margin="0,1,0,0" />
-                    <TextBlock Grid.Column="1"
-                               Classes="agent-glyph"
-                               Classes.needs-you="{Binding IsNeedsYou}"
-                               Classes.unviewed="{Binding IsDoneUnviewed}"
-                               Classes.viewed="{Binding IsDoneViewed}"
-                               Text="{Binding StatusSymbol}"
-                               FontSize="11"
-                               VerticalAlignment="Top"
-                               Margin="0,1,0,0" />
-                    <TextBlock Grid.Column="2"
-                               Classes="agent-title"
-                               Classes.working="{Binding IsWorking}"
-                               Text="{Binding Name}"
-                               FontSize="{StaticResource FontSizeSm}"
-                               TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" />
-                    <Button Grid.Column="3"
-                            Classes="row-menu-btn"
-                            Content="&#8943;"
-                            VerticalAlignment="Center">
-                      <Button.Flyout>
-                        <MenuFlyout Placement="BottomEdgeAlignedRight">
-                          <MenuItem Header="Edit details" Click="AgentMenuEdit_Click" />
-                          <MenuItem Header="Fork" IsEnabled="{Binding HasSessionId}" Click="AgentMenuFork_Click" />
-                          <MenuItem Header="Open in terminal" Click="AgentMenuTerminal_Click" />
-                          <MenuItem Header="Shells &amp; monitors" IsVisible="{Binding HasBackgroundTasks}" Click="AgentMenuShells_Click" />
-                  <MenuItem Header="{Binding ToggleCompletedSubagentsLabel}" IsVisible="{Binding HasCompletedSubagents}" Click="AgentMenuToggleDoneSubagents_Click" />
-                          <Separator />
-                          <MenuItem Header="Close" Click="AgentMenuClose_Click" />
-                          <MenuItem Header="Archive" IsEnabled="{Binding HasSessionId}" Click="AgentMenuArchive_Click" />
-                          <MenuItem Header="Delete permanently" Classes="danger" Click="AgentMenuDelete_Click" />
-                        </MenuFlyout>
-                      </Button.Flyout>
-                    </Button>
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+          <ItemsControl ItemsSource="{Binding Forks}"
+                        ItemTemplate="{DynamicResource SidebarForkTemplate}" />
         </Border>
       </StackPanel>
     </DataTemplate>
@@ -289,63 +279,9 @@
           </StackPanel>
         </Button>
         <Border Classes="subagent-tree"
-                IsVisible="{Binding IsSubagentsExpanded}">
-          <ItemsControl ItemsSource="{Binding VisibleSubagents}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:SubagentViewModel">
-                <Border Classes="subagent-row"
-                        Classes.selected="{Binding IsSelected}"
-                        Classes.done="{Binding IsDone}"
-                        Margin="{Binding IndentMargin}"
-                        PointerPressed="SubagentRow_PointerPressed">
-                  <Grid ColumnDefinitions="16,*,Auto">
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding StatusSymbol}"
-                               FontSize="11"
-                               Foreground="{StaticResource AccentNeedsYou}"
-                               IsVisible="{Binding IsNeedsYou}"
-                               VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding StatusSymbol}"
-                               FontSize="11"
-                               Foreground="{StaticResource TextDim}"
-                               IsVisible="{Binding !IsNeedsYou}"
-                               VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                      <TextBlock Classes="subagent-name"
-                                 Text="{Binding Name}"
-                                 TextTrimming="CharacterEllipsis" />
-                      <TextBlock Text="{Binding SubagentType}"
-                                 IsVisible="{Binding !IsDone}"
-                                 FontSize="10.5"
-                                 Foreground="{StaticResource TextMuted}"
-                                 TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                    <Button Grid.Column="2"
-                            Classes="row-menu-btn"
-                            Content="&#8943;"
-                            IsVisible="{Binding !IsDone}"
-                            VerticalAlignment="Center">
-                      <Button.Flyout>
-                        <MenuFlyout Placement="BottomEdgeAlignedRight">
-                          <MenuItem Header="Open" Click="SubagentMenuOpen_Click" />
-                          <MenuItem Header="Stop" IsVisible="{Binding IsWorking}" Click="SubagentMenuStop_Click" />
-                          <MenuItem Header="Close" Click="SubagentMenuDismiss_Click" />
-                        </MenuFlyout>
-                      </Button.Flyout>
-                    </Button>
-                    <Button Grid.Column="2"
-                            Classes="row-delete-btn"
-                            Content="&#215;"
-                            IsVisible="{Binding IsDone}"
-                            ToolTip.Tip="delete subagent"
-                            VerticalAlignment="Center"
-                            Click="SubagentDelete_Click" />
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+                IsVisible="{Binding HasExpandedSubagents}">
+          <ItemsControl ItemsSource="{Binding VisibleSubagents}"
+                        ItemTemplate="{StaticResource SidebarSubagentTemplate}" />
         </Border>
         <Border Classes="fork-tree"
                 IsVisible="{Binding HasExpandedForks}">
@@ -358,12 +294,30 @@
 
   <Window.DataTemplates>
     <DataTemplate x:DataType="m:UserMessageItem">
-      <StackPanel Spacing="2" HorizontalAlignment="Left">
+      <StackPanel Spacing="2" HorizontalAlignment="Stretch">
         <Border Classes="user-bubble"
                 Classes.notice="{Binding IsSystemNotice}">
-          <ctrl:LinkSelectableTextBlock Classes="user-bubble-text"
-                                        Classes.notice="{Binding IsSystemNotice}"
-                                        PlainLinkText="{Binding Text}" />
+          <StackPanel Spacing="6">
+            <Button Classes="user-bubble-toggle"
+                    IsVisible="{Binding IsCollapsible}"
+                    Command="{Binding ToggleExpandedCommand}"
+                    ToolTip.Tip="{Binding ToggleTooltip}"
+                    HorizontalAlignment="Left">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{Binding ExpandChevron}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextDim}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding CollapsedToggleHint}"
+                           FontSize="10.5"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <ctrl:LinkSelectableTextBlock Classes="user-bubble-text"
+                                          Classes.notice="{Binding IsSystemNotice}"
+                                          PlainLinkText="{Binding DisplayText}" />
+          </StackPanel>
         </Border>
         <ctrl:CopyIconButton IsVisible="{Binding !IsSystemNotice}"
                              CopyText="{Binding Text}"
@@ -539,6 +493,133 @@
           </ScrollViewer>
         </Border>
       </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate x:DataType="m:CompactSummaryItem">
+      <Border Classes="compact-card">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Button Grid.Column="0"
+                    Classes="tool-group"
+                    Command="{Binding ToggleExpandedCommand}">
+              <TextBlock Text="{Binding SummaryLine}"
+                         FontSize="12.5"
+                         Foreground="{StaticResource TextDim}" />
+            </Button>
+            <StackPanel Grid.Column="1"
+                        IsVisible="{Binding HasSummaryContent}"
+                        VerticalAlignment="Center">
+              <TextBlock Text="click to inspect summary"
+                         IsVisible="{Binding !IsExpanded}"
+                         FontSize="11"
+                         Foreground="{StaticResource TextMuted}" />
+            </StackPanel>
+          </Grid>
+          <Border Classes="local-shell-output"
+                  IsVisible="{Binding IsExpanded}">
+            <Grid ColumnDefinitions="*,Auto">
+              <ScrollViewer Grid.Column="0"
+                            MaxHeight="340"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <SelectableTextBlock Text="{Binding SummaryContent}"
+                                     FontSize="{StaticResource FontSizeSm}"
+                                     Foreground="{StaticResource TextDim}"
+                                     LineHeight="18"
+                                     TextWrapping="Wrap" />
+              </ScrollViewer>
+              <ctrl:CopyIconButton Grid.Column="1"
+                                   CopyText="{Binding SummaryContent}"
+                                   IsCompact="True"
+                                   CopyTooltip="copy summary"
+                                   VerticalAlignment="Top"
+                                   Margin="6,0,0,0" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <DataTemplate x:DataType="m:SlashCommandItem">
+      <Border Classes="slash-command-card"
+              Classes.error="{Binding IsErrorState}">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Button Grid.Column="0"
+                    Classes="tool-group"
+                    Command="{Binding ToggleExpandedCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding ExpandChevron}"
+                           IsVisible="{Binding HasOutput}"
+                           FontSize="12"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding StatusGlyph}"
+                           IsVisible="{Binding !IsErrorState}"
+                           FontSize="12"
+                           Foreground="{StaticResource SlashModeText}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding StatusGlyph}"
+                           IsVisible="{Binding IsErrorState}"
+                           FontSize="12"
+                           Foreground="{StaticResource AccentNeedsYou}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding CommandLine}"
+                           FontSize="12.5"
+                           FontWeight="Medium"
+                           Foreground="{StaticResource TextPrimary}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding Description}"
+                           IsVisible="{Binding HasDescription}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextDim}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Border Grid.Column="1"
+                    Classes="tag-pill-slash"
+                    IsVisible="{Binding !IsErrorState}"
+                    VerticalAlignment="Center">
+              <TextBlock Text="{Binding StatusBadgeText}"
+                         FontSize="10.5"
+                         Foreground="{StaticResource SlashModeText}" />
+            </Border>
+            <Border Grid.Column="1"
+                    Classes="tag-pill-shell"
+                    IsVisible="{Binding IsErrorState}"
+                    VerticalAlignment="Center">
+              <TextBlock Text="{Binding StatusBadgeText}"
+                         FontSize="10.5"
+                         Foreground="{StaticResource ShellModeText}" />
+            </Border>
+          </Grid>
+          <StackPanel IsVisible="{Binding IsExpanded}">
+            <Border Classes="local-shell-output"
+                    IsVisible="{Binding HasOutput}">
+              <Grid ColumnDefinitions="*,Auto">
+                <ScrollViewer Grid.Column="0"
+                              MaxHeight="280"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <SelectableTextBlock Text="{Binding Output}"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       Foreground="{StaticResource TextCode}"
+                                       LineHeight="18"
+                                       TextWrapping="Wrap" />
+                </ScrollViewer>
+                <ctrl:CopyIconButton Grid.Column="1"
+                                     CopyText="{Binding Output}"
+                                     IsCompact="True"
+                                     CopyTooltip="copy output"
+                                     VerticalAlignment="Top"
+                                     Margin="6,0,0,0" />
+              </Grid>
+            </Border>
+          </StackPanel>
+        </StackPanel>
+      </Border>
     </DataTemplate>
 
     <DataTemplate x:DataType="m:AssistantMessageItem">
@@ -1127,6 +1208,8 @@
                   DataContext="{Binding SelectedAgent}">
               <ScrollViewer Grid.Column="0"
                             x:Name="ConversationScroll"
+                            BringIntoViewOnFocusChange="False"
+                            HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto"
                             ScrollChanged="ConversationScroll_ScrollChanged">
                 <StackPanel>
@@ -1143,30 +1226,77 @@
                 </StackPanel>
               </ScrollViewer>
 
-              <Border Grid.Column="1"
-                      Classes="message-dots-rail"
-                      IsVisible="{Binding HasUserMessageDots}"
-                      MaxHeight="240"
-                      VerticalAlignment="Center">
-                <ItemsControl ItemsSource="{Binding UserMessageDots}">
-                  <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <StackPanel Spacing="2" />
-                    </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:UserMessageDotViewModel">
-                      <Button Classes="message-dot"
-                              ToolTip.Tip="{Binding TooltipText}"
-                              Click="MessageDot_Click">
-                        <Border Classes="dot-pill"
-                                Classes.merged="{Binding IsMerged}"
-                                Classes.active="{Binding IsActive}" />
-                      </Button>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </Border>
+              <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
+                <Border Classes="message-dots-rail"
+                        IsVisible="{Binding HasUserMessageDots}">
+                  <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <Button Classes="message-counter-btn"
+                            Click="MessageCounter_Click"
+                            ToolTip.Tip="jump to any message">
+                      <TextBlock Text="{Binding UserMessageCounterText}"
+                                 FontSize="9.5"
+                                 Foreground="{StaticResource TextDim}"
+                                 HorizontalAlignment="Center" />
+                    </Button>
+                    <ItemsControl ItemsSource="{Binding UserMessageDots}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="3" HorizontalAlignment="Center" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:UserMessageDotViewModel">
+                          <Button Classes="message-dot"
+                                  ToolTip.Tip="{Binding TooltipText}"
+                                  Click="MessageDot_Click">
+                            <Border Classes="dot-pill"
+                                    Classes.merged="{Binding IsMerged}"
+                                    Classes.active="{Binding IsActive}" />
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+
+                <Border Classes="raw-json-rail"
+                        IsVisible="{Binding HasRawJsonEntries}">
+                  <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <Button Classes="message-counter-btn"
+                            Click="RawJsonRailHeader_Click"
+                            ToolTip.Tip="inspect raw JSON responses">
+                      <StackPanel Spacing="1" HorizontalAlignment="Center">
+                        <TextBlock Text="{}{}"
+                                   FontSize="9.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextDim}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="{Binding RawJsonCountText}"
+                                   FontSize="8.5"
+                                   Foreground="{StaticResource TextMuted}"
+                                   HorizontalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <ItemsControl ItemsSource="{Binding RawJsonRailItems}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="3" HorizontalAlignment="Center" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="m:RawJsonRailItem">
+                          <Button Classes="message-dot"
+                                  ToolTip.Tip="{Binding TooltipText}"
+                                  Click="RawJsonRailDot_Click">
+                            <Border Classes="json-dot-pill"
+                                    Classes.llm="{Binding IsLlmOutput}" />
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
             </Grid>
 
             <Border Grid.Row="3"
@@ -1178,7 +1308,7 @@
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Center">
                 <ctrl:WorkingMascot IsActive="{Binding IsWorking}" />
-                <TextBlock Text="working"
+                <TextBlock Text="{Binding WorkingStatusText}"
                            IsVisible="{Binding IsWorking}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextDim}"
@@ -1269,6 +1399,8 @@
                   DataContext="{Binding SelectedSubagent}">
               <ScrollViewer Grid.Column="0"
                             x:Name="SubagentConversationScroll"
+                            BringIntoViewOnFocusChange="False"
+                            HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto"
                             ScrollChanged="SubagentConversationScroll_ScrollChanged">
                 <StackPanel>
@@ -1285,30 +1417,77 @@
                 </StackPanel>
               </ScrollViewer>
 
-              <Border Grid.Column="1"
-                      Classes="message-dots-rail"
-                      IsVisible="{Binding HasUserMessageDots}"
-                      MaxHeight="240"
-                      VerticalAlignment="Center">
-                <ItemsControl ItemsSource="{Binding UserMessageDots}">
-                  <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <StackPanel Spacing="2" />
-                    </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:UserMessageDotViewModel">
-                      <Button Classes="message-dot"
-                              ToolTip.Tip="{Binding TooltipText}"
-                              Click="MessageDot_Click">
-                        <Border Classes="dot-pill"
-                                Classes.merged="{Binding IsMerged}"
-                                Classes.active="{Binding IsActive}" />
-                      </Button>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </Border>
+              <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
+                <Border Classes="message-dots-rail"
+                        IsVisible="{Binding HasUserMessageDots}">
+                  <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <Button Classes="message-counter-btn"
+                            Click="MessageCounter_Click"
+                            ToolTip.Tip="jump to any message">
+                      <TextBlock Text="{Binding UserMessageCounterText}"
+                                 FontSize="9.5"
+                                 Foreground="{StaticResource TextDim}"
+                                 HorizontalAlignment="Center" />
+                    </Button>
+                    <ItemsControl ItemsSource="{Binding UserMessageDots}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="3" HorizontalAlignment="Center" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:UserMessageDotViewModel">
+                          <Button Classes="message-dot"
+                                  ToolTip.Tip="{Binding TooltipText}"
+                                  Click="MessageDot_Click">
+                            <Border Classes="dot-pill"
+                                    Classes.merged="{Binding IsMerged}"
+                                    Classes.active="{Binding IsActive}" />
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+
+                <Border Classes="raw-json-rail"
+                        IsVisible="{Binding HasRawJsonEntries}">
+                  <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <Button Classes="message-counter-btn"
+                            Click="RawJsonRailHeader_Click"
+                            ToolTip.Tip="inspect raw JSON responses">
+                      <StackPanel Spacing="1" HorizontalAlignment="Center">
+                        <TextBlock Text="{}{}"
+                                   FontSize="9.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextDim}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="{Binding RawJsonCountText}"
+                                   FontSize="8.5"
+                                   Foreground="{StaticResource TextMuted}"
+                                   HorizontalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <ItemsControl ItemsSource="{Binding RawJsonRailItems}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="3" HorizontalAlignment="Center" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="m:RawJsonRailItem">
+                          <Button Classes="message-dot"
+                                  ToolTip.Tip="{Binding TooltipText}"
+                                  Click="RawJsonRailDot_Click">
+                            <Border Classes="json-dot-pill"
+                                    Classes.llm="{Binding IsLlmOutput}" />
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
             </Grid>
 
             <Border Grid.Row="2"
@@ -1343,22 +1522,34 @@
                          PointerReleased="SlashCommandList_PointerReleased">
                   <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="m:SlashCommandInfo">
-                      <Grid ColumnDefinitions="220,120,*">
+                      <Grid ColumnDefinitions="200,110,*,Auto" ColumnSpacing="8">
                         <TextBlock Grid.Column="0"
-                                   Text="{Binding Name, StringFormat='/{0}'}"
+                                   Text="{Binding DisplayName}"
                                    FontSize="12.5"
-                                   Foreground="{StaticResource TextPrimary}"
-                                   TextTrimming="CharacterEllipsis" />
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource SlashModeText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
                         <TextBlock Grid.Column="1"
                                    Text="{Binding ArgumentHint}"
                                    FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource TextMuted}"
-                                   TextTrimming="CharacterEllipsis" />
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
                                    Text="{Binding Description}"
                                    FontSize="{StaticResource FontSizeSm}"
                                    Foreground="{StaticResource TextDim}"
-                                   TextTrimming="CharacterEllipsis" />
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Border Grid.Column="3"
+                                Classes="tag-pill"
+                                IsVisible="{Binding HasSource}"
+                                VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Source}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource TextDim}" />
+                        </Border>
                       </Grid>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
@@ -1459,15 +1650,60 @@
                          Foreground="{StaticResource AccentNeedsYou}"
                          Margin="4,0,0,0" />
 
-              <TextBox x:Name="MessageInput"
-                       Text="{Binding InputText, Mode=TwoWay}"
-                       PlaceholderText="message claude... (/ commands, @ files, ! shell, enter to send)"
-                       FontSize="{StaticResource FontSizeBody}"
-                       Padding="14,11"
-                       AcceptsReturn="True"
-                       ScrollViewer.VerticalScrollBarVisibility="Auto"
-                       TextWrapping="Wrap"
-                       MaxHeight="160" />
+              <Border Classes="composer-box"
+                      Classes.shell-mode="{Binding IsShellInputMode}"
+                      Classes.slash-mode="{Binding IsSlashInputMode}">
+                <Grid RowDefinitions="Auto,Auto">
+                  <Border Grid.Row="0"
+                          Classes="composer-mode-bar"
+                          Classes.shell-mode="{Binding IsShellInputMode}"
+                          Classes.slash-mode="{Binding IsSlashInputMode}"
+                          IsVisible="{Binding IsSpecialInputMode}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                      <Border Grid.Column="0"
+                              Classes="tag-pill-shell"
+                              IsVisible="{Binding IsShellInputMode}"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="{Binding InputModeBadgeText}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource ShellModeText}" />
+                      </Border>
+                      <Border Grid.Column="0"
+                              Classes="tag-pill-slash"
+                              IsVisible="{Binding IsSlashInputMode}"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="{Binding InputModeBadgeText}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource SlashModeText}" />
+                      </Border>
+                      <TextBlock Grid.Column="1"
+                                 Text="{Binding InputModeHintText}"
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextDim}"
+                                 TextTrimming="CharacterEllipsis"
+                                 VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2"
+                                 Text="{Binding InputModeActionHint}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextMuted}"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+                  <TextBox Grid.Row="1"
+                           x:Name="MessageInput"
+                           Classes="composer-input"
+                           Text="{Binding InputText, Mode=TwoWay}"
+                           PlaceholderText="message claude... (/ commands, @ files, ! shell, enter to send)"
+                           FontSize="{StaticResource FontSizeBody}"
+                           Padding="14,11"
+                           AcceptsReturn="True"
+                           ScrollViewer.VerticalScrollBarVisibility="Auto"
+                           TextWrapping="Wrap"
+                           MaxHeight="160" />
+                </Grid>
+              </Border>
               <StackPanel IsVisible="{Binding IsViewingParentAgent}">
                 <TextBlock IsVisible="{Binding SelectedAgent.IsWorking, FallbackValue=False, TargetNullValue=False}"
                            Text="enter to queue · ctrl+enter to send now"
@@ -2686,6 +2922,215 @@
                                        TextWrapping="Wrap" />
                 </StackPanel>
               </ScrollViewer>
+            </Border>
+          </Grid>
+        </Grid>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsRawJsonModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Margin="18,16"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="shell-tabs-header">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8">
+              <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Text="{Binding RawJsonModalTitle}"
+                           FontSize="{StaticResource FontSizeMd}"
+                           FontWeight="Medium"
+                           Foreground="{StaticResource TextPrimary}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding RawJsonModalSummary}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextMuted}" />
+              </StackPanel>
+
+              <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Classes="flat-action"
+                        Command="{Binding ToggleRawJsonFormatCommand}">
+                  <TextBlock Text="{Binding RawJsonFormatToggleLabel}" Foreground="{StaticResource TextDim}" />
+                </Button>
+                <Button Classes="flat-action"
+                        Command="{Binding CloseRawJsonModalCommand}">
+                  <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
+                </Button>
+              </StackPanel>
+
+              <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterAll}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="all">
+                    <TextBlock Text="all" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterAssistant}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="assistant">
+                    <TextBlock Text="assistant" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterResult}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="result">
+                    <TextBlock Text="result" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterSystem}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="system">
+                    <TextBlock Text="system" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterUser}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="user">
+                    <TextBlock Text="user" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterControl}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="control">
+                    <TextBlock Text="control" />
+                  </Button>
+                </StackPanel>
+
+                <TextBox Grid.Column="1"
+                         x:Name="RawJsonSearchInput"
+                         Text="{Binding RawJsonSearchText, Mode=TwoWay}"
+                         PlaceholderText="filter raw json events..."
+                         FontSize="{StaticResource FontSizeSm}"
+                         Padding="8,5" />
+              </Grid>
+            </Grid>
+          </Border>
+
+          <Grid Grid.Row="1" ColumnDefinitions="340,*">
+            <Border Grid.Column="0" Classes="prompt-sidebar">
+              <ListBox x:Name="RawJsonEntryList"
+                       Classes="raw-json-list"
+                       ItemsSource="{Binding FilteredRawJsonEntries}"
+                       SelectedItem="{Binding SelectedRawJsonEntry, Mode=TwoWay}"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="m:RawJsonEntry">
+                    <StackPanel Spacing="3">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding SequenceLabel}"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                        <Border Grid.Column="1"
+                                Classes="tag-pill-accent"
+                                IsVisible="{Binding IsLlmOutput}"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center">
+                          <TextBlock Text="{Binding BadgeText}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource AccentNeedsYou}"
+                                     TextTrimming="CharacterEllipsis" />
+                        </Border>
+                        <Border Grid.Column="1"
+                                Classes="tag-pill"
+                                IsVisible="{Binding !IsLlmOutput}"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center">
+                          <TextBlock Text="{Binding BadgeText}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource TextDim}"
+                                     TextTrimming="CharacterEllipsis" />
+                        </Border>
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding SizeLabel}"
+                                   FontSize="10"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+                      <TextBlock Text="{Binding PreviewText}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextDim}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Border>
+
+            <Border Grid.Column="1" Classes="prompt-content-pane">
+              <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10" IsVisible="{Binding HasSelectedRawJson}">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SelectedRawJsonEntry.SequenceLabel, FallbackValue=''}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimary}"
+                               VerticalAlignment="Center" />
+                    <Border Classes="tag-pill" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding SelectedRawJsonEntry.BadgeText, FallbackValue=''}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextDim}" />
+                    </Border>
+                    <TextBlock Text="{Binding SelectedRawJsonEntry.TimestampText, FallbackValue=''}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextMuted}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding SelectedRawJsonEntry.SizeLabel, FallbackValue=''}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextMuted}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+
+                  <ctrl:CopyIconButton Grid.Column="1"
+                                       CopyText="{Binding SelectedRawJsonCopyText}"
+                                       CopyTooltip="copy json"
+                                       VerticalAlignment="Center" />
+                </Grid>
+
+                <Border Grid.Row="1" Height="1" Background="{StaticResource BorderSubtle}" />
+
+                <Border Grid.Row="2"
+                        IsVisible="{Binding IsSelectedRawJsonTruncated}"
+                        Background="{StaticResource BgSidebar}"
+                        BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusSm}"
+                        Padding="10,6">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding SelectedRawJsonTruncatedHint}"
+                               FontSize="11"
+                               Foreground="{StaticResource TextDim}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Classes="flat-action"
+                            Command="{Binding ShowFullRawJsonPayloadCommand}">
+                      <TextBlock Text="show full"
+                                 FontSize="11"
+                                 Foreground="{StaticResource AccentNeedsYou}" />
+                    </Button>
+                  </Grid>
+                </Border>
+
+                <ScrollViewer Grid.Row="3"
+                              BringIntoViewOnFocusChange="False"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <SelectableTextBlock Text="{Binding SelectedRawJsonDisplayText}"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       Foreground="{StaticResource TextCode}"
+                                       LineHeight="18"
+                                       TextWrapping="WrapWithOverflow" />
+                </ScrollViewer>
+              </Grid>
             </Border>
           </Grid>
         </Grid>

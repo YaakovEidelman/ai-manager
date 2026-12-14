@@ -18,8 +18,11 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Action<List<ModelOptionInfo>>? _onAvailableModels;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);
     private readonly List<RunningShellHandle> _activeLocalShells = [];
     private const int MaxLocalShellOutputChars = 64 * 1024;
+    private const int MaxRawJsonEntries = 500;
+    private int _rawJsonSequence;
     private ClaudeAgentProcess? _process;
     private bool _stoppingIntentional;
     private bool _hasExactContextWindow;
@@ -33,6 +36,8 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _lastEnableChrome = true;
     private bool? _lastAutoRemoteControl;
     private string _draftInput = string.Empty;
+    private SlashCommandItem? _activeSlashCommandItem;
+    private int _activeSlashItemIndex = -1;
 
     public AgentViewModel(
         AgentRecord record,
@@ -83,6 +88,11 @@ public sealed partial class AgentViewModel : ObservableObject
     public ObservableCollection<BackgroundTaskViewModel> VisibleBackgroundTasks { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
     public ObservableCollection<QueuedMessageItem> QueuedMessages { get; } = [];
+    public ObservableCollection<RawJsonEntry> RawJsonEntries { get; } = [];
+    public ObservableCollection<RawJsonRailItem> RawJsonRailItems { get; } = [];
+    public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
+    public string RawJsonCountText => RawJsonEntries.Count.ToString();
+    public event Action<RawJsonEntry>? RawJsonEntryAdded;
 
     [ObservableProperty]
     private bool _showCompletedSubagents;
@@ -99,6 +109,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ExpandChevron))]
+    [NotifyPropertyChangedFor(nameof(HasExpandedSubagents))]
     private bool _isSubagentsExpanded;
 
     [ObservableProperty]
@@ -209,6 +220,20 @@ public sealed partial class AgentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(TerminalButtonLabel))]
     private bool _isTerminalOpen;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WorkingStatusText))]
+    private bool _isCompacting;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WorkingStatusText))]
+    private string? _activeSlashCommand;
+
+    public string WorkingStatusText => IsCompacting
+        ? "compacting conversation..."
+        : !string.IsNullOrWhiteSpace(ActiveSlashCommand)
+            ? $"running {ActiveSlashCommand}..."
+            : "working";
+
     public bool HasRunningLocalShell => _activeLocalShells.Count > 0;
 
     public string DraftInput
@@ -300,6 +325,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public int CompletedSubagentsCount => Subagents.Count(s => s.IsDone);
     public bool HasCompletedSubagents => CompletedSubagentsCount > 0;
     public bool HasVisibleSubagents => VisibleSubagents.Count > 0;
+    public bool HasExpandedSubagents => VisibleSubagents.Count > 0 && IsSubagentsExpanded;
     public string ToggleCompletedSubagentsLabel => ShowCompletedSubagents
         ? "Hide finished subagents"
         : $"Show finished subagents ({CompletedSubagentsCount})";
@@ -309,6 +335,18 @@ public sealed partial class AgentViewModel : ObservableObject
     public string ToggleCompletedTasksLabel => ShowCompletedTasks
         ? "hide done"
         : $"show done ({BackgroundTasks.Count(t => !t.IsRunning)})";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UserMessageCounterText))]
+    private int _totalUserMessages;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UserMessageCounterText))]
+    private int _activeUserMessageNumber;
+
+    public string UserMessageCounterText => TotalUserMessages > 0
+        ? $"{Math.Clamp(ActiveUserMessageNumber, 1, TotalUserMessages)}/{TotalUserMessages}"
+        : string.Empty;
+
     public bool HasUserMessageDots => UserMessageDots.Count > 0;
     public int RunningTasksCount => BackgroundTasks.Count(t => t.IsRunning);
     public bool HasRunningTasks => RunningTasksCount > 0;
@@ -655,7 +693,35 @@ public sealed partial class AgentViewModel : ObservableObject
         BackgroundTasks.Clear();
         _toolMetaById.Clear();
         _subagentPromptByToolUseId.Clear();
-        TranscriptLoader.LoadFromFile(transcriptPath, Items, _builder, ApplyMetadataEvent);
+        _subagentParentByToolUseId.Clear();
+        RawJsonEntries.Clear();
+        RawJsonRailItems.Clear();
+        Interlocked.Exchange(ref _rawJsonSequence, 0);
+        var pendingLines = new Queue<string>(MaxRawJsonEntries + 1);
+        var totalLines = 0;
+        TranscriptLoader.LoadFromFile(transcriptPath, Items, _builder, ApplyMetadataEvent, line =>
+        {
+            totalLines++;
+            pendingLines.Enqueue(line);
+            if (pendingLines.Count > MaxRawJsonEntries)
+            {
+                pendingLines.Dequeue();
+            }
+        });
+        Interlocked.Exchange(ref _rawJsonSequence, totalLines);
+        var seq = totalLines - pendingLines.Count;
+        foreach (var line in pendingLines)
+        {
+            RawJsonEntries.Add(RawJsonEntry.Parse(line, ++seq));
+        }
+
+        foreach (var railItem in RawJsonRailItem.BuildRailItems(RawJsonEntries))
+        {
+            RawJsonRailItems.Add(railItem);
+        }
+
+        OnPropertyChanged(nameof(HasRawJsonEntries));
+        OnPropertyChanged(nameof(RawJsonCountText));
         NotifyTasksChanged();
         ConversationUpdated?.Invoke();
     }
@@ -679,8 +745,16 @@ public sealed partial class AgentViewModel : ObservableObject
                 _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
                 break;
 
-            case ToolUseEvent toolEv when toolEv.Entry.Category == ToolCategory.Subagent && !string.IsNullOrWhiteSpace(toolEv.Entry.SubagentPrompt):
-                _subagentPromptByToolUseId[toolEv.Entry.ToolUseId] = (toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+            case ToolUseEvent toolEv when toolEv.Entry.Category == ToolCategory.Subagent:
+                if (!string.IsNullOrWhiteSpace(toolEv.Entry.SubagentPrompt))
+                {
+                    _subagentPromptByToolUseId[toolEv.Entry.ToolUseId] = (toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+                }
+
+                if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
+                {
+                    _subagentParentByToolUseId[toolEv.Entry.ToolUseId] = toolEv.Entry.ParentToolUseId;
+                }
                 break;
 
             case ToolResultEvent resEv when !string.IsNullOrWhiteSpace(resEv.BackgroundTaskId) || !string.IsNullOrWhiteSpace(resEv.BackgroundOutputFile):
@@ -736,6 +810,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _stoppingIntentional = false;
         var proc = new ClaudeAgentProcess();
         proc.EventReceived += HandleClaudeEvent;
+        proc.RawLineReceived += HandleRawJsonLine;
         proc.Exited += HandleProcessExited;
         _process = proc;
 
@@ -771,6 +846,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _stoppingIntentional = false;
         var proc = new ClaudeAgentProcess();
         proc.EventReceived += HandleClaudeEvent;
+        proc.RawLineReceived += HandleRawJsonLine;
         proc.Exited += HandleProcessExited;
         _process = proc;
 
@@ -945,6 +1021,22 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public void RemoveSubagent(SubagentViewModel subagent)
     {
+        foreach (var child in Subagents)
+        {
+            if (ReferenceEquals(child, subagent) || string.IsNullOrWhiteSpace(child.ParentSubagentId))
+            {
+                continue;
+            }
+
+            if ((!string.IsNullOrWhiteSpace(subagent.ToolUseId) &&
+                 string.Equals(child.ParentSubagentId, subagent.ToolUseId, StringComparison.Ordinal)) ||
+                (!string.IsNullOrWhiteSpace(subagent.TaskId) &&
+                 string.Equals(child.ParentSubagentId, subagent.TaskId, StringComparison.Ordinal)))
+            {
+                child.ParentSubagentId = subagent.ParentSubagentId;
+            }
+        }
+
         if (Subagents.Remove(subagent))
         {
             if (Subagents.Count == 0)
@@ -1031,7 +1123,8 @@ public sealed partial class AgentViewModel : ObservableObject
         IReadOnlyDictionary<string, string>? globalEnvironment = null,
         bool enableChrome = true,
         bool? autoRemoteControl = null,
-        bool sendImmediately = false)
+        bool sendImmediately = false,
+        string? slashDescription = null)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -1052,6 +1145,7 @@ public sealed partial class AgentViewModel : ObservableObject
             {
                 Id = Guid.NewGuid().ToString("N")[..10],
                 Text = trimmed,
+                SlashDescription = slashDescription,
                 SendNowCallback = SendQueuedNowAsync,
                 RemoveCallback = RemoveQueuedMessage
             };
@@ -1072,7 +1166,7 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
-        await DispatchMessageDirectAsync(trimmed, claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome, autoRemoteControl);
+        await DispatchMessageDirectAsync(trimmed, claudePath, disableHooks, defaultPermissionMode, globalEnvironment, enableChrome, autoRemoteControl, slashDescription);
     }
 
     public async Task SendQueuedNowAsync(QueuedMessageItem item)
@@ -1104,7 +1198,8 @@ public sealed partial class AgentViewModel : ObservableObject
             _lastDefaultPermissionMode,
             _lastGlobalEnvironment,
             _lastEnableChrome,
-            _lastAutoRemoteControl);
+            _lastAutoRemoteControl,
+            item.SlashDescription);
     }
 
     public void RemoveQueuedMessage(QueuedMessageItem item)
@@ -1221,6 +1316,51 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
+    public static bool TryParseSlashCommand(string text, out string commandName, out string arguments)
+    {
+        commandName = string.Empty;
+        arguments = string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        if (!trimmed.StartsWith('/'))
+        {
+            return false;
+        }
+
+        var splitIdx = -1;
+        for (var i = 1; i < trimmed.Length; i++)
+        {
+            if (char.IsWhiteSpace(trimmed[i]))
+            {
+                splitIdx = i;
+                break;
+            }
+        }
+
+        var token = splitIdx >= 0 ? trimmed[..splitIdx] : trimmed;
+        if (token.Length < 2 || !char.IsLetter(token[1]))
+        {
+            return false;
+        }
+
+        for (var i = 1; i < token.Length; i++)
+        {
+            var c = token[i];
+            if (!(char.IsLetterOrDigit(c) || c is '-' or '_' or ':' or '.'))
+            {
+                return false;
+            }
+        }
+
+        commandName = token;
+        arguments = splitIdx >= 0 ? trimmed[(splitIdx + 1)..].Trim() : string.Empty;
+        return true;
+    }
+
     public static bool IsClearSlashCommand(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -1236,10 +1376,20 @@ public sealed partial class AgentViewModel : ObservableObject
     private void ResetConversationForClear(bool clearAllBackgroundTasks)
     {
         StopRunningLocalShells();
+        _activeSlashCommandItem = null;
+        _activeSlashItemIndex = -1;
+        ActiveSlashCommand = null;
+        IsCompacting = false;
         Items.Clear();
         _builder.Reset();
         _toolMetaById.Clear();
         _subagentPromptByToolUseId.Clear();
+        _subagentParentByToolUseId.Clear();
+        RawJsonEntries.Clear();
+        RawJsonRailItems.Clear();
+        Interlocked.Exchange(ref _rawJsonSequence, 0);
+        OnPropertyChanged(nameof(HasRawJsonEntries));
+        OnPropertyChanged(nameof(RawJsonCountText));
         Subagents.Clear();
         VisibleSubagents.Clear();
         NotifySubagentsSummaryChanged();
@@ -1273,7 +1423,8 @@ public sealed partial class AgentViewModel : ObservableObject
         string? defaultPermissionMode,
         IReadOnlyDictionary<string, string>? globalEnvironment,
         bool enableChrome,
-        bool? autoRemoteControl)
+        bool? autoRemoteControl,
+        string? slashDescription = null)
     {
         if (IsClearSlashCommand(trimmed))
         {
@@ -1320,11 +1471,36 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         ErrorMessage = null;
-        Items.Add(new UserMessageItem
+        if (TryParseSlashCommand(trimmed, out var slashCmd, out var slashArgs))
         {
-            Text = trimmed,
-            Timestamp = DateTimeOffset.UtcNow
-        });
+            var isCompact = string.Equals(slashCmd, "/compact", StringComparison.OrdinalIgnoreCase);
+            var slashItem = new SlashCommandItem
+            {
+                CommandName = slashCmd,
+                Arguments = slashArgs,
+                Description = slashDescription ?? string.Empty,
+                IsRunning = true,
+                StatusLabel = isCompact ? "compacting..." : "running...",
+                Timestamp = DateTimeOffset.UtcNow
+            };
+            Items.Add(slashItem);
+            _activeSlashCommandItem = slashItem;
+            _activeSlashItemIndex = Items.Count - 1;
+            ActiveSlashCommand = slashCmd;
+            IsCompacting = isCompact;
+        }
+        else
+        {
+            _activeSlashCommandItem = null;
+            _activeSlashItemIndex = -1;
+            ActiveSlashCommand = null;
+            Items.Add(new UserMessageItem
+            {
+                Text = trimmed,
+                Timestamp = DateTimeOffset.UtcNow
+            });
+        }
+
         ConversationUpdated?.Invoke();
 
         Status = AgentStatus.Working;
@@ -1343,6 +1519,17 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             ErrorMessage = ex.Message;
             Status = AgentStatus.NeedsYou;
+            IsCompacting = false;
+            ActiveSlashCommand = null;
+            if (_activeSlashCommandItem is { IsRunning: true } activeSlash)
+            {
+                activeSlash.IsRunning = false;
+                activeSlash.IsError = true;
+                activeSlash.StatusLabel = "failed";
+            }
+
+            _activeSlashCommandItem = null;
+            _activeSlashItemIndex = -1;
             SyncRecord();
         }
     }
@@ -1543,16 +1730,36 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public void SetActiveUserMessageIndex(int index)
     {
+        var match = UserMessageDots.FirstOrDefault(d => d.Index == index);
+        SetActiveUserMessage(index, match?.EndMessageIndex ?? TotalUserMessages);
+    }
+
+    public void SetActiveUserMessage(int dotIndex, int messageNumber)
+    {
         foreach (var dot in UserMessageDots)
         {
-            dot.IsActive = dot.Index == index;
+            dot.IsActive = dot.Index == dotIndex;
         }
+
+        ActiveUserMessageNumber = TotalUserMessages > 0
+            ? Math.Clamp(messageNumber, 1, TotalUserMessages)
+            : 0;
     }
 
     public async Task StopProcessAsync()
     {
         StopRunningLocalShells();
         Terminal.StopRunning();
+        IsCompacting = false;
+        ActiveSlashCommand = null;
+        if (_activeSlashCommandItem is { IsRunning: true } activeSlash)
+        {
+            activeSlash.IsRunning = false;
+            activeSlash.StatusLabel = "stopped";
+        }
+
+        _activeSlashCommandItem = null;
+        _activeSlashItemIndex = -1;
 
         var proc = _process;
         if (proc is null)
@@ -1563,6 +1770,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _stoppingIntentional = true;
         _process = null;
         proc.EventReceived -= HandleClaudeEvent;
+        proc.RawLineReceived -= HandleRawJsonLine;
         proc.Exited -= HandleProcessExited;
         await proc.StopAsync();
         await proc.DisposeAsync();
@@ -1599,12 +1807,37 @@ public sealed partial class AgentViewModel : ObservableObject
             {
                 skill.IsExpanded = expanded;
             }
+            else if (item is CompactSummaryItem compact && compact.HasSummaryContent)
+            {
+                compact.IsExpanded = expanded;
+            }
         }
     }
 
     public void ApplyStreamEventForTesting(ClaudeEvent ev)
     {
         ProcessClaudeEvent(ev);
+    }
+
+    public SlashCommandItem StartSlashCommandForTesting(string commandName, string arguments = "", string? description = null)
+    {
+        var isCompact = string.Equals(commandName, "/compact", StringComparison.OrdinalIgnoreCase);
+        var item = new SlashCommandItem
+        {
+            CommandName = commandName,
+            Arguments = arguments,
+            Description = description ?? string.Empty,
+            IsRunning = true,
+            StatusLabel = isCompact ? "compacting..." : "running...",
+            Timestamp = DateTimeOffset.UtcNow
+        };
+        Items.Add(item);
+        _activeSlashCommandItem = item;
+        _activeSlashItemIndex = Items.Count - 1;
+        ActiveSlashCommand = commandName;
+        IsCompacting = isCompact;
+        Status = AgentStatus.Working;
+        return item;
     }
 
     private void HandleClaudeEvent(ClaudeEvent ev)
@@ -1646,6 +1879,89 @@ public sealed partial class AgentViewModel : ObservableObject
 
             case PermissionModeChangedEvent modeEv:
                 PermissionMode = modeEv.Mode;
+                break;
+
+            case CompactingStatusEvent compactStatusEv:
+                IsCompacting = compactStatusEv.IsCompacting;
+                if (compactStatusEv.IsCompacting && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+                break;
+
+            case CompactBoundaryEvent compactEv:
+                if (!string.IsNullOrWhiteSpace(compactEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(compactEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(compactEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+                else
+                {
+                    IsCompacting = false;
+                    if (_activeSlashCommandItem is { IsRunning: true } activeSlash &&
+                        string.Equals(activeSlash.CommandName, "/compact", StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeSlash.IsRunning = false;
+                        activeSlash.StatusLabel = "compacted";
+                    }
+                }
+
+                _builder.Apply(Items, compactEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case CompactSummaryEvent summaryEv:
+                if (!string.IsNullOrWhiteSpace(summaryEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(summaryEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(summaryEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, summaryEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case SlashCommandOutputEvent slashOutEv:
+                if (!string.IsNullOrWhiteSpace(slashOutEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(slashOutEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(slashOutEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+                else if (_activeSlashCommandItem is not null)
+                {
+                    var hasCompactAfter = _activeSlashItemIndex >= 0 &&
+                        Items.Skip(_activeSlashItemIndex + 1).OfType<CompactSummaryItem>().Any();
+                    if (!(hasCompactAfter && string.Equals(slashOutEv.Output.Trim(), "Compacted", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _activeSlashCommandItem.Output = string.IsNullOrWhiteSpace(_activeSlashCommandItem.Output)
+                            ? slashOutEv.Output
+                            : $"{_activeSlashCommandItem.Output}\n{slashOutEv.Output}";
+                        if (slashOutEv.IsError)
+                        {
+                            _activeSlashCommandItem.IsError = true;
+                        }
+                    }
+                }
+                else
+                {
+                    _builder.Apply(Items, slashOutEv);
+                }
+
+                ConversationUpdated?.Invoke();
                 break;
 
             case ModelChangedEvent modelEv:
@@ -1731,7 +2047,8 @@ public sealed partial class AgentViewModel : ObservableObject
                     startedEv.Description,
                     startedEv.SubagentType,
                     startedEv.SpawnDepth,
-                    isLive: true);
+                    isLive: true,
+                    parentSubagentId: startedEv.ParentToolUseId);
                 startedSub.IsBackground = startedEv.IsBackground;
                 startedSub.Status = AgentStatus.Working;
                 startedSub.SetInitialPrompt(startedEv.Prompt, startedEv.Timestamp);
@@ -1880,6 +2197,34 @@ public sealed partial class AgentViewModel : ObservableObject
                     SessionId = resEv.SessionId;
                 }
 
+                IsCompacting = false;
+                ActiveSlashCommand = null;
+                if (_activeSlashCommandItem is { } activeSlashItem)
+                {
+                    if (activeSlashItem.IsRunning)
+                    {
+                        activeSlashItem.IsRunning = false;
+                        activeSlashItem.IsError = resEv.IsError;
+                        activeSlashItem.StatusLabel = resEv.IsError
+                            ? "failed"
+                            : string.Equals(activeSlashItem.CommandName, "/compact", StringComparison.OrdinalIgnoreCase)
+                                ? "compacted"
+                                : "done";
+                    }
+
+                    var hasAssistantReplyAfter = _activeSlashItemIndex >= 0 &&
+                        Items.Skip(_activeSlashItemIndex + 1).OfType<AssistantMessageItem>().Any();
+                    if (!hasAssistantReplyAfter &&
+                        string.IsNullOrWhiteSpace(activeSlashItem.Output) &&
+                        !string.IsNullOrWhiteSpace(resEv.ResultText))
+                    {
+                        activeSlashItem.Output = resEv.ResultText.Trim();
+                    }
+
+                    _activeSlashCommandItem = null;
+                    _activeSlashItemIndex = -1;
+                }
+
                 PendingPermission = null;
                 PendingQuestion = null;
                 foreach (var sub in Subagents)
@@ -1925,7 +2270,8 @@ public sealed partial class AgentViewModel : ObservableObject
                             _lastDefaultPermissionMode,
                             _lastGlobalEnvironment,
                             _lastEnableChrome,
-                            _lastAutoRemoteControl);
+                            _lastAutoRemoteControl,
+                            next.SlashDescription);
                     }
                 }
                 else
@@ -1947,15 +2293,22 @@ public sealed partial class AgentViewModel : ObservableObject
                     SyncRecord();
                 }
 
-                if (toolEv.Entry.Category == ToolCategory.Subagent && toolEv.Entry.ParentToolUseId is null)
+                if (toolEv.Entry.Category == ToolCategory.Subagent)
                 {
+                    var parentSub = !string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId)
+                        ? FindSubagent(toolEv.Entry.ParentToolUseId)
+                        : null;
+                    var depth = parentSub is not null
+                        ? parentSub.SpawnDepth + 1
+                        : (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId) ? 2 : 1);
                     var toolSub = GetOrCreateSubagent(
                         toolEv.Entry.ToolUseId,
                         null,
                         toolEv.Entry.Target,
                         toolEv.Entry.SubagentType ?? toolEv.Entry.ToolName,
-                        1,
-                        isLive: true);
+                        depth,
+                        isLive: true,
+                        parentSubagentId: toolEv.Entry.ParentToolUseId);
                     toolSub.SetInitialPrompt(toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
                 }
 
@@ -1974,6 +2327,13 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case ToolResultEvent toolResEv:
+                var finishedSub = FindSubagent(toolResEv.ToolUseId);
+                if (finishedSub is not null && !finishedSub.IsBackground)
+                {
+                    finishedSub.Status = AgentStatus.Done;
+                    NotifySubagentsSummaryChanged();
+                }
+
                 if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(toolResEv.ParentToolUseId);
@@ -1985,13 +2345,6 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
                 else
                 {
-                    var finishedSub = FindSubagent(toolResEv.ToolUseId);
-                    if (finishedSub is not null && !finishedSub.IsBackground)
-                    {
-                        finishedSub.Status = AgentStatus.Done;
-                        NotifySubagentsSummaryChanged();
-                    }
-
                     if (!string.IsNullOrWhiteSpace(toolResEv.BackgroundTaskId) ||
                         !string.IsNullOrWhiteSpace(toolResEv.BackgroundOutputFile))
                     {
@@ -2088,10 +2441,14 @@ public sealed partial class AgentViewModel : ObservableObject
         string? description,
         string? subagentType,
         int spawnDepth,
-        bool isLive)
+        bool isLive,
+        string? parentSubagentId = null)
     {
         var existing = (!string.IsNullOrWhiteSpace(toolUseId) ? FindSubagent(toolUseId) : null)
             ?? (!string.IsNullOrWhiteSpace(taskId) ? FindSubagent(taskId) : null);
+
+        var parentSub = !string.IsNullOrWhiteSpace(parentSubagentId) ? FindSubagent(parentSubagentId) : null;
+        var resolvedDepth = parentSub is not null ? Math.Max(spawnDepth, parentSub.SpawnDepth + 1) : spawnDepth;
 
         if (existing is not null)
         {
@@ -2105,6 +2462,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 existing.TaskId = taskId;
             }
 
+            if (!string.IsNullOrWhiteSpace(parentSubagentId) && string.IsNullOrWhiteSpace(existing.ParentSubagentId))
+            {
+                existing.ParentSubagentId = parentSubagentId;
+            }
+
             if (!string.IsNullOrWhiteSpace(description) &&
                 (string.IsNullOrWhiteSpace(existing.Name) || existing.Name == existing.SubagentType))
             {
@@ -2116,9 +2478,9 @@ public sealed partial class AgentViewModel : ObservableObject
                 existing.SubagentType = subagentType;
             }
 
-            if (spawnDepth > existing.SpawnDepth)
+            if (resolvedDepth > existing.SpawnDepth)
             {
-                existing.SpawnDepth = spawnDepth;
+                existing.SpawnDepth = resolvedDepth;
             }
 
             return existing;
@@ -2130,7 +2492,10 @@ public sealed partial class AgentViewModel : ObservableObject
             taskId ?? string.Empty,
             string.IsNullOrWhiteSpace(description) ? (subagentType ?? "Agent") : description,
             subagentType ?? "Agent",
-            spawnDepth);
+            resolvedDepth)
+        {
+            ParentSubagentId = string.IsNullOrWhiteSpace(parentSubagentId) ? null : parentSubagentId
+        };
 
         if (isLive)
         {
@@ -2144,12 +2509,65 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void RefreshVisibleSubagents()
     {
-        var desired = Subagents.Where(s => ShowCompletedSubagents || !s.IsDone).ToList();
-        SyncFilteredCollection(VisibleSubagents, desired);
+        var childrenByParent = new Dictionary<SubagentViewModel, List<SubagentViewModel>>();
+        foreach (var sub in Subagents)
+        {
+            var candidateParent = !string.IsNullOrWhiteSpace(sub.ParentSubagentId)
+                ? FindSubagent(sub.ParentSubagentId)
+                : null;
+            if (candidateParent is not null && !WouldCreateCycle(sub, candidateParent))
+            {
+                sub.ParentSubagent = candidateParent;
+                if (!childrenByParent.TryGetValue(candidateParent, out var list))
+                {
+                    list = [];
+                    childrenByParent[candidateParent] = list;
+                }
+
+                list.Add(sub);
+            }
+            else
+            {
+                sub.ParentSubagent = null;
+            }
+        }
+
+        foreach (var sub in Subagents)
+        {
+            var desiredChildren = childrenByParent.TryGetValue(sub, out var list) ? list : [];
+            SyncFilteredCollection(sub.ChildSubagents, desiredChildren);
+        }
+
+        foreach (var root in Subagents.Where(s => s.ParentSubagent is null))
+        {
+            root.RefreshVisibleChildren(ShowCompletedSubagents);
+        }
+
+        var desiredRoots = Subagents
+            .Where(s => s.ParentSubagent is null && (ShowCompletedSubagents || !s.IsDone || s.HasVisibleChildSubagents))
+            .ToList();
+        SyncFilteredCollection(VisibleSubagents, desiredRoots);
         if (VisibleSubagents.Count == 0 && IsSubagentsExpanded)
         {
             IsSubagentsExpanded = false;
         }
+    }
+
+    private static bool WouldCreateCycle(SubagentViewModel sub, SubagentViewModel candidateParent)
+    {
+        var current = candidateParent;
+        var steps = 0;
+        while (current is not null && steps++ < 16)
+        {
+            if (ReferenceEquals(current, sub))
+            {
+                return true;
+            }
+
+            current = current.ParentSubagent;
+        }
+
+        return false;
     }
 
     private void RefreshVisibleBackgroundTasks()
@@ -2196,6 +2614,7 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(CompletedSubagentsCount));
         OnPropertyChanged(nameof(HasCompletedSubagents));
         OnPropertyChanged(nameof(HasVisibleSubagents));
+        OnPropertyChanged(nameof(HasExpandedSubagents));
         OnPropertyChanged(nameof(ToggleCompletedSubagentsLabel));
         OnPropertyChanged(nameof(SubagentCountText));
         OnPropertyChanged(nameof(SubagentsHeaderText));
@@ -2239,6 +2658,7 @@ public sealed partial class AgentViewModel : ObservableObject
             var description = taskId;
             var toolUseId = taskId;
             var spawnDepth = 1;
+            string? parentSubagentId = null;
 
             if (File.Exists(metaPath))
             {
@@ -2265,13 +2685,24 @@ public sealed partial class AgentViewModel : ObservableObject
                     {
                         spawnDepth = depth;
                     }
+
+                    parentSubagentId = ReadOptionalString(root, "parentToolUseId")
+                        ?? ReadOptionalString(root, "parent_tool_use_id")
+                        ?? ReadOptionalString(root, "parentTaskId")
+                        ?? ReadOptionalString(root, "parentAgentId");
                 }
                 catch
                 {
                 }
             }
 
-            var sub = GetOrCreateSubagent(toolUseId, taskId, description, subagentType, spawnDepth, isLive: false);
+            if (string.IsNullOrWhiteSpace(parentSubagentId) &&
+                _subagentParentByToolUseId.TryGetValue(toolUseId, out var mappedParent))
+            {
+                parentSubagentId = mappedParent;
+            }
+
+            var sub = GetOrCreateSubagent(toolUseId, taskId, description, subagentType, spawnDepth, isLive: false, parentSubagentId: parentSubagentId);
             sub.TranscriptFilePath = filePath;
             if (_subagentPromptByToolUseId.TryGetValue(toolUseId, out var savedPrompt))
             {
@@ -2281,6 +2712,13 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         NotifySubagentsSummaryChanged();
+    }
+
+    private static string? ReadOptionalString(JsonElement root, string propName)
+    {
+        return root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
     }
 
     private void HandleProcessExited(int exitCode, string? stderr)
@@ -2524,6 +2962,8 @@ public sealed partial class AgentViewModel : ObservableObject
             UserMessageDots.Add(dot);
         }
 
+        TotalUserMessages = UserMessageDots.Count > 0 ? UserMessageDots[^1].EndMessageIndex : 0;
+        ActiveUserMessageNumber = TotalUserMessages;
         if (UserMessageDots.Count > 0)
         {
             UserMessageDots[^1].IsActive = true;
@@ -2633,5 +3073,58 @@ public sealed partial class AgentViewModel : ObservableObject
 
         var name = Path.GetFileName(trimmed);
         return string.IsNullOrEmpty(name) ? trimmed : name;
+    }
+
+    private void HandleRawJsonLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return;
+        }
+
+        var seq = Interlocked.Increment(ref _rawJsonSequence);
+        var entry = RawJsonEntry.Parse(line, seq);
+        _dispatch(() => AppendRawJsonEntry(entry));
+    }
+
+    public void RecordRawJsonLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return;
+        }
+
+        var seq = Interlocked.Increment(ref _rawJsonSequence);
+        var entry = RawJsonEntry.Parse(line, seq);
+        AppendRawJsonEntry(entry);
+    }
+
+    private void AppendRawJsonEntry(RawJsonEntry entry)
+    {
+        RawJsonEntries.Add(entry);
+        while (RawJsonEntries.Count > MaxRawJsonEntries)
+        {
+            RawJsonEntries.RemoveAt(0);
+        }
+
+        RawJsonRailItems.Add(new RawJsonRailItem
+        {
+            Entry = entry,
+            TooltipText = entry.TooltipText,
+            IsLlmOutput = entry.IsLlmOutput
+        });
+        while (RawJsonRailItems.Count > 12)
+        {
+            RawJsonRailItems.RemoveAt(0);
+        }
+
+        OnPropertyChanged(nameof(HasRawJsonEntries));
+        OnPropertyChanged(nameof(RawJsonCountText));
+        RawJsonEntryAdded?.Invoke(entry);
+
+        if (!string.IsNullOrWhiteSpace(entry.ParentToolUseId))
+        {
+            FindSubagent(entry.ParentToolUseId)?.RecordRawJsonLine(entry.RawJson);
+        }
     }
 }

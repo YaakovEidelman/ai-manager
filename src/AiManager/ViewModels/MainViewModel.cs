@@ -95,8 +95,114 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool HasInputText => !string.IsNullOrWhiteSpace(InputText);
 
+    public bool IsShellInputMode => InputText.TrimStart().StartsWith('!');
+
+    public bool IsSlashInputMode
+    {
+        get
+        {
+            if (IsShellInputMode)
+            {
+                return false;
+            }
+
+            var trimmed = InputText.TrimStart();
+            return trimmed == "/" || AgentViewModel.TryParseSlashCommand(trimmed, out _, out _);
+        }
+    }
+
+    public bool IsSpecialInputMode => IsShellInputMode || IsSlashInputMode;
+
+    public string InputModeBadgeText
+    {
+        get
+        {
+            if (IsShellInputMode)
+            {
+                return "! shell";
+            }
+
+            if (!IsSlashInputMode)
+            {
+                return string.Empty;
+            }
+
+            var match = FindActiveSlashCommand();
+            if (match is not null)
+            {
+                return string.IsNullOrWhiteSpace(match.Source)
+                    ? $"/{match.Name}"
+                    : $"/{match.Name} \u00b7 {match.Source}";
+            }
+
+            if (AgentViewModel.TryParseSlashCommand(InputText, out var rawCmd, out _))
+            {
+                return $"{rawCmd} \u00b7 command";
+            }
+
+            return "/ command";
+        }
+    }
+
+    public string InputModeHintText
+    {
+        get
+        {
+            if (IsShellInputMode)
+            {
+                var folder = SelectedAgent?.FolderShortName;
+                return string.IsNullOrWhiteSpace(folder)
+                    ? "runs locally in your shell \u00b7 does not send to claude"
+                    : $"runs locally in {folder} \u00b7 does not send to claude";
+            }
+
+            if (!IsSlashInputMode)
+            {
+                return string.Empty;
+            }
+
+            var match = FindActiveSlashCommand();
+            if (match is not null)
+            {
+                var desc = match.Description;
+                var hint = match.ArgumentHint;
+                if (!string.IsNullOrWhiteSpace(desc) && !string.IsNullOrWhiteSpace(hint))
+                {
+                    return $"{desc} ({hint})";
+                }
+
+                if (!string.IsNullOrWhiteSpace(desc))
+                {
+                    return desc;
+                }
+
+                if (!string.IsNullOrWhiteSpace(hint))
+                {
+                    return $"args: {hint}";
+                }
+
+                return "runs slash command";
+            }
+
+            return InputText.Trim() == "/"
+                ? "pick a command or skill \u00b7 tab to autocomplete"
+                : "sends slash command to claude";
+        }
+    }
+
+    public string InputModeActionHint => IsShellInputMode
+        ? "enter to run"
+        : IsSlashInputMode
+            ? (IsSlashPopupOpen ? "tab to fill \u00b7 enter to pick" : "enter to run")
+            : string.Empty;
+
     [ObservableProperty]
     private bool _isSlashPopupOpen;
+
+    partial void OnIsSlashPopupOpenChanged(bool value)
+    {
+        OnPropertyChanged(nameof(InputModeActionHint));
+    }
 
     [ObservableProperty]
     private int _selectedSlashIndex;
@@ -218,6 +324,107 @@ public sealed partial class MainViewModel : ObservableObject
         : "agent prompt & memory";
 
     [ObservableProperty]
+    private bool _isRawJsonModalOpen;
+
+    [ObservableProperty]
+    private string _rawJsonModalTitle = "raw json";
+
+    [ObservableProperty]
+    private string _rawJsonModalSummary = string.Empty;
+
+    [ObservableProperty]
+    private string _rawJsonSearchText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterAll))]
+    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterAssistant))]
+    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterResult))]
+    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterSystem))]
+    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterUser))]
+    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterControl))]
+    private string _rawJsonCategoryFilter = "all";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedRawJson))]
+    [NotifyPropertyChangedFor(nameof(SelectedRawJsonCopyText))]
+    private RawJsonEntry? _selectedRawJsonEntry;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RawJsonFormatToggleLabel))]
+    [NotifyPropertyChangedFor(nameof(SelectedRawJsonCopyText))]
+    private bool _isRawJsonPretty = true;
+
+    [ObservableProperty]
+    private string _selectedRawJsonDisplayText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isSelectedRawJsonLoading;
+
+    [ObservableProperty]
+    private bool _isSelectedRawJsonTruncated;
+
+    [ObservableProperty]
+    private bool _showFullRawJson;
+
+    [ObservableProperty]
+    private string _selectedRawJsonTruncatedHint = string.Empty;
+
+    private int _rawJsonFormatVersion;
+    private bool _suppressRawJsonFilterRefresh;
+    private AgentViewModel? _rawJsonSourceAgent;
+    private SubagentViewModel? _rawJsonSourceSubagent;
+
+    public ObservableCollection<RawJsonEntry> FilteredRawJsonEntries { get; } = [];
+    public bool HasSelectedRawJson => SelectedRawJsonEntry is not null;
+    public string SelectedRawJsonCopyText => SelectedRawJsonEntry is null
+        ? string.Empty
+        : IsRawJsonPretty ? SelectedRawJsonEntry.PrettyJson : SelectedRawJsonEntry.RawJson;
+    public string RawJsonFormatToggleLabel => IsRawJsonPretty ? "pretty" : "raw";
+    public bool IsRawJsonFilterAll => string.Equals(RawJsonCategoryFilter, "all", StringComparison.Ordinal);
+    public bool IsRawJsonFilterAssistant => string.Equals(RawJsonCategoryFilter, "assistant", StringComparison.Ordinal);
+    public bool IsRawJsonFilterResult => string.Equals(RawJsonCategoryFilter, "result", StringComparison.Ordinal);
+    public bool IsRawJsonFilterSystem => string.Equals(RawJsonCategoryFilter, "system", StringComparison.Ordinal);
+    public bool IsRawJsonFilterUser => string.Equals(RawJsonCategoryFilter, "user", StringComparison.Ordinal);
+    public bool IsRawJsonFilterControl => string.Equals(RawJsonCategoryFilter, "control", StringComparison.Ordinal);
+
+    partial void OnRawJsonSearchTextChanged(string value)
+    {
+        if (!_suppressRawJsonFilterRefresh)
+        {
+            RefreshRawJsonFilter();
+        }
+    }
+
+    partial void OnRawJsonCategoryFilterChanged(string value)
+    {
+        if (!_suppressRawJsonFilterRefresh)
+        {
+            RefreshRawJsonFilter();
+        }
+    }
+
+    partial void OnSelectedRawJsonEntryChanged(RawJsonEntry? oldValue, RawJsonEntry? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.IsSelected = false;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.IsSelected = true;
+        }
+
+        ShowFullRawJson = false;
+        UpdateSelectedRawJsonDisplay();
+    }
+
+    partial void OnIsRawJsonPrettyChanged(bool value)
+    {
+        UpdateSelectedRawJsonDisplay();
+    }
+
+    [ObservableProperty]
     private bool _isDeleteAgentConfirmOpen;
 
     [ObservableProperty]
@@ -289,6 +496,7 @@ public sealed partial class MainViewModel : ObservableObject
             _activeMentionSpan = null;
             IsSlashPopupOpen = false;
             IsMentionPopupOpen = false;
+            NotifyInputModeChanged();
             return;
         }
 
@@ -302,6 +510,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         UpdateSlashPopup(value);
+        NotifyInputModeChanged();
         if (IsSlashPopupOpen)
         {
             _activeMentionSpan = null;
@@ -353,6 +562,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         RefreshProjectSkills(newValue?.WorkingDirectory);
         LoadActiveDraft();
+        NotifyInputModeChanged();
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -400,6 +610,29 @@ public sealed partial class MainViewModel : ObservableObject
         {
             _isSwappingDraft = false;
         }
+
+        NotifyInputModeChanged();
+    }
+
+    private SlashCommandInfo? FindActiveSlashCommand()
+    {
+        if (!AgentViewModel.TryParseSlashCommand(InputText, out var cmdToken, out _))
+        {
+            return null;
+        }
+
+        var name = cmdToken[1..];
+        return _allSlashCommands.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void NotifyInputModeChanged()
+    {
+        OnPropertyChanged(nameof(IsShellInputMode));
+        OnPropertyChanged(nameof(IsSlashInputMode));
+        OnPropertyChanged(nameof(IsSpecialInputMode));
+        OnPropertyChanged(nameof(InputModeBadgeText));
+        OnPropertyChanged(nameof(InputModeHintText));
+        OnPropertyChanged(nameof(InputModeActionHint));
     }
 
     public void SelectAgent(AgentViewModel agent)
@@ -419,16 +652,30 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void ReturnToParentAgent()
     {
-        if (SelectedSubagent is not null)
+        if (SelectedSubagent is null)
         {
-            var parent = SelectedSubagent.Parent;
-            SelectedSubagent = null;
-            SelectedAgent = parent;
+            return;
         }
+
+        if (SelectedSubagent.ParentSubagent is { } parentSub)
+        {
+            SelectSubagent(parentSub);
+            return;
+        }
+
+        var parent = SelectedSubagent.Parent;
+        SelectedSubagent = null;
+        SelectedAgent = parent;
     }
 
     public void ToggleSelectedSubagentsExpanded()
     {
+        if (SelectedSubagent is { HasVisibleChildSubagents: true } sub)
+        {
+            sub.ToggleChildrenExpanded();
+            return;
+        }
+
         var target = SelectedSubagent?.Parent ?? SelectedAgent;
         target?.ToggleSubagentsExpanded();
     }
@@ -458,6 +705,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         if (!target.HasRunningTasks && target.HasCompletedBackgroundTasks && !target.ShowCompletedTasks)
@@ -536,6 +785,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
@@ -628,6 +879,295 @@ public sealed partial class MainViewModel : ObservableObject
     public void ClosePromptModal()
     {
         IsPromptModalOpen = false;
+    }
+
+    public void OpenRawJsonInspector(RawJsonEntry? initialEntry = null)
+    {
+        var sub = IsViewingSubagent ? SelectedSubagent : null;
+        var agent = sub is null ? SelectedAgent : null;
+        if (sub is null && agent is null)
+        {
+            return;
+        }
+
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
+        IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
+        IsSessionsManagerOpen = false;
+
+        AttachRawJsonSource(agent, sub);
+        RawJsonModalTitle = sub is not null
+            ? $"raw json · {sub.HeaderName}"
+            : $"raw json · {agent!.HeaderName}";
+        _suppressRawJsonFilterRefresh = true;
+        try
+        {
+            RawJsonSearchText = string.Empty;
+            RawJsonCategoryFilter = "all";
+        }
+        finally
+        {
+            _suppressRawJsonFilterRefresh = false;
+        }
+
+        RefreshRawJsonFilter(initialEntry ?? GetCurrentRawJsonSource().LastOrDefault());
+        IsRawJsonModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseRawJsonModal()
+    {
+        IsRawJsonModalOpen = false;
+        _rawJsonFormatVersion++;
+        DetachRawJsonSource();
+        FilteredRawJsonEntries.Clear();
+        SelectedRawJsonEntry = null;
+    }
+
+    [RelayCommand]
+    private void SetRawJsonCategoryFilter(string category)
+    {
+        RawJsonCategoryFilter = string.IsNullOrWhiteSpace(category) ? "all" : category.Trim().ToLowerInvariant();
+    }
+
+    [RelayCommand]
+    private void ToggleRawJsonFormat()
+    {
+        IsRawJsonPretty = !IsRawJsonPretty;
+    }
+
+    [RelayCommand]
+    private void ShowFullRawJsonPayload()
+    {
+        ShowFullRawJson = true;
+        UpdateSelectedRawJsonDisplay();
+    }
+
+    public void SelectRawJsonEntry(RawJsonEntry entry)
+    {
+        SelectedRawJsonEntry = entry;
+    }
+
+    public void SelectAdjacentRawJsonEntry(int delta)
+    {
+        if (FilteredRawJsonEntries.Count <= 1)
+        {
+            return;
+        }
+
+        var currentIdx = SelectedRawJsonEntry is not null ? FilteredRawJsonEntries.IndexOf(SelectedRawJsonEntry) : 0;
+        if (currentIdx < 0)
+        {
+            currentIdx = 0;
+        }
+
+        var nextIdx = (currentIdx + delta + FilteredRawJsonEntries.Count) % FilteredRawJsonEntries.Count;
+        SelectedRawJsonEntry = FilteredRawJsonEntries[nextIdx];
+    }
+
+    private void UpdateSelectedRawJsonDisplay()
+    {
+        var version = ++_rawJsonFormatVersion;
+        var entry = SelectedRawJsonEntry;
+        if (entry is null)
+        {
+            SelectedRawJsonDisplayText = string.Empty;
+            IsSelectedRawJsonLoading = false;
+            IsSelectedRawJsonTruncated = false;
+            SelectedRawJsonTruncatedHint = string.Empty;
+            return;
+        }
+
+        var pretty = IsRawJsonPretty;
+        var showFull = ShowFullRawJson;
+        if (!pretty || !entry.IsLargePayload || entry.IsPrettyCached)
+        {
+            var full = pretty ? entry.PrettyJson : entry.RawJson;
+            ApplySelectedRawJsonText(entry, full, showFull);
+            IsSelectedRawJsonLoading = false;
+            return;
+        }
+
+        IsSelectedRawJsonLoading = true;
+        IsSelectedRawJsonTruncated = false;
+        SelectedRawJsonTruncatedHint = string.Empty;
+        SelectedRawJsonDisplayText = $"formatting {entry.SizeLabel} json...";
+        _ = FormatSelectedRawJsonAsync(entry, version);
+    }
+
+    private async Task FormatSelectedRawJsonAsync(RawJsonEntry entry, int version)
+    {
+        var formatted = await Task.Run(() => entry.PrettyJson);
+        if (version != _rawJsonFormatVersion || !ReferenceEquals(SelectedRawJsonEntry, entry))
+        {
+            return;
+        }
+
+        ApplySelectedRawJsonText(entry, formatted, ShowFullRawJson);
+        IsSelectedRawJsonLoading = false;
+    }
+
+    private void ApplySelectedRawJsonText(RawJsonEntry entry, string fullText, bool showFull)
+    {
+        if (showFull)
+        {
+            SelectedRawJsonDisplayText = fullText;
+            IsSelectedRawJsonTruncated = false;
+            SelectedRawJsonTruncatedHint = string.Empty;
+            return;
+        }
+
+        var (displayText, isTruncated) = RawJsonEntry.SliceForDisplay(fullText);
+        SelectedRawJsonDisplayText = displayText;
+        IsSelectedRawJsonTruncated = isTruncated;
+        SelectedRawJsonTruncatedHint = isTruncated
+            ? $"showing first {RawJsonEntry.DefaultDisplayCharLimit / 1024} KB of {entry.SizeLabel} · copy copies full json"
+            : string.Empty;
+    }
+
+    private void AttachRawJsonSource(AgentViewModel? agent, SubagentViewModel? sub)
+    {
+        DetachRawJsonSource();
+        _rawJsonSourceAgent = agent;
+        _rawJsonSourceSubagent = sub;
+        if (_rawJsonSourceAgent is not null)
+        {
+            _rawJsonSourceAgent.RawJsonEntryAdded += OnInspectedRawJsonEntryAdded;
+        }
+
+        if (_rawJsonSourceSubagent is not null)
+        {
+            _rawJsonSourceSubagent.RawJsonEntryAdded += OnInspectedRawJsonEntryAdded;
+        }
+    }
+
+    private void DetachRawJsonSource()
+    {
+        if (_rawJsonSourceAgent is not null)
+        {
+            _rawJsonSourceAgent.RawJsonEntryAdded -= OnInspectedRawJsonEntryAdded;
+            _rawJsonSourceAgent = null;
+        }
+
+        if (_rawJsonSourceSubagent is not null)
+        {
+            _rawJsonSourceSubagent.RawJsonEntryAdded -= OnInspectedRawJsonEntryAdded;
+            _rawJsonSourceSubagent = null;
+        }
+    }
+
+    private void OnInspectedRawJsonEntryAdded(RawJsonEntry entry)
+    {
+        if (!IsRawJsonModalOpen)
+        {
+            return;
+        }
+
+        var category = RawJsonCategoryFilter;
+        var query = RawJsonSearchText.Trim();
+        if (MatchesRawJsonFilter(entry, category, query))
+        {
+            entry.IsSelected = false;
+            FilteredRawJsonEntries.Add(entry);
+            while (FilteredRawJsonEntries.Count > 500)
+            {
+                FilteredRawJsonEntries.RemoveAt(0);
+            }
+        }
+
+        UpdateRawJsonSummary(GetCurrentRawJsonSource());
+
+        if (SelectedRawJsonEntry is null && FilteredRawJsonEntries.Count > 0)
+        {
+            SelectedRawJsonEntry = FilteredRawJsonEntries[^1];
+        }
+    }
+
+    private IReadOnlyList<RawJsonEntry> GetCurrentRawJsonSource()
+    {
+        if (_rawJsonSourceSubagent is not null)
+        {
+            return _rawJsonSourceSubagent.RawJsonEntries;
+        }
+
+        if (_rawJsonSourceAgent is not null)
+        {
+            return _rawJsonSourceAgent.RawJsonEntries;
+        }
+
+        return [];
+    }
+
+    private void RefreshRawJsonFilter(RawJsonEntry? preferredSelection = null)
+    {
+        var source = GetCurrentRawJsonSource();
+        var category = RawJsonCategoryFilter;
+        var query = RawJsonSearchText.Trim();
+        var currentSelected = preferredSelection ?? SelectedRawJsonEntry;
+
+        FilteredRawJsonEntries.Clear();
+        foreach (var entry in source)
+        {
+            if (!MatchesRawJsonFilter(entry, category, query))
+            {
+                continue;
+            }
+
+            entry.IsSelected = false;
+            FilteredRawJsonEntries.Add(entry);
+        }
+
+        UpdateRawJsonSummary(source);
+
+        var nextSelection = currentSelected is not null && FilteredRawJsonEntries.Contains(currentSelected)
+            ? currentSelected
+            : FilteredRawJsonEntries.LastOrDefault();
+
+        if (!ReferenceEquals(SelectedRawJsonEntry, nextSelection))
+        {
+            SelectedRawJsonEntry = nextSelection;
+        }
+        else if (nextSelection is not null)
+        {
+            nextSelection.IsSelected = true;
+            UpdateSelectedRawJsonDisplay();
+        }
+        else
+        {
+            UpdateSelectedRawJsonDisplay();
+        }
+    }
+
+    private static bool MatchesRawJsonFilter(RawJsonEntry entry, string category, string query)
+    {
+        if (!string.Equals(category, "all", StringComparison.Ordinal) &&
+            !string.Equals(entry.FilterCategory, category, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return entry.MatchesSearch(query);
+    }
+
+    private void UpdateRawJsonSummary(IReadOnlyList<RawJsonEntry> source)
+    {
+        var llmCount = 0;
+        for (var i = 0; i < source.Count; i++)
+        {
+            if (source[i].IsLlmOutput)
+            {
+                llmCount++;
+            }
+        }
+
+        RawJsonModalSummary = FilteredRawJsonEntries.Count == source.Count
+            ? $"{source.Count} raw events ({llmCount} llm)"
+            : $"{FilteredRawJsonEntries.Count} of {source.Count} events";
     }
 
     public void DismissBackgroundTask(BackgroundTaskViewModel task)
@@ -733,7 +1273,15 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await target.SendMessageAsync("/compact", _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
+        await target.SendMessageAsync(
+            "/compact",
+            _claudePath,
+            DisableHooks,
+            _config.PermissionMode,
+            _config.Environment,
+            EnableChrome,
+            _config.AutoRemoteControl,
+            slashDescription: "Summarize conversation to free context");
     }
 
     public async Task SetSelectedPermissionModeAsync(string mode)
@@ -947,7 +1495,16 @@ public sealed partial class MainViewModel : ObservableObject
 
         IsSlashPopupOpen = false;
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl, sendImmediately);
+        string? slashDescription = null;
+        if (!sentFromSubagent && AgentViewModel.TryParseSlashCommand(outgoing, out var cmdToken, out _))
+        {
+            var cmdName = cmdToken[1..];
+            slashDescription = _allSlashCommands
+                .FirstOrDefault(c => string.Equals(c.Name, cmdName, StringComparison.OrdinalIgnoreCase))
+                ?.Description;
+        }
+
+        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl, sendImmediately, slashDescription);
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -1025,6 +1582,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         NewAgentError = null;
@@ -1152,6 +1711,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         _editingAgent = agent;
@@ -1220,6 +1781,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
         IsGroupModalOpen = false;
@@ -1292,6 +1855,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = true;
@@ -1410,6 +1975,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
         PaletteQuery = string.Empty;
@@ -1554,10 +2121,7 @@ public sealed partial class MainViewModel : ObservableObject
         nodes.Add(agent);
         if (agent.IsSubagentsExpanded)
         {
-            foreach (var sub in agent.VisibleSubagents)
-            {
-                nodes.Add(sub);
-            }
+            AppendVisibleSubagents(agent.VisibleSubagents, nodes);
         }
 
         if (agent.IsForksExpanded)
@@ -1565,6 +2129,18 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var fork in agent.Forks)
             {
                 AppendVisibleNodes(fork, nodes);
+            }
+        }
+    }
+
+    private static void AppendVisibleSubagents(IEnumerable<SubagentViewModel> subagents, List<object> nodes)
+    {
+        foreach (var sub in subagents)
+        {
+            nodes.Add(sub);
+            if (sub.IsChildrenExpanded)
+            {
+                AppendVisibleSubagents(sub.VisibleChildSubagents, nodes);
             }
         }
     }
@@ -1783,6 +2359,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsGroupModalOpen = false;
         PendingDeleteAgent = agent;
         IsDeleteAgentConfirmOpen = true;
@@ -1991,6 +2569,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
     }
@@ -2088,6 +2668,14 @@ public sealed partial class MainViewModel : ObservableObject
             PromptModalAgent = null;
             SelectedPromptSource = null;
             PromptSources.Clear();
+        }
+
+        if (ReferenceEquals(_rawJsonSourceAgent, agent) ||
+            (_rawJsonSourceSubagent is not null && ReferenceEquals(_rawJsonSourceSubagent.Parent, agent)))
+        {
+            CloseRawJsonModal();
+            FilteredRawJsonEntries.Clear();
+            SelectedRawJsonEntry = null;
         }
 
         if (ReferenceEquals(_editingAgent, agent))
@@ -2460,7 +3048,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (EnableChrome)
         {
-            UpsertSlashCommand(merged, new SlashCommandInfo("claude-in-chrome", "Use Claude in Chrome browser tools", string.Empty));
+            UpsertSlashCommand(merged, new SlashCommandInfo("claude-in-chrome", "Use Claude in Chrome browser tools", string.Empty, "claude"));
         }
 
         foreach (var cmd in _userSkills)
@@ -2479,6 +3067,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _allSlashCommands = merged.Values.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        NotifyInputModeChanged();
         if (IsSlashPopupOpen)
         {
             UpdateSlashPopup(InputText);
@@ -2495,13 +3084,18 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (!target.TryGetValue(cleanName, out var existing))
         {
-            target[cleanName] = new SlashCommandInfo(cleanName, incoming.Description, incoming.ArgumentHint);
+            target[cleanName] = new SlashCommandInfo(cleanName, incoming.Description, incoming.ArgumentHint, incoming.Source);
             return;
         }
 
         var desc = !string.IsNullOrWhiteSpace(incoming.Description) ? incoming.Description : existing.Description;
         var hint = !string.IsNullOrWhiteSpace(incoming.ArgumentHint) ? incoming.ArgumentHint : existing.ArgumentHint;
-        target[cleanName] = new SlashCommandInfo(existing.Name, desc, hint);
+        var source = existing.Source is "app" or "skill"
+            ? existing.Source
+            : (incoming.Source is "app" or "skill"
+                ? incoming.Source
+                : (!string.IsNullOrWhiteSpace(incoming.Source) ? incoming.Source : existing.Source));
+        target[cleanName] = new SlashCommandInfo(existing.Name, desc, hint, source);
     }
 
     private void UpdateSlashPopup(string text)
@@ -2720,6 +3314,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }),
             new("Inspect Agent Prompt & Memory", string.Empty, "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
+            new("Inspect Raw JSON Responses", string.Empty, "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
@@ -2834,17 +3429,17 @@ public sealed partial class MainViewModel : ObservableObject
 
     private static List<SlashCommandInfo> CreateDefaultSlashCommands() =>
     [
-        new("clear", "Start a new session with empty context", "[name]"),
-        new("compact", "Summarize conversation to free context", "[instructions]"),
-        new("context", "Show current context usage", string.Empty),
-        new("cost", "Show session cost and usage", string.Empty),
-        new("effort", "Set model effort level", "<low|medium|high|max>"),
-        new("fork", "Fork conversation into a new agent", "[name]"),
-        new("init", "Initialize CLAUDE.md for this codebase", string.Empty),
-        new("model", "Switch Claude model", "<model>"),
-        new("remote-control", "Connect or disconnect Claude Remote Control", "[on|off]"),
-        new("rename", "Rename current session", "[name]"),
-        new("review", "Review current diff or PR", string.Empty),
-        new("simplify", "Review changed code for simplification", string.Empty)
+        new("clear", "Start a new session with empty context", "[name]", "app"),
+        new("compact", "Summarize conversation to free context", "[instructions]", "claude"),
+        new("context", "Show current context usage", string.Empty, "claude"),
+        new("cost", "Show session cost and usage", string.Empty, "claude"),
+        new("effort", "Set model effort level", "<low|medium|high|max>", "claude"),
+        new("fork", "Fork conversation into a new agent", "[name]", "app"),
+        new("init", "Initialize CLAUDE.md for this codebase", string.Empty, "claude"),
+        new("model", "Switch Claude model", "<model>", "claude"),
+        new("remote-control", "Connect or disconnect Claude Remote Control", "[on|off]", "app"),
+        new("rename", "Rename current session", "[name]", "claude"),
+        new("review", "Review current diff or PR", string.Empty, "claude"),
+        new("simplify", "Review changed code for simplification", string.Empty, "claude")
     ];
 }

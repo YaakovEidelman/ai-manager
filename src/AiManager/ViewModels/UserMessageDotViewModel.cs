@@ -6,7 +6,8 @@ namespace AiManager.ViewModels;
 
 public sealed partial class UserMessageDotViewModel : ObservableObject
 {
-    public const int MaxVisibleDots = 15;
+    public const int GroupSize = 10;
+    public const int MaxVisibleDots = 12;
 
     public UserMessageDotViewModel(int index, UserMessageItem message)
         : this(index, index, [message])
@@ -29,6 +30,7 @@ public sealed partial class UserMessageDotViewModel : ObservableObject
     public IReadOnlyList<UserMessageItem> Messages { get; }
     public UserMessageItem Message { get; }
     public bool IsMerged => Messages.Count > 1;
+    public string RangeLabel => IsMerged ? $"{StartMessageIndex}\u2013{EndMessageIndex}" : StartMessageIndex.ToString();
     public string TooltipText { get; }
 
     [ObservableProperty]
@@ -53,7 +55,7 @@ public sealed partial class UserMessageDotViewModel : ObservableObject
         }
 
         var cap = Math.Max(1, maxDots);
-        if (count <= cap)
+        if (count <= GroupSize && count <= cap)
         {
             for (var i = 0; i < count; i++)
             {
@@ -63,18 +65,42 @@ public sealed partial class UserMessageDotViewModel : ObservableObject
             return result;
         }
 
-        for (var b = 0; b < cap; b++)
+        var chunkSize = GroupSize;
+        while ((count + chunkSize - 1) / chunkSize > cap)
         {
-            var start = b * count / cap;
-            var nextStart = (b + 1) * count / cap;
-            var sliceCount = nextStart - start;
-            if (sliceCount <= 0)
-            {
-                continue;
-            }
+            chunkSize += GroupSize;
+        }
 
+        if (chunkSize == GroupSize)
+        {
+            var fullGroups = count / GroupSize;
+            var remainder = count % GroupSize;
+            if (remainder > 0 && fullGroups + remainder <= cap)
+            {
+                var dotIdx = 1;
+                for (var g = 0; g < fullGroups; g++)
+                {
+                    var start = g * GroupSize;
+                    var slice = userMessages.GetRange(start, GroupSize);
+                    result.Add(new UserMessageDotViewModel(dotIdx++, start + 1, slice));
+                }
+
+                for (var r = fullGroups * GroupSize; r < count; r++)
+                {
+                    var slice = userMessages.GetRange(r, 1);
+                    result.Add(new UserMessageDotViewModel(dotIdx++, r + 1, slice));
+                }
+
+                return result;
+            }
+        }
+
+        var index = 1;
+        for (var start = 0; start < count; start += chunkSize)
+        {
+            var sliceCount = Math.Min(chunkSize, count - start);
             var slice = userMessages.GetRange(start, sliceCount);
-            result.Add(new UserMessageDotViewModel(b + 1, start + 1, slice));
+            result.Add(new UserMessageDotViewModel(index++, start + 1, slice));
         }
 
         return result;
@@ -94,7 +120,7 @@ public sealed partial class UserMessageDotViewModel : ObservableObject
 
         var sb = new StringBuilder();
         sb.AppendLine($"{startIndex}\u2013{endIndex} ({messages.Count} messages)");
-        var previewLimit = Math.Min(5, messages.Count);
+        var previewLimit = Math.Min(6, messages.Count);
         for (var i = 0; i < previewLimit; i++)
         {
             sb.AppendLine(FormatPreview(startIndex + i, messages[i].Text));

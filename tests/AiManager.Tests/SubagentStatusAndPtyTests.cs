@@ -141,19 +141,74 @@ public sealed class SubagentStatusAndPtyTests
         Assert.Equal(5, smallDots.Count);
         Assert.All(smallDots, d => Assert.False(d.IsMerged));
 
-        var manyItems = new List<ConversationItem>();
-        for (var i = 1; i <= 45; i++)
+        var items25 = new List<ConversationItem>();
+        for (var i = 1; i <= 25; i++)
         {
-            manyItems.Add(new UserMessageItem { Text = $"turn {i}", Timestamp = DateTimeOffset.UtcNow });
+            items25.Add(new UserMessageItem { Text = $"turn {i}", Timestamp = DateTimeOffset.UtcNow });
         }
 
-        var mergedDots = UserMessageDotViewModel.BuildDots(manyItems);
-        Assert.Equal(UserMessageDotViewModel.MaxVisibleDots, mergedDots.Count);
-        Assert.All(mergedDots, d => Assert.True(d.IsMerged));
-        Assert.Equal(1, mergedDots[0].StartMessageIndex);
-        Assert.Equal(45, mergedDots[^1].EndMessageIndex);
-        Assert.Equal(45, mergedDots.Sum(d => d.Messages.Count));
-        Assert.Contains("1\u20133 (3 messages)", mergedDots[0].TooltipText);
+        var dots25 = UserMessageDotViewModel.BuildDots(items25);
+        Assert.Equal(7, dots25.Count);
+        Assert.True(dots25.Count <= UserMessageDotViewModel.MaxVisibleDots);
+        Assert.True(dots25[0].IsMerged);
+        Assert.Equal("1\u201310", dots25[0].RangeLabel);
+        Assert.Equal(10, dots25[0].Messages.Count);
+        Assert.True(dots25[1].IsMerged);
+        Assert.Equal("11\u201320", dots25[1].RangeLabel);
+        Assert.Equal(10, dots25[1].Messages.Count);
+        for (var k = 2; k < 7; k++)
+        {
+            Assert.False(dots25[k].IsMerged);
+            Assert.Equal((21 + k - 2).ToString(), dots25[k].RangeLabel);
+        }
+
+        Assert.Contains("1\u201310 (10 messages)", dots25[0].TooltipText);
+
+        var items85 = new List<ConversationItem>();
+        for (var i = 1; i <= 85; i++)
+        {
+            items85.Add(new UserMessageItem { Text = $"q {i}", Timestamp = DateTimeOffset.UtcNow });
+        }
+
+        var dots85 = UserMessageDotViewModel.BuildDots(items85);
+        Assert.Equal(9, dots85.Count);
+        Assert.True(dots85.Count <= UserMessageDotViewModel.MaxVisibleDots);
+        Assert.Equal(85, dots85.Sum(d => d.Messages.Count));
+        Assert.Equal("1\u201310", dots85[0].RangeLabel);
+        Assert.Equal("81\u201385", dots85[^1].RangeLabel);
+
+        var items250 = new List<ConversationItem>();
+        for (var i = 1; i <= 250; i++)
+        {
+            items250.Add(new UserMessageItem { Text = $"big {i}", Timestamp = DateTimeOffset.UtcNow });
+        }
+
+        var dots250 = UserMessageDotViewModel.BuildDots(items250);
+        Assert.True(dots250.Count <= UserMessageDotViewModel.MaxVisibleDots);
+        Assert.Equal(9, dots250.Count);
+        Assert.Equal(30, dots250[0].Messages.Count);
+        Assert.Equal(250, dots250[^1].EndMessageIndex);
+        Assert.Equal(250, dots250.Sum(d => d.Messages.Count));
+
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "dots-vm", Name = "main", WorkingDirectory = "/tmp" },
+            _ => { },
+            _ => { },
+            action => action());
+        for (var i = 1; i <= 25; i++)
+        {
+            agent.Items.Add(items25[i - 1]);
+        }
+
+        Assert.Equal(25, agent.TotalUserMessages);
+        Assert.Equal(25, agent.ActiveUserMessageNumber);
+        Assert.Equal("25/25", agent.UserMessageCounterText);
+
+        agent.SetActiveUserMessage(2, 14);
+        Assert.Equal(14, agent.ActiveUserMessageNumber);
+        Assert.Equal("14/25", agent.UserMessageCounterText);
+        Assert.True(agent.UserMessageDots[1].IsActive);
+        Assert.False(agent.UserMessageDots[^1].IsActive);
     }
 
     [Fact]
