@@ -21,11 +21,14 @@ public sealed partial class MainWindow : Window
     private MainViewModel? _subscribedViewModel;
     private AgentViewModel? _subscribedTerminalAgent;
     private DispatcherTimer? _shellsRefreshTimer;
+    private DispatcherTimer? _coldSwitchTimer;
+    private Action? _pendingColdSwitchAction;
     private bool _scrollQueued;
     private bool _forceScroll;
     private bool _isJumpingToDot;
     private bool _initialScrollDone;
-    private bool _userScrolledManually;
+    private bool _isSwitchingSlot;
+    private bool _activeDotUpdateQueued;
     private double _savedTerminalWidth = 480;
     private double _activeLayoutScale = 1.0;
     private AgentViewModel? _dragCandidateAgent;
@@ -34,18 +37,21 @@ public sealed partial class MainWindow : Window
     private bool _isDraggingAgent;
     private AgentGroupViewModel? _hoveredDropGroup;
     private bool _hoveredUngrouped;
-    private readonly ConversationSelectionCoordinator _conversationSelection;
-    private readonly ConversationSelectionCoordinator _subagentSelection;
+    private const int MaxCachedAgentSlots = 14;
+    private const int MaxCachedSubagentSlots = 6;
+    private const long RapidSwitchThresholdMs = 150;
+    private readonly Dictionary<AgentViewModel, ConversationViewSlot> _agentSlots = [];
+    private readonly Dictionary<SubagentViewModel, ConversationViewSlot> _subagentSlots = [];
+    private ConversationViewSlot? _activeAgentSlot;
+    private ConversationViewSlot? _activeSubagentSlot;
+    private long _slotTickCounter;
+    private long _lastSwitchTickMs;
+    private int _agentSwitchVersion;
+    private int _subagentSwitchVersion;
 
     public MainWindow()
     {
         InitializeComponent();
-        _conversationSelection = new ConversationSelectionCoordinator(
-            ConversationScroll,
-            () => ViewModel?.SelectedAgent?.WorkingDirectory);
-        _subagentSelection = new ConversationSelectionCoordinator(
-            SubagentConversationScroll,
-            () => ViewModel?.SelectedAgent?.WorkingDirectory);
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnWindowPointerReleased, RoutingStrategies.Tunnel);
@@ -72,10 +78,12 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
             _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
             _subscribedViewModel.FocusTerminalRequested -= OnFocusTerminalRequested;
+            _subscribedViewModel.AgentRemoved -= OnAgentRemoved;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _subscribedViewModel = null;
         }
 
+        ClearAllConversationSlots();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
 
@@ -92,6 +100,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusGroupModalRequested += OnFocusGroupModalRequested;
         _subscribedViewModel.FocusNotesRequested += OnFocusNotesRequested;
         _subscribedViewModel.FocusTerminalRequested += OnFocusTerminalRequested;
+        _subscribedViewModel.AgentRemoved += OnAgentRemoved;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
         ApplyUiScale();
@@ -134,28 +143,14 @@ public sealed partial class MainWindow : Window
         }
 
         _initialScrollDone = true;
-        _userScrolledManually = false;
-        OnScrollToBottomRequested(true);
-        Dispatcher.UIThread.Post(() =>
+        if (ViewModel.IsViewingSubagent && ViewModel.SelectedSubagent is { } sub)
         {
-            if (!_userScrolledManually)
-            {
-                OnScrollToBottomRequested(true);
-            }
-        }, DispatcherPriority.Loaded);
-        Dispatcher.UIThread.Post(() =>
+            ActivateSubagentSlot(sub, allowRapidDebounce: false);
+        }
+        else
         {
-            if (_userScrolledManually)
-            {
-                return;
-            }
-
-            var scroll = ViewModel?.IsViewingSubagent == true ? SubagentConversationScroll : ConversationScroll;
-            if (scroll.ScrollBarMaximum.Y > 0 && scroll.Offset.Y < scroll.ScrollBarMaximum.Y)
-            {
-                OnScrollToBottomRequested(true);
-            }
-        }, DispatcherPriority.Background);
+            ActivateAgentSlot(ViewModel.SelectedAgent, allowRapidDebounce: false);
+        }
     }
 
     private void MessageInput_PropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -236,6 +231,11 @@ public sealed partial class MainWindow : Window
 
         var terminalCol = WorkspaceSplitGrid.ColumnDefinitions[2];
         var isOpen = ViewModel?.SelectedAgent is { IsTerminalOpen: true };
+        if (!isOpen && terminalCol.MinWidth == 0 && terminalCol.Width.IsAbsolute && terminalCol.Width.Value == 0)
+        {
+            return;
+        }
+
         if (isOpen)
         {
             terminalCol.MinWidth = 280;
@@ -256,8 +256,8 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
-        _conversationSelection.Dispose();
-        _subagentSelection.Dispose();
+        CancelPendingColdSwitch();
+        ClearAllConversationSlots();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
     }
@@ -271,15 +271,41 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
         {
-            _conversationSelection.ClearSelection();
-            _subagentSelection.ClearSelection();
+            CaptureSlotScrollState(_activeAgentSlot);
+            _activeAgentSlot?.Selection.ClearSelection();
+            _activeSubagentSlot?.Selection.ClearSelection();
             HookSelectedAgentTerminal(ViewModel.SelectedAgent);
+            if (!ViewModel.IsBatchSelecting && !ViewModel.IsViewingSubagent)
+            {
+                ActivateAgentSlot(ViewModel.SelectedAgent, allowRapidDebounce: true);
+            }
+            else if (ViewModel.SelectedAgent is null)
+            {
+                ActivateAgentSlot(null, allowRapidDebounce: false);
+            }
+
             return;
         }
 
         if (e.PropertyName == nameof(MainViewModel.SelectedSubagent))
         {
-            _subagentSelection.ClearSelection();
+            CaptureSlotScrollState(_activeSubagentSlot);
+            _activeSubagentSlot?.Selection.ClearSelection();
+            if (ViewModel.SelectedSubagent is { } sub)
+            {
+                CaptureSlotScrollState(_activeAgentSlot);
+                _activeAgentSlot?.Selection.ClearSelection();
+                ActivateSubagentSlot(sub, allowRapidDebounce: true);
+            }
+            else
+            {
+                ActivateSubagentSlot(null, allowRapidDebounce: false);
+                if (!ViewModel.IsBatchSelecting)
+                {
+                    ActivateAgentSlot(ViewModel.SelectedAgent, allowRapidDebounce: true);
+                }
+            }
+
             return;
         }
 
@@ -356,7 +382,8 @@ public sealed partial class MainWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var card = ConversationScroll
+            var scroll = _activeAgentSlot?.Scroll;
+            var card = scroll?
                 .GetVisualDescendants()
                 .OfType<Border>()
                 .LastOrDefault(b => b.Name == "PermissionCard");
@@ -388,6 +415,12 @@ public sealed partial class MainWindow : Window
         if (force)
         {
             _forceScroll = true;
+            if (_pendingColdSwitchAction is not null)
+            {
+                var action = _pendingColdSwitchAction;
+                CancelPendingColdSwitch();
+                action();
+            }
         }
 
         if (_scrollQueued)
@@ -403,17 +436,28 @@ public sealed partial class MainWindow : Window
             _forceScroll = false;
 
             var isSub = ViewModel?.IsViewingSubagent == true;
-            var scroll = isSub ? SubagentConversationScroll : ConversationScroll;
-            var spacer = isSub ? SubagentBottomSpacer : ConversationBottomSpacer;
+            var slot = isSub ? _activeSubagentSlot : _activeAgentSlot;
+            if (slot is null)
+            {
+                return;
+            }
+
+            var scroll = slot.Scroll;
+            var spacer = slot.BottomSpacer;
+            var state = GetOwnerScrollState(slot.Owner);
 
             if (shouldForce)
             {
+                state?.PinToBottom();
                 spacer.Height = 0;
                 scroll.UpdateLayout();
                 scroll.ScrollToEnd();
             }
-            else if (spacer.Height == 0 && scroll.Offset.Y >= scroll.ScrollBarMaximum.Y - 80)
+            else if (spacer.Height == 0 &&
+                     (state is null || state.IsPinnedToBottom) &&
+                     scroll.Offset.Y >= scroll.ScrollBarMaximum.Y - 80)
             {
+                state?.PinToBottom();
                 scroll.ScrollToEnd();
             }
         }, DispatcherPriority.Render);
@@ -507,8 +551,8 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            var coordinator = vm.IsViewingSubagent ? _subagentSelection : _conversationSelection;
-            if (coordinator.HasSelection)
+            var coordinator = GetActiveSelectionCoordinator();
+            if (coordinator is not null && coordinator.HasSelection)
             {
                 _ = coordinator.CopySelectionToClipboardAsync(this);
                 e.Handled = true;
@@ -2430,9 +2474,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var scroll = isSub ? SubagentConversationScroll : ConversationScroll;
-        var itemsControl = isSub ? SubagentConversationItems : ConversationItems;
-        var spacer = isSub ? SubagentBottomSpacer : ConversationBottomSpacer;
+        var slot = isSub ? _activeSubagentSlot : _activeAgentSlot;
+        if (slot is null)
+        {
+            return;
+        }
+
+        var scroll = slot.Scroll;
+        var itemsControl = slot.ItemsControl;
+        var spacer = slot.BottomSpacer;
 
         var container = itemsControl.ContainerFromItem(message)
             ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, message));
@@ -2452,10 +2502,12 @@ public sealed partial class MainWindow : Window
                 spacer.Height = neededSpacer;
                 scroll.UpdateLayout();
                 scroll.Offset = new Vector(scroll.Offset.X, targetY);
+                GetOwnerScrollState(slot.Owner)?.Capture(targetY, scroll.ScrollBarMaximum.Y, neededSpacer);
 
                 Dispatcher.UIThread.Post(() =>
                 {
                     scroll.Offset = new Vector(scroll.Offset.X, targetY);
+                    GetOwnerScrollState(slot.Owner)?.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, spacer.Height);
                     if (isSub)
                     {
                         ViewModel.SelectedSubagent?.SetActiveUserMessage(dotIndex, messageNumber);
@@ -2481,53 +2533,600 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ConversationScroll_ScrollChanged(object? sender, ScrollChangedEventArgs e)
+    private static ConversationScrollState? GetOwnerScrollState(object? owner) => owner switch
     {
-        if (e.OffsetDelta.Y < 0 && !_isJumpingToDot && !_scrollQueued)
-        {
-            _userScrolledManually = true;
-        }
+        AgentViewModel agent => agent.ScrollState,
+        SubagentViewModel subagent => subagent.ScrollState,
+        _ => null
+    };
 
-        if (!_isJumpingToDot && ConversationBottomSpacer.Height > 0)
-        {
-            var contentHeightWithoutSpacer = Math.Max(0, ConversationScroll.Extent.Height - ConversationBottomSpacer.Height);
-            if (ConversationScroll.Offset.Y + ConversationScroll.Viewport.Height <= contentHeightWithoutSpacer - 4)
-            {
-                ConversationBottomSpacer.Height = 0;
-            }
-        }
-
-        if (ViewModel?.SelectedAgent is not { HasUserMessageDots: true } agent)
+    private static void CaptureSlotScrollState(ConversationViewSlot? slot)
+    {
+        if (slot is null || !slot.HasCompletedInitialLayout)
         {
             return;
         }
 
-        if (!_isJumpingToDot)
+        var state = GetOwnerScrollState(slot.Owner);
+        if (state is null)
         {
-            UpdateActiveDotFromScroll(ConversationScroll, ConversationItems, agent.UserMessageDots, agent.SetActiveUserMessage);
+            return;
+        }
+
+        state.Capture(slot.Scroll.Offset.Y, slot.Scroll.ScrollBarMaximum.Y, slot.BottomSpacer.Height);
+    }
+
+    private ConversationSelectionCoordinator? GetActiveSelectionCoordinator()
+    {
+        var isSub = ViewModel?.IsViewingSubagent == true;
+        return (isSub ? _activeSubagentSlot : _activeAgentSlot)?.Selection;
+    }
+
+    private void OnAgentRemoved(AgentViewModel agent)
+    {
+        if (_agentSlots.Remove(agent, out var slot))
+        {
+            if (ReferenceEquals(_activeAgentSlot, slot))
+            {
+                _activeAgentSlot = null;
+            }
+
+            DisposeSlot(slot, ConversationScrollHost);
+        }
+
+        var subKeysToRemove = _subagentSlots.Keys.Where(s => ReferenceEquals(s.Parent, agent)).ToList();
+        foreach (var sub in subKeysToRemove)
+        {
+            if (_subagentSlots.Remove(sub, out var subSlot))
+            {
+                if (ReferenceEquals(_activeSubagentSlot, subSlot))
+                {
+                    _activeSubagentSlot = null;
+                }
+
+                DisposeSlot(subSlot, SubagentConversationScrollHost);
+            }
         }
     }
 
-    private void SubagentConversationScroll_ScrollChanged(object? sender, ScrollChangedEventArgs e)
+    private void ClearAllConversationSlots()
     {
-        if (!_isJumpingToDot && SubagentBottomSpacer.Height > 0)
+        CancelPendingColdSwitch();
+        _agentSwitchVersion++;
+        _subagentSwitchVersion++;
+        _activeAgentSlot = null;
+        _activeSubagentSlot = null;
+
+        foreach (var slot in _agentSlots.Values)
         {
-            var contentHeightWithoutSpacer = Math.Max(0, SubagentConversationScroll.Extent.Height - SubagentBottomSpacer.Height);
-            if (SubagentConversationScroll.Offset.Y + SubagentConversationScroll.Viewport.Height <= contentHeightWithoutSpacer - 4)
+            DisposeSlot(slot, ConversationScrollHost);
+        }
+
+        _agentSlots.Clear();
+
+        foreach (var slot in _subagentSlots.Values)
+        {
+            DisposeSlot(slot, SubagentConversationScrollHost);
+        }
+
+        _subagentSlots.Clear();
+    }
+
+    private static void DisposeSlot(ConversationViewSlot slot, Grid host)
+    {
+        slot.Selection.Dispose();
+        slot.ItemsControl.ItemsSource = null;
+        host.Children.Remove(slot.Scroll);
+    }
+
+    private void CancelPendingColdSwitch()
+    {
+        _pendingColdSwitchAction = null;
+        _coldSwitchTimer?.Stop();
+    }
+
+    private void ScheduleColdSwitch(Action action)
+    {
+        _pendingColdSwitchAction = action;
+        if (_coldSwitchTimer is null)
+        {
+            _coldSwitchTimer = new DispatcherTimer
             {
-                SubagentBottomSpacer.Height = 0;
+                Interval = TimeSpan.FromMilliseconds(60)
+            };
+            _coldSwitchTimer.Tick += (_, _) =>
+            {
+                _coldSwitchTimer.Stop();
+                var pending = _pendingColdSwitchAction;
+                _pendingColdSwitchAction = null;
+                pending?.Invoke();
+            };
+        }
+        else
+        {
+            _coldSwitchTimer.Stop();
+        }
+
+        _coldSwitchTimer.Start();
+    }
+
+    private void ActivateAgentSlot(AgentViewModel? agent, bool allowRapidDebounce)
+    {
+        CancelPendingColdSwitch();
+        var version = ++_agentSwitchVersion;
+        ActivateConversationSlot(
+            agent,
+            agent?.Items,
+            agent?.ScrollState,
+            isSubagent: false,
+            version,
+            allowRapidDebounce,
+            _agentSlots,
+            ConversationScrollHost,
+            MaxCachedAgentSlots,
+            () => _activeAgentSlot,
+            s => _activeAgentSlot = s,
+            (target, expectedVersion) =>
+                expectedVersion == _agentSwitchVersion &&
+                ReferenceEquals(ViewModel?.SelectedAgent, target));
+    }
+
+    private void ActivateSubagentSlot(SubagentViewModel? subagent, bool allowRapidDebounce)
+    {
+        CancelPendingColdSwitch();
+        var version = ++_subagentSwitchVersion;
+        ActivateConversationSlot(
+            subagent,
+            subagent?.Items,
+            subagent?.ScrollState,
+            isSubagent: true,
+            version,
+            allowRapidDebounce,
+            _subagentSlots,
+            SubagentConversationScrollHost,
+            MaxCachedSubagentSlots,
+            () => _activeSubagentSlot,
+            s => _activeSubagentSlot = s,
+            (target, expectedVersion) =>
+                expectedVersion == _subagentSwitchVersion &&
+                ReferenceEquals(ViewModel?.SelectedSubagent, target));
+    }
+
+    private void ActivateConversationSlot<TOwner>(
+        TOwner? owner,
+        System.Collections.IEnumerable? itemsSource,
+        ConversationScrollState? scrollState,
+        bool isSubagent,
+        int version,
+        bool allowRapidDebounce,
+        Dictionary<TOwner, ConversationViewSlot> cache,
+        Grid hostGrid,
+        int maxCapacity,
+        Func<ConversationViewSlot?> getActiveSlot,
+        Action<ConversationViewSlot?> setActiveSlot,
+        Func<TOwner, int, bool> isStillTarget) where TOwner : class
+    {
+        var now = Environment.TickCount64;
+        var isRapidSwitch = allowRapidDebounce && _lastSwitchTickMs > 0 && now - _lastSwitchTickMs < RapidSwitchThresholdMs;
+        _lastSwitchTickMs = now;
+
+        var currentActive = getActiveSlot();
+        if (owner is null || itemsSource is null || scrollState is null)
+        {
+            if (currentActive is not null)
+            {
+                _isSwitchingSlot = true;
+                try
+                {
+                    currentActive.Scroll.IsVisible = false;
+                    setActiveSlot(null);
+                }
+                finally
+                {
+                    _isSwitchingSlot = false;
+                }
+            }
+
+            return;
+        }
+
+        if (cache.TryGetValue(owner, out var warmSlot))
+        {
+            _isSwitchingSlot = true;
+            try
+            {
+                if (currentActive is not null && !ReferenceEquals(currentActive, warmSlot))
+                {
+                    currentActive.Scroll.IsVisible = false;
+                }
+
+                warmSlot.Scroll.IsVisible = true;
+                warmSlot.LastUsedTick = ++_slotTickCounter;
+                setActiveSlot(warmSlot);
+            }
+            finally
+            {
+                _isSwitchingSlot = false;
+            }
+
+            RestoreWarmSlotScroll(warmSlot, scrollState, version, isSubagent);
+            return;
+        }
+
+        if (currentActive is not null)
+        {
+            _isSwitchingSlot = true;
+            try
+            {
+                currentActive.Scroll.IsVisible = false;
+                setActiveSlot(null);
+            }
+            finally
+            {
+                _isSwitchingSlot = false;
             }
         }
 
-        if (ViewModel?.SelectedSubagent is not { HasUserMessageDots: true } sub)
+        void Materialize()
+        {
+            if (!isStillTarget(owner, version))
+            {
+                return;
+            }
+
+            if (cache.TryGetValue(owner, out var existingSlot))
+            {
+                _isSwitchingSlot = true;
+                try
+                {
+                    existingSlot.Scroll.IsVisible = true;
+                    existingSlot.LastUsedTick = ++_slotTickCounter;
+                    setActiveSlot(existingSlot);
+                }
+                finally
+                {
+                    _isSwitchingSlot = false;
+                }
+
+                RestoreWarmSlotScroll(existingSlot, scrollState, version, isSubagent);
+                return;
+            }
+
+            if (cache.Count >= maxCapacity)
+            {
+                EvictLruSlot(cache, hostGrid, getActiveSlot());
+            }
+
+            var newSlot = CreateConversationSlot(owner, isSubagent, itemsSource);
+            cache[owner] = newSlot;
+            hostGrid.Children.Add(newSlot.Scroll);
+
+            _isSwitchingSlot = true;
+            try
+            {
+                newSlot.Scroll.IsVisible = true;
+                newSlot.LastUsedTick = ++_slotTickCounter;
+                setActiveSlot(newSlot);
+            }
+            finally
+            {
+                _isSwitchingSlot = false;
+            }
+
+            RestoreColdSlotScroll(newSlot, scrollState, version, isSubagent);
+        }
+
+        if (isRapidSwitch)
+        {
+            ScheduleColdSwitch(Materialize);
+        }
+        else
+        {
+            Materialize();
+        }
+    }
+
+    private ConversationViewSlot CreateConversationSlot(
+        object owner,
+        bool isSubagent,
+        System.Collections.IEnumerable itemsSource)
+    {
+        var itemsPanelTemplate = this.TryFindResource("ConversationItemsPanel", out var resource) &&
+                                 resource is ITemplate<Panel?> panelTemplate
+            ? panelTemplate
+            : null;
+
+        var itemsControl = new ItemsControl
+        {
+            ItemsSource = itemsSource,
+            Margin = new Thickness(60, 22, 60, 22),
+            MaxWidth = 820,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        if (itemsPanelTemplate is not null)
+        {
+            itemsControl.ItemsPanel = itemsPanelTemplate;
+        }
+
+        var bottomSpacer = new Border
+        {
+            Height = 0,
+            IsHitTestVisible = false
+        };
+
+        var stack = new StackPanel();
+        stack.Children.Add(itemsControl);
+        stack.Children.Add(bottomSpacer);
+
+        var scroll = new ScrollViewer
+        {
+            Focusable = true,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = stack,
+            IsVisible = false
+        };
+        ScrollViewer.SetBringIntoViewOnFocusChange(scroll, false);
+
+        var selection = new ConversationSelectionCoordinator(
+            scroll,
+            () => ViewModel?.SelectedAgent?.WorkingDirectory);
+
+        var slot = new ConversationViewSlot(
+            owner,
+            isSubagent,
+            scroll,
+            itemsControl,
+            bottomSpacer,
+            selection,
+            ++_slotTickCounter);
+
+        scroll.ScrollChanged += (_, args) => OnSlotScrollChanged(slot, args);
+        return slot;
+    }
+
+    private static void EvictLruSlot<TOwner>(
+        Dictionary<TOwner, ConversationViewSlot> cache,
+        Grid hostGrid,
+        ConversationViewSlot? activeSlot) where TOwner : class
+    {
+        TOwner? oldestKey = null;
+        ConversationViewSlot? oldestSlot = null;
+        var oldestTick = long.MaxValue;
+
+        foreach (var pair in cache)
+        {
+            if (ReferenceEquals(pair.Value, activeSlot))
+            {
+                continue;
+            }
+
+            if (pair.Value.LastUsedTick < oldestTick)
+            {
+                oldestTick = pair.Value.LastUsedTick;
+                oldestKey = pair.Key;
+                oldestSlot = pair.Value;
+            }
+        }
+
+        if (oldestKey is not null && oldestSlot is not null)
+        {
+            CaptureSlotScrollState(oldestSlot);
+            cache.Remove(oldestKey);
+            DisposeSlot(oldestSlot, hostGrid);
+        }
+    }
+
+    private bool IsSlotStillCurrent(ConversationViewSlot slot, int version, bool isSubagent)
+    {
+        if (isSubagent)
+        {
+            return version == _subagentSwitchVersion && ReferenceEquals(_activeSubagentSlot, slot);
+        }
+
+        return version == _agentSwitchVersion && ReferenceEquals(_activeAgentSlot, slot);
+    }
+
+    private void RestoreWarmSlotScroll(
+        ConversationViewSlot slot,
+        ConversationScrollState state,
+        int version,
+        bool isSubagent)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsSlotStillCurrent(slot, version, isSubagent))
+            {
+                return;
+            }
+
+            ApplyScrollStateToSlot(slot, state);
+            slot.HasCompletedInitialLayout = true;
+            QueueActiveDotUpdate(isSubagent);
+        }, DispatcherPriority.Render);
+    }
+
+    private void RestoreColdSlotScroll(
+        ConversationViewSlot slot,
+        ConversationScrollState state,
+        int version,
+        bool isSubagent)
+    {
+        slot.UserScrolledManually = false;
+        slot.HasCompletedInitialLayout = false;
+
+        _isSwitchingSlot = true;
+        try
+        {
+            slot.BottomSpacer.Height = state.IsPinnedToBottom ? 0 : state.BottomSpacerHeight;
+        }
+        finally
+        {
+            _isSwitchingSlot = false;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsSlotStillCurrent(slot, version, isSubagent) || slot.UserScrolledManually)
+            {
+                return;
+            }
+
+            ApplyScrollStateToSlot(slot, state);
+        }, DispatcherPriority.Render);
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsSlotStillCurrent(slot, version, isSubagent))
+            {
+                return;
+            }
+
+            if (!slot.UserScrolledManually)
+            {
+                ApplyScrollStateToSlot(slot, state);
+            }
+
+            slot.HasCompletedInitialLayout = true;
+            QueueActiveDotUpdate(isSubagent);
+        }, DispatcherPriority.Loaded);
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsSlotStillCurrent(slot, version, isSubagent))
+            {
+                return;
+            }
+
+            if (!slot.UserScrolledManually)
+            {
+                ApplyScrollStateToSlot(slot, state);
+            }
+
+            slot.HasCompletedInitialLayout = true;
+            QueueActiveDotUpdate(isSubagent);
+        }, DispatcherPriority.Background);
+    }
+
+    private void ApplyScrollStateToSlot(ConversationViewSlot slot, ConversationScrollState state)
+    {
+        _isSwitchingSlot = true;
+        try
+        {
+            if (!state.HasSavedPosition || state.IsPinnedToBottom)
+            {
+                if (slot.BottomSpacer.Height != 0)
+                {
+                    slot.BottomSpacer.Height = 0;
+                }
+
+                if (slot.Scroll.ScrollBarMaximum.Y > slot.Scroll.Offset.Y + 1)
+                {
+                    slot.Scroll.ScrollToEnd();
+                }
+
+                return;
+            }
+
+            if (Math.Abs(slot.BottomSpacer.Height - state.BottomSpacerHeight) > 0.5)
+            {
+                slot.BottomSpacer.Height = state.BottomSpacerHeight;
+            }
+
+            var targetY = state.ResolveRestoreOffset(slot.Scroll.ScrollBarMaximum.Y);
+            if (Math.Abs(slot.Scroll.Offset.Y - targetY) > 1.0)
+            {
+                slot.Scroll.Offset = new Vector(0, targetY);
+            }
+        }
+        finally
+        {
+            _isSwitchingSlot = false;
+        }
+    }
+
+    private void OnSlotScrollChanged(ConversationViewSlot slot, ScrollChangedEventArgs e)
+    {
+        if (_isSwitchingSlot || !slot.Scroll.IsVisible)
         {
             return;
         }
 
+        var isCurrent = slot.IsSubagent
+            ? ReferenceEquals(_activeSubagentSlot, slot)
+            : ReferenceEquals(_activeAgentSlot, slot);
+        if (!isCurrent)
+        {
+            return;
+        }
+
+        if (e.OffsetDelta.Y != 0 && !_isJumpingToDot && !_scrollQueued)
+        {
+            slot.UserScrolledManually = true;
+        }
+
+        if (!_isJumpingToDot && slot.BottomSpacer.Height > 0)
+        {
+            var contentHeightWithoutSpacer = Math.Max(0, slot.Scroll.Extent.Height - slot.BottomSpacer.Height);
+            if (slot.Scroll.Offset.Y + slot.Scroll.Viewport.Height <= contentHeightWithoutSpacer - 4)
+            {
+                slot.BottomSpacer.Height = 0;
+            }
+        }
+
+        if (slot.HasCompletedInitialLayout)
+        {
+            GetOwnerScrollState(slot.Owner)?.Capture(
+                slot.Scroll.Offset.Y,
+                slot.Scroll.ScrollBarMaximum.Y,
+                slot.BottomSpacer.Height);
+        }
+
         if (!_isJumpingToDot)
         {
-            UpdateActiveDotFromScroll(SubagentConversationScroll, SubagentConversationItems, sub.UserMessageDots, sub.SetActiveUserMessage);
+            QueueActiveDotUpdate(slot.IsSubagent);
         }
+    }
+
+    private void QueueActiveDotUpdate(bool isSubagent)
+    {
+        if (_activeDotUpdateQueued)
+        {
+            return;
+        }
+
+        _activeDotUpdateQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _activeDotUpdateQueued = false;
+            if (ViewModel is null)
+            {
+                return;
+            }
+
+            if (isSubagent || ViewModel.IsViewingSubagent)
+            {
+                if (ViewModel.SelectedSubagent is { HasUserMessageDots: true } sub && _activeSubagentSlot is not null)
+                {
+                    UpdateActiveDotFromScroll(
+                        _activeSubagentSlot.Scroll,
+                        _activeSubagentSlot.ItemsControl,
+                        sub.UserMessageDots,
+                        sub.SetActiveUserMessage);
+                }
+
+                return;
+            }
+
+            if (ViewModel.SelectedAgent is { HasUserMessageDots: true } agent && _activeAgentSlot is not null)
+            {
+                UpdateActiveDotFromScroll(
+                    _activeAgentSlot.Scroll,
+                    _activeAgentSlot.ItemsControl,
+                    agent.UserMessageDots,
+                    agent.SetActiveUserMessage);
+            }
+        }, DispatcherPriority.Background);
     }
 
     private static void UpdateActiveDotFromScroll(
@@ -2550,8 +3149,7 @@ public sealed partial class MainWindow : Window
             for (var i = 0; i < dot.Messages.Count; i++)
             {
                 var msg = dot.Messages[i];
-                var container = itemsControl.ContainerFromItem(msg)
-                    ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, msg));
+                var container = itemsControl.ContainerFromItem(msg);
                 if (container is null)
                 {
                     continue;
@@ -2567,6 +3165,37 @@ public sealed partial class MainWindow : Window
         }
 
         setActive(activeDotIndex, activeMessageNumber);
+    }
+
+    private sealed class ConversationViewSlot
+    {
+        public ConversationViewSlot(
+            object owner,
+            bool isSubagent,
+            ScrollViewer scroll,
+            ItemsControl itemsControl,
+            Border bottomSpacer,
+            ConversationSelectionCoordinator selection,
+            long lastUsedTick)
+        {
+            Owner = owner;
+            IsSubagent = isSubagent;
+            Scroll = scroll;
+            ItemsControl = itemsControl;
+            BottomSpacer = bottomSpacer;
+            Selection = selection;
+            LastUsedTick = lastUsedTick;
+        }
+
+        public object Owner { get; }
+        public bool IsSubagent { get; }
+        public ScrollViewer Scroll { get; }
+        public ItemsControl ItemsControl { get; }
+        public Border BottomSpacer { get; }
+        public ConversationSelectionCoordinator Selection { get; }
+        public long LastUsedTick { get; set; }
+        public bool HasCompletedInitialLayout { get; set; }
+        public bool UserScrolledManually { get; set; }
     }
 
     private void PermissionCard_PointerPressed(object? sender, PointerPressedEventArgs e)

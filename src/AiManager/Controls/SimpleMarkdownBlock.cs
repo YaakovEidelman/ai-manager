@@ -17,6 +17,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
     public static readonly StyledProperty<string> MarkdownProperty =
         AvaloniaProperty.Register<SimpleMarkdownBlock, string>(nameof(Markdown), string.Empty);
 
+    private static readonly Dictionary<Avalonia.Styling.ThemeVariant, MarkdownPalette> PaletteCache = [];
     private readonly List<Bitmap> _ownedBitmaps = [];
     private string? _lastRenderedMarkdown;
     private bool _hasUnresolvedLocalImages;
@@ -87,19 +88,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
             return;
         }
 
-        var palette = new MarkdownPalette(
-            ResolveBrush("TextPrimary", "#1B1E23"),
-            ResolveBrush("TextDim", "#666D76"),
-            ResolveBrush("TextMuted", "#9298A0"),
-            ResolveBrush("BgInlineCode", "#141B1E23"),
-            ResolveBrush("TextCode", "#24292F"),
-            ResolveBrush("TextLink", "#1A62C6"),
-            ResolveBrush("AccentNeedsYou", "#B86A0B"),
-            ResolveBrush("DiffAddBg", "#241D7A46"),
-            ResolveBrush("DiffAddText", "#1D7A46"),
-            ResolveBrush("DiffRemoveBg", "#22B83B3B"),
-            ResolveBrush("DiffRemoveText", "#B83B3B"),
-            ResolveBrush("BorderSubtle", "#E2E2DC"));
+        var palette = GetPalette();
 
         var blocks = MarkdownDocumentParser.Parse(text);
         RenderBlocks(blocks, Children, palette);
@@ -561,6 +550,36 @@ public sealed class SimpleMarkdownBlock : StackPanel
         var segments = InlineLinkParser.ParseMarkdownInlines(text);
         tb.SetInlineRuns(segments, palette.CodeFg, palette.CodeBg, palette.Dim, palette.Link);
         return tb;
+    }
+
+    private MarkdownPalette GetPalette()
+    {
+        var theme = ActualThemeVariant;
+        if (Application.Current is not null && PaletteCache.TryGetValue(theme, out var cached))
+        {
+            return cached;
+        }
+
+        var palette = new MarkdownPalette(
+            ResolveBrush("TextPrimary", "#1B1E23"),
+            ResolveBrush("TextDim", "#666D76"),
+            ResolveBrush("TextMuted", "#9298A0"),
+            ResolveBrush("BgInlineCode", "#141B1E23"),
+            ResolveBrush("TextCode", "#24292F"),
+            ResolveBrush("TextLink", "#1A62C6"),
+            ResolveBrush("AccentNeedsYou", "#B86A0B"),
+            ResolveBrush("DiffAddBg", "#241D7A46"),
+            ResolveBrush("DiffAddText", "#1D7A46"),
+            ResolveBrush("DiffRemoveBg", "#22B83B3B"),
+            ResolveBrush("DiffRemoveText", "#B83B3B"),
+            ResolveBrush("BorderSubtle", "#E2E2DC"));
+
+        if (Application.Current is not null)
+        {
+            PaletteCache[theme] = palette;
+        }
+
+        return palette;
     }
 
     private IBrush ResolveBrush(string key, string fallbackHex)

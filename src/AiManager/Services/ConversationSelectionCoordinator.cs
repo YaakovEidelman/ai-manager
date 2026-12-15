@@ -257,6 +257,7 @@ public sealed class ConversationSelectionCoordinator
     private bool _isPointerDown;
     private bool _didDrag;
     private bool _hasAnchor;
+    private bool _hasPotentiallyActiveSelection;
     private SelectableTextBlock? _anchorControl;
     private int _anchorBlockIndex = -1;
     private int _anchorCharIndex;
@@ -361,6 +362,11 @@ public sealed class ConversationSelectionCoordinator
 
     public void ClearSelection()
     {
+        if (!_hasPotentiallyActiveSelection && !_isPointerDown && !_hasAnchor)
+        {
+            return;
+        }
+
         StopDrag(null);
         _hasAnchor = false;
         _anchorControl = null;
@@ -371,6 +377,8 @@ public sealed class ConversationSelectionCoordinator
         {
             tb.ClearSelection();
         }
+
+        _hasPotentiallyActiveSelection = false;
     }
 
     public void Dispose()
@@ -435,6 +443,7 @@ public sealed class ConversationSelectionCoordinator
             ClearBlockSelections();
             var len = GetFullText(targetTb).Length;
             SetBlockSelection(targetTb, 0, len);
+            _hasPotentiallyActiveSelection = len > 0;
             _hasAnchor = true;
             _anchorControl = targetTb;
             _anchorBlockIndex = hit.Value.BlockIndex;
@@ -451,6 +460,7 @@ public sealed class ConversationSelectionCoordinator
             var fullText = GetFullText(targetTb);
             var (start, end) = ConversationSelectionMath.FindWordRange(fullText, charIndex);
             SetBlockSelection(targetTb, start, end);
+            _hasPotentiallyActiveSelection = end > start;
             _hasAnchor = true;
             _anchorControl = targetTb;
             _anchorBlockIndex = hit.Value.BlockIndex;
@@ -638,6 +648,7 @@ public sealed class ConversationSelectionCoordinator
             activeChar,
             idx => _snapshotLayouts[idx].TextLength);
 
+        _hasPotentiallyActiveSelection = true;
         for (var i = 0; i < _snapshotBlocks.Count; i++)
         {
             SetBlockSelection(_snapshotBlocks[i], ranges[i].Start, ranges[i].End);
@@ -733,10 +744,17 @@ public sealed class ConversationSelectionCoordinator
 
     private void ClearBlockSelections()
     {
+        if (!_hasPotentiallyActiveSelection)
+        {
+            return;
+        }
+
         foreach (var tb in EnumerateVisibleBlocks())
         {
             tb.ClearSelection();
         }
+
+        _hasPotentiallyActiveSelection = false;
     }
 
     private static void SetBlockSelection(SelectableTextBlock tb, int start, int end)

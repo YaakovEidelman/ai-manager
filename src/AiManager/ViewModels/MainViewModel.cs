@@ -23,6 +23,9 @@ public sealed partial class MainViewModel : ObservableObject
     private List<SlashCommandInfo> _projectSkills = [];
     private List<SlashCommandInfo> _allSlashCommands = [];
     private List<ModelOptionInfo> _availableModels = [];
+    private static readonly TimeSpan ProjectSkillsCacheTtl = TimeSpan.FromSeconds(60);
+    private readonly Dictionary<string, (DateTimeOffset LoadedAt, List<SlashCommandInfo> Skills)> _projectSkillsCache = new(StringComparer.OrdinalIgnoreCase);
+    private int _projectSkillsRequestVersion;
     private string? _lastProjectSkillDir;
     private string? _cachedMentionDir;
     private DateTimeOffset _cachedMentionAt;
@@ -42,7 +45,10 @@ public sealed partial class MainViewModel : ObservableObject
     private AgentHostClient? _hostClient;
     private AgentViewModel? _editingAgent;
     private bool _isSwappingDraft;
+    private bool _isBatchSelecting;
     private readonly string? _userProfileOverride;
+
+    internal bool IsBatchSelecting => _isBatchSelecting;
 
     public MainViewModel() : this(new AgentStore(), new ClaudeSessionCatalog())
     {
@@ -612,6 +618,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? FocusNotesRequested;
     public event Action? FocusTerminalRequested;
     public event Action? RequestAppExit;
+    public event Action<AgentViewModel>? AgentRemoved;
 
     partial void OnInputTextChanged(string value)
     {
@@ -691,16 +698,19 @@ public sealed partial class MainViewModel : ObservableObject
             newValue.IsSelected = SelectedSubagent is null;
             newValue.ConversationUpdated += HandleActiveConversationUpdated;
             newValue.CompactRequested += HandleCompactRequested;
-            if (SelectedSubagent is null)
+            if (!_isBatchSelecting && SelectedSubagent is null)
             {
                 newValue.MarkViewed();
             }
         }
 
+        if (_isBatchSelecting)
+        {
+            return;
+        }
+
         RefreshProjectSkills(newValue?.WorkingDirectory);
         LoadActiveDraft();
-        NotifyInputModeChanged();
-        ScrollToBottomRequested?.Invoke(true);
     }
 
     partial void OnSelectedSubagentChanged(SubagentViewModel? oldValue, SubagentViewModel? newValue)
@@ -721,14 +731,16 @@ public sealed partial class MainViewModel : ObservableObject
                 SelectedAgent.IsSelected = false;
             }
         }
-        else if (SelectedAgent is not null)
+        else if (SelectedAgent is not null && !_isBatchSelecting)
         {
             SelectedAgent.IsSelected = true;
             SelectedAgent.MarkViewed();
         }
 
-        LoadActiveDraft();
-        ScrollToBottomRequested?.Invoke(true);
+        if (!_isBatchSelecting)
+        {
+            LoadActiveDraft();
+        }
     }
 
     private void LoadActiveDraft()
@@ -774,16 +786,58 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SelectAgent(AgentViewModel agent)
     {
-        SelectedSubagent = null;
+        if (ReferenceEquals(SelectedAgent, agent) && SelectedSubagent is null)
+        {
+            return;
+        }
+
+        if (SelectedSubagent is not null)
+        {
+            if (!ReferenceEquals(SelectedAgent, agent))
+            {
+                _isBatchSelecting = true;
+                try
+                {
+                    SelectedSubagent = null;
+                }
+                finally
+                {
+                    _isBatchSelecting = false;
+                }
+            }
+            else
+            {
+                SelectedSubagent = null;
+            }
+        }
+
         SelectedAgent = agent;
     }
 
     public void SelectSubagent(SubagentViewModel subagent)
     {
+        if (ReferenceEquals(SelectedSubagent, subagent) && ReferenceEquals(SelectedAgent, subagent.Parent))
+        {
+            return;
+        }
+
         subagent.EnsureTranscriptLoaded();
-        SelectedAgent = subagent.Parent;
+        if (!ReferenceEquals(SelectedAgent, subagent.Parent))
+        {
+            _isBatchSelecting = true;
+            try
+            {
+                SelectedAgent = subagent.Parent;
+            }
+            finally
+            {
+                _isBatchSelecting = false;
+            }
+
+            RefreshProjectSkills(subagent.Parent.WorkingDirectory);
+        }
+
         SelectedSubagent = subagent;
-        ScrollToBottomRequested?.Invoke(true);
     }
 
     [RelayCommand]
@@ -2074,6 +2128,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (AgentViewModel.TryParseBangCommand(text, out var bangCommand))
             {
                 _ = targetAgent.RunLocalShellCommandAsync(bangCommand, _config.Environment);
+                targetAgent.ScrollState.PinToBottom();
                 ScrollToBottomRequested?.Invoke(true);
             }
 
@@ -2104,6 +2159,7 @@ public sealed partial class MainViewModel : ObservableObject
                 _config.Environment,
                 EnableChrome,
                 announceUrl: true);
+            targetAgent.ScrollState.PinToBottom();
             ScrollToBottomRequested?.Invoke(true);
             return;
         }
@@ -2137,6 +2193,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl, sendImmediately, slashDescription);
+        targetAgent.ScrollState.PinToBottom();
         ScrollToBottomRequested?.Invoke(true);
     }
 
@@ -2631,6 +2688,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             await agent.StopProcessAsync();
             _allAgents.Remove(agent);
+            AgentRemoved?.Invoke(agent);
         }
 
         RefreshGroups();
@@ -2763,6 +2821,11 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var nextIdx = Math.Clamp(idx + delta, 0, nodes.Count - 1);
+        if (nextIdx == idx)
+        {
+            return;
+        }
+
         SelectNode(nodes[nextIdx]);
     }
 
@@ -3460,6 +3523,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _allAgents.Remove(agent);
+        AgentRemoved?.Invoke(agent);
         RefreshGroups();
         SaveAgents();
 
@@ -3747,8 +3811,10 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (!desiredIds.Contains(_allAgents[i].Id))
             {
-                _allAgents[i].DetachProcess();
+                var removed = _allAgents[i];
+                removed.DetachProcess();
                 _allAgents.RemoveAt(i);
+                AgentRemoved?.Invoke(removed);
             }
         }
 
@@ -4156,8 +4222,72 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _lastProjectSkillDir = workingDirectory;
-        _projectSkills = SkillDiscoveryService.DiscoverProjectSkills(workingDirectory);
-        RebuildSlashCommands();
+        var version = ++_projectSkillsRequestVersion;
+
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            if (_projectSkills.Count > 0)
+            {
+                _projectSkills = [];
+                RebuildSlashCommands();
+            }
+
+            return;
+        }
+
+        if (_projectSkillsCache.TryGetValue(workingDirectory, out var cached))
+        {
+            if (!_projectSkills.SequenceEqual(cached.Skills))
+            {
+                _projectSkills = cached.Skills;
+                RebuildSlashCommands();
+            }
+
+            if (DateTimeOffset.UtcNow - cached.LoadedAt < ProjectSkillsCacheTtl)
+            {
+                return;
+            }
+        }
+
+        if (Avalonia.Application.Current is null)
+        {
+            var discovered = SkillDiscoveryService.DiscoverProjectSkills(workingDirectory);
+            _projectSkillsCache[workingDirectory] = (DateTimeOffset.UtcNow, discovered);
+            if (!_projectSkills.SequenceEqual(discovered))
+            {
+                _projectSkills = discovered;
+                RebuildSlashCommands();
+            }
+
+            return;
+        }
+
+        if (!_projectSkillsCache.ContainsKey(workingDirectory) && _projectSkills.Count > 0)
+        {
+            _projectSkills = [];
+            RebuildSlashCommands();
+        }
+
+        var dirSnapshot = workingDirectory;
+        _ = Task.Run(() =>
+        {
+            var discovered = SkillDiscoveryService.DiscoverProjectSkills(dirSnapshot);
+            DispatchToUi(() =>
+            {
+                _projectSkillsCache[dirSnapshot] = (DateTimeOffset.UtcNow, discovered);
+                if (version != _projectSkillsRequestVersion ||
+                    !string.Equals(_lastProjectSkillDir, dirSnapshot, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                if (!_projectSkills.SequenceEqual(discovered))
+                {
+                    _projectSkills = discovered;
+                    RebuildSlashCommands();
+                }
+            });
+        });
     }
 
     private void RebuildSlashCommands()

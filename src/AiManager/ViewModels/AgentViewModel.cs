@@ -244,6 +244,8 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public bool HasRunningLocalShell => _activeLocalShells.Count > 0;
 
+    public ConversationScrollState ScrollState { get; } = new();
+
     public string DraftInput
     {
         get => _draftInput;
@@ -1418,6 +1420,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _activeSlashItemIndex = -1;
         ActiveSlashCommand = null;
         IsCompacting = false;
+        ScrollState.Reset();
         Items.Clear();
         _builder.Reset();
         _toolMetaById.Clear();

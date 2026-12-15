@@ -43,6 +43,7 @@ public sealed partial class SubagentViewModel : ObservableObject
     public string? ParentSubagentId { get; set; }
     public string? InitialPrompt { get; private set; }
     public string DraftInput { get; set; } = string.Empty;
+    public ConversationScrollState ScrollState { get; } = new();
     private DateTimeOffset _initialPromptTimestamp = DateTimeOffset.UtcNow;
 
     public ObservableCollection<ConversationItem> Items { get; } = [];

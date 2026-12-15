@@ -15,6 +15,10 @@
         WindowState="Maximized">
 
   <Window.Resources>
+    <ItemsPanelTemplate x:Key="ConversationItemsPanel">
+      <StackPanel Spacing="18" />
+    </ItemsPanelTemplate>
+
     <DataTemplate x:Key="SidebarSubagentTemplate" x:DataType="vm:SubagentViewModel">
       <StackPanel>
         <Border Classes="subagent-row"
@@ -1364,27 +1368,7 @@
 
             <Grid Grid.Row="2"
                   DataContext="{Binding SelectedAgent}">
-              <ScrollViewer x:Name="ConversationScroll"
-                            Focusable="True"
-                            BringIntoViewOnFocusChange="False"
-                            HorizontalScrollBarVisibility="Disabled"
-                            VerticalScrollBarVisibility="Auto"
-                            ScrollChanged="ConversationScroll_ScrollChanged">
-                <StackPanel>
-                  <ItemsControl x:Name="ConversationItems"
-                                ItemsSource="{Binding Items}"
-                                Margin="60,22,60,22"
-                                MaxWidth="820"
-                                HorizontalAlignment="Stretch">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <StackPanel Spacing="18" />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                  </ItemsControl>
-                  <Border x:Name="ConversationBottomSpacer" Height="0" IsHitTestVisible="False" />
-                </StackPanel>
-              </ScrollViewer>
+              <Grid x:Name="ConversationScrollHost" />
 
               <StackPanel HorizontalAlignment="Right"
                           VerticalAlignment="Center"
@@ -1571,27 +1555,7 @@
 
             <Grid Grid.Row="1"
                   DataContext="{Binding SelectedSubagent}">
-              <ScrollViewer x:Name="SubagentConversationScroll"
-                            Focusable="True"
-                            BringIntoViewOnFocusChange="False"
-                            HorizontalScrollBarVisibility="Disabled"
-                            VerticalScrollBarVisibility="Auto"
-                            ScrollChanged="SubagentConversationScroll_ScrollChanged">
-                <StackPanel>
-                  <ItemsControl x:Name="SubagentConversationItems"
-                                ItemsSource="{Binding Items}"
-                                Margin="60,22,60,22"
-                                MaxWidth="820"
-                                HorizontalAlignment="Stretch">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <StackPanel Spacing="18" />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                  </ItemsControl>
-                  <Border x:Name="SubagentBottomSpacer" Height="0" IsHitTestVisible="False" />
-                </StackPanel>
-              </ScrollViewer>
+              <Grid x:Name="SubagentConversationScrollHost" />
 
               <StackPanel HorizontalAlignment="Right"
                           VerticalAlignment="Center"
