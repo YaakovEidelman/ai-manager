@@ -959,46 +959,69 @@
             </Grid>
           </Border>
           <ScrollViewer x:Name="SidebarScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="0,14,0,14" Spacing="14">
+            <StackPanel Margin="0,12,0,12" Spacing="10">
             <Border x:Name="SidebarUngroupedZone"
-                    Classes="sidebar-ungrouped-zone"
+                    Classes="sidebar-group-card"
+                    Classes.needs-you="{Binding HasNeedsYou}"
                     Classes.drag-over="{Binding IsUngroupedDropTarget}">
-              <StackPanel Spacing="14">
-                <StackPanel IsVisible="{Binding HasNeedsYou}" Spacing="2">
-                  <TextBlock Text="NEEDS YOU" Classes="group-header-accent" />
-                  <ItemsControl ItemsSource="{Binding NeedsYouAgents}"
-                                ItemTemplate="{StaticResource SidebarAgentTemplate}" />
-                </StackPanel>
-
-                <StackPanel IsVisible="{Binding HasWorking}" Spacing="2">
-                  <TextBlock Text="WORKING" Classes="group-header-muted" />
-                  <ItemsControl ItemsSource="{Binding WorkingAgents}"
-                                ItemTemplate="{StaticResource SidebarAgentTemplate}" />
-                </StackPanel>
-
-                <StackPanel IsVisible="{Binding HasDone}" Spacing="2">
-                  <TextBlock Text="DONE" Classes="group-header" />
-                  <ItemsControl ItemsSource="{Binding DoneAgents}"
-                                ItemTemplate="{StaticResource SidebarAgentTemplate}" />
-                </StackPanel>
-
-                <Border Classes="ungroup-drop-hint"
-                        Classes.drag-over="{Binding IsUngroupedDropTarget}"
-                        IsVisible="{Binding IsDraggingGroupedAgent}">
-                  <TextBlock Text="drop here to ungroup"
-                             FontSize="11"
-                             Foreground="{StaticResource TextDim}"
-                             HorizontalAlignment="Center" />
+              <StackPanel>
+                <Border Classes="sidebar-group-header"
+                        Classes.collapsed="{Binding !IsUngroupedExpanded}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <Button Grid.Column="0"
+                            Classes="group-header-btn"
+                            Command="{Binding ToggleUngroupedExpandedCommand}">
+                      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding UngroupedExpandChevron}"
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Classes="group-card-title"
+                                   Text="Ungrouped"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Text="&#9679;"
+                                   IsVisible="{Binding HasNeedsYou}"
+                                   FontSize="8.5"
+                                   Foreground="{StaticResource AccentNeedsYou}"
+                                   VerticalAlignment="Center" />
+                        <Border Grid.Column="3"
+                                Classes="group-count-badge"
+                                VerticalAlignment="Center">
+                          <TextBlock Text="{Binding UngroupedCountText}"
+                                     FontSize="10"
+                                     FontWeight="SemiBold"
+                                     Foreground="{StaticResource TextDim}" />
+                        </Border>
+                      </Grid>
+                    </Button>
+                    <Button Grid.Column="1"
+                            Classes="row-menu-btn"
+                            Content="&#8943;"
+                            VerticalAlignment="Center">
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuItem Header="New chat" Click="SidebarNewAgent_Click" />
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+                  </Grid>
+                </Border>
+                <Border Classes="sidebar-group-body"
+                        IsVisible="{Binding IsUngroupedExpanded}">
+                  <StackPanel Spacing="2">
+                    <ItemsControl ItemsSource="{Binding UngroupedAgents}"
+                                  ItemTemplate="{StaticResource SidebarAgentTemplate}" />
+                    <TextBlock Text="drop a chat here"
+                               Classes="group-empty-hint"
+                               IsVisible="{Binding IsUngroupedEmpty}" />
+                  </StackPanel>
                 </Border>
               </StackPanel>
             </Border>
-
-            <Border Classes="sidebar-section-divider"
-                    IsVisible="{Binding HasCustomGroups}" />
-
-            <TextBlock Text="GROUPS"
-                       Classes="sidebar-section-label"
-                       IsVisible="{Binding HasCustomGroups}" />
 
             <ItemsControl ItemsSource="{Binding CustomGroups}">
               <ItemsControl.ItemsPanel>

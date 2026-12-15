@@ -158,4 +158,91 @@ public sealed class NewAgentAndGroupsUxTests
             }
         }
     }
+
+    [Fact]
+    public async Task Ungrouped_ActsAsCollapsibleOrderedGroupCardAndParticipatesInNavigationAndDrops()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-ungrp-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var archiveDir = Path.Combine(root, "archive");
+        var metaPath = Path.Combine(root, "meta.json");
+        var cachePath = Path.Combine(root, "cache.json");
+        var workDir = Path.Combine(root, "work");
+
+        Directory.CreateDirectory(claudeRoot);
+        Directory.CreateDirectory(workDir);
+
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                Path.Combine(root, "models.json"));
+
+            store.SaveConfig(new AppConfig
+            {
+                Groups = ["ops"]
+            });
+
+            var catalog = new ClaudeSessionCatalog(claudeRoot, archiveDir, metaPath, cachePath);
+            var vm = new MainViewModel(store, catalog);
+
+            Assert.True(vm.IsUngroupedExpanded);
+            Assert.True(vm.IsUngroupedEmpty);
+            Assert.Equal("0", vm.UngroupedCountText);
+
+            vm.OpenNewAgent();
+            vm.NewAgentFolder = workDir;
+            vm.NewAgentName = "done-chat";
+            await vm.CreateAgentAsync();
+
+            vm.OpenNewAgent();
+            vm.NewAgentFolder = workDir;
+            vm.NewAgentName = "needs-chat";
+            await vm.CreateAgentAsync();
+
+            vm.OpenNewAgentForGroup("ops");
+            vm.NewAgentFolder = workDir;
+            vm.NewAgentName = "ops-chat";
+            await vm.CreateAgentAsync();
+
+            var doneChat = vm.DoneAgents.First(a => a.Name == "done-chat");
+            var needsChat = vm.DoneAgents.First(a => a.Name == "needs-chat");
+            var opsChat = vm.CustomGroups.First(g => g.Name == "ops").Agents.Single();
+
+            needsChat.ApplyStreamEventForTesting(new AskUserQuestionEvent(new AskUserQuestionPromptItem
+            {
+                RequestId = "req-u1"
+            }));
+
+            Assert.Equal(2, vm.UngroupedAgents.Count);
+            Assert.Equal("2", vm.UngroupedCountText);
+            Assert.False(vm.IsUngroupedEmpty);
+            Assert.Same(needsChat, vm.UngroupedAgents[0]);
+            Assert.Same(doneChat, vm.UngroupedAgents[1]);
+
+            vm.ToggleUngroupedExpanded();
+            Assert.False(vm.IsUngroupedExpanded);
+
+            vm.SelectAgent(opsChat);
+            vm.SelectAdjacentAgent(-1);
+            Assert.Same(opsChat, vm.SelectedAgent);
+
+            Assert.True(vm.DropAgentToUngrouped(opsChat));
+            Assert.True(vm.IsUngroupedExpanded);
+            Assert.Equal("3", vm.UngroupedCountText);
+            Assert.Contains(opsChat, vm.UngroupedAgents);
+
+            await vm.ShutdownAllAsync();
+        }
+        finally
+        {
+            await Task.Delay(50);
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
 }

@@ -91,6 +91,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<AgentViewModel> NeedsYouAgents { get; } = [];
     public ObservableCollection<AgentViewModel> WorkingAgents { get; } = [];
     public ObservableCollection<AgentViewModel> DoneAgents { get; } = [];
+    public ObservableCollection<AgentViewModel> UngroupedAgents { get; } = [];
     public ObservableCollection<AgentGroupViewModel> CustomGroups { get; } = [];
     public ObservableCollection<SlashCommandInfo> FilteredSlashCommands { get; } = [];
     public ObservableCollection<FileMentionItem> FilteredFileMentions { get; } = [];
@@ -289,6 +290,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isUngroupedDropTarget;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UngroupedExpandChevron))]
+    private bool _isUngroupedExpanded = true;
 
     [ObservableProperty]
     private bool _isEditAgentOpen;
@@ -586,6 +591,9 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasWorking => WorkingAgents.Count > 0;
     public bool HasDone => DoneAgents.Count > 0;
     public bool HasAnyUngroupedAgents => HasNeedsYou || HasWorking || HasDone;
+    public string UngroupedExpandChevron => IsUngroupedExpanded ? "\u25be" : "\u25b8";
+    public string UngroupedCountText => UngroupedAgents.Count.ToString();
+    public bool IsUngroupedEmpty => UngroupedAgents.Count == 0;
     public bool HasCustomGroups => CustomGroups.Count > 0;
     public bool HasAnyAgents => _allAgents.Count > 0;
     public bool HasActiveSelection => SelectedAgent is not null || SelectedSubagent is not null;
@@ -2465,6 +2473,10 @@ public sealed partial class MainViewModel : ObservableObject
         {
             groupVm.IsExpanded = true;
         }
+        else if (groupName is null)
+        {
+            IsUngroupedExpanded = true;
+        }
         SelectedAgent = vm;
         SaveAgents();
         IsNewAgentOpen = false;
@@ -2934,19 +2946,22 @@ public sealed partial class MainViewModel : ObservableObject
     private List<object> GetVisibleSidebarNodes()
     {
         var nodes = new List<object>();
-        foreach (var root in NeedsYouAgents)
+        if (IsUngroupedExpanded)
         {
-            AppendVisibleNodes(root, nodes);
-        }
+            foreach (var root in NeedsYouAgents)
+            {
+                AppendVisibleNodes(root, nodes);
+            }
 
-        foreach (var root in WorkingAgents)
-        {
-            AppendVisibleNodes(root, nodes);
-        }
+            foreach (var root in WorkingAgents)
+            {
+                AppendVisibleNodes(root, nodes);
+            }
 
-        foreach (var root in DoneAgents)
-        {
-            AppendVisibleNodes(root, nodes);
+            foreach (var root in DoneAgents)
+            {
+                AppendVisibleNodes(root, nodes);
+            }
         }
 
         foreach (var group in CustomGroups)
@@ -3438,6 +3453,12 @@ public sealed partial class MainViewModel : ObservableObject
         return true;
     }
 
+    [RelayCommand]
+    public void ToggleUngroupedExpanded()
+    {
+        IsUngroupedExpanded = !IsUngroupedExpanded;
+    }
+
     public bool DropAgentToUngrouped(AgentViewModel? agent)
     {
         if (!CanDropAgentToUngrouped(agent))
@@ -3446,6 +3467,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         MoveAgentToGroup(agent!, null);
+        IsUngroupedExpanded = true;
         return true;
     }
 
@@ -4153,6 +4175,16 @@ public sealed partial class MainViewModel : ObservableObject
                                   a.Status == AgentStatus.Done)
                 .OrderByDescending(a => a.Record.UpdatedAtUtc).ToList());
 
+        var desiredUngrouped = new List<AgentViewModel>(NeedsYouAgents.Count + WorkingAgents.Count + DoneAgents.Count);
+        desiredUngrouped.AddRange(NeedsYouAgents);
+        desiredUngrouped.AddRange(WorkingAgents);
+        desiredUngrouped.AddRange(DoneAgents);
+        SyncCollection(UngroupedAgents, desiredUngrouped);
+        if (NeedsYouAgents.Count > 0)
+        {
+            IsUngroupedExpanded = true;
+        }
+
         var desiredGroups = new List<AgentGroupViewModel>(_groupNames.Count);
         foreach (var groupName in _groupNames)
         {
@@ -4191,6 +4223,8 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasWorking));
         OnPropertyChanged(nameof(HasDone));
         OnPropertyChanged(nameof(HasAnyUngroupedAgents));
+        OnPropertyChanged(nameof(UngroupedCountText));
+        OnPropertyChanged(nameof(IsUngroupedEmpty));
         OnPropertyChanged(nameof(HasCustomGroups));
         OnPropertyChanged(nameof(HasAnyAgents));
     }
