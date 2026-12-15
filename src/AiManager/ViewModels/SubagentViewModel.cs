@@ -13,6 +13,7 @@ public sealed partial class SubagentViewModel : ObservableObject
     private const int MaxRawJsonEntries = 500;
     private readonly ConversationBuilder _builder = new(acceptSubagentEvents: true);
     private bool _transcriptLoaded;
+    private bool _hasExactContextWindow;
     private int _rawJsonSequence;
 
     public SubagentViewModel(
@@ -31,6 +32,9 @@ public sealed partial class SubagentViewModel : ObservableObject
         _subagentType = string.IsNullOrWhiteSpace(subagentType) ? "Agent" : subagentType;
         SpawnDepth = Math.Max(1, spawnDepth);
         TranscriptFilePath = transcriptFilePath;
+        _contextWindowTokens = parent.ContextWindowTokens > 0
+            ? parent.ContextWindowTokens
+            : ClaudeProtocol.InferContextWindowFromModel(parent.ModelName);
         Items.CollectionChanged += OnItemsCollectionChanged;
     }
 
@@ -199,7 +203,7 @@ public sealed partial class SubagentViewModel : ObservableObject
     public int ContextRemainingPercent => Math.Max(0, 100 - ContextUsedPercent);
     public bool IsContextHigh => ContextUsedPercent >= 75;
     public double ContextBarWidth => ContextWindowTokens > 0
-        ? Math.Clamp(ContextUsedTokens / (double)ContextWindowTokens, 0.0, 1.0) * 56.0
+        ? Math.Clamp(ContextUsedTokens / (double)ContextWindowTokens, 0.0, 1.0) * AgentViewModel.ContextBarTrackWidth
         : 0.0;
     public string ContextShortText =>
         $"{AgentViewModel.FormatTokens(ContextUsedTokens)} / {AgentViewModel.FormatTokens(ContextWindowTokens)} \u00b7 {AgentViewModel.FormatTokens(ContextRemainingTokens)} left ({ContextRemainingPercent}%)";
@@ -211,7 +215,7 @@ public sealed partial class SubagentViewModel : ObservableObject
         ? (int)Math.Clamp(Math.Round(LastCacheReadTokens * 100.0 / LastTotalInputTokens), 0, 100)
         : 0;
     public bool IsCacheUncachedWarning => HasCacheStats &&
-        (LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastUncachedTokens >= 2_000);
+        (LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastInputTokens >= 2_000);
     public string CacheStatusText => !HasCacheStats
         ? string.Empty
         : IsCacheUncachedWarning
@@ -298,15 +302,31 @@ public sealed partial class SubagentViewModel : ObservableObject
         }
 
         _builder.Apply(Items, ev);
+        if (ev is CompactBoundaryEvent compactEv)
+        {
+            ApplyCompactBoundary(compactEv);
+        }
+
         ConversationUpdated?.Invoke(this);
+    }
+
+    public void ApplyCompactBoundary(CompactBoundaryEvent compactEv)
+    {
+        LastInputTokens = 0;
+        LastCacheCreationTokens = 0;
+        LastCacheReadTokens = 0;
+        if (compactEv.PostTokens is > 0)
+        {
+            ContextUsedTokens = compactEv.PostTokens.Value;
+        }
     }
 
     public void ApplyUsageUpdate(UsageUpdateEvent u)
     {
-        if (!string.IsNullOrWhiteSpace(u.Model))
+        if (!string.IsNullOrWhiteSpace(u.Model) && !AgentViewModel.IsSyntheticModel(u.Model))
         {
             ModelName = u.Model;
-            if (!u.ContextWindow.HasValue)
+            if (!_hasExactContextWindow && !u.ContextWindow.HasValue)
             {
                 ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(u.Model);
             }
@@ -314,18 +334,17 @@ public sealed partial class SubagentViewModel : ObservableObject
 
         if (u.ContextWindow is > 0)
         {
+            _hasExactContextWindow = true;
             ContextWindowTokens = u.ContextWindow.Value;
         }
 
-        if (u.InputTokens.HasValue || u.CacheCreationTokens.HasValue || u.CacheReadTokens.HasValue)
+        var totalIn = (u.InputTokens ?? 0) + (u.CacheCreationTokens ?? 0) + (u.CacheReadTokens ?? 0);
+        if (totalIn > 0)
         {
             LastInputTokens = u.InputTokens ?? 0;
             LastCacheCreationTokens = u.CacheCreationTokens ?? 0;
             LastCacheReadTokens = u.CacheReadTokens ?? 0;
-            ContextUsedTokens = LastInputTokens
-                + LastCacheCreationTokens
-                + LastCacheReadTokens
-                + (u.OutputTokens ?? 0);
+            ContextUsedTokens = totalIn + (u.OutputTokens ?? 0);
         }
     }
 
@@ -347,6 +366,14 @@ public sealed partial class SubagentViewModel : ObservableObject
         }
 
         _transcriptLoaded = true;
+        _hasExactContextWindow = false;
+        ContextUsedTokens = 0;
+        LastInputTokens = 0;
+        LastCacheCreationTokens = 0;
+        LastCacheReadTokens = 0;
+        ContextWindowTokens = Parent.ContextWindowTokens > 0
+            ? Parent.ContextWindowTokens
+            : ClaudeProtocol.InferContextWindowFromModel(ModelName ?? Parent.ModelName);
         RawJsonEntries.Clear();
         RawJsonRailItems.Clear();
         Interlocked.Exchange(ref _rawJsonSequence, 0);
@@ -357,6 +384,10 @@ public sealed partial class SubagentViewModel : ObservableObject
             if (ev is UsageUpdateEvent usageEv)
             {
                 ApplyUsageUpdate(usageEv);
+            }
+            else if (ev is CompactBoundaryEvent compactEv)
+            {
+                ApplyCompactBoundary(compactEv);
             }
         }, line =>
         {

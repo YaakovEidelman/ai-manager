@@ -561,18 +561,18 @@ public sealed class SimpleMarkdownBlock : StackPanel
         }
 
         var palette = new MarkdownPalette(
-            ResolveBrush("TextPrimary", "#1B1E23"),
-            ResolveBrush("TextDim", "#666D76"),
-            ResolveBrush("TextMuted", "#9298A0"),
-            ResolveBrush("BgInlineCode", "#141B1E23"),
-            ResolveBrush("TextCode", "#24292F"),
-            ResolveBrush("TextLink", "#1A62C6"),
-            ResolveBrush("AccentNeedsYou", "#B86A0B"),
-            ResolveBrush("DiffAddBg", "#241D7A46"),
-            ResolveBrush("DiffAddText", "#1D7A46"),
-            ResolveBrush("DiffRemoveBg", "#22B83B3B"),
-            ResolveBrush("DiffRemoveText", "#B83B3B"),
-            ResolveBrush("BorderSubtle", "#E2E2DC"));
+            ResolveBrush("TextPrimary", "#0F172A"),
+            ResolveBrush("TextDim", "#475569"),
+            ResolveBrush("TextMuted", "#64748B"),
+            ResolveBrush("BgInlineCode", "#120F172A"),
+            ResolveBrush("TextCode", "#1E293B"),
+            ResolveBrush("TextLink", "#2563EB"),
+            ResolveBrush("AccentNeedsYou", "#D97706"),
+            ResolveBrush("DiffAddBg", "#1F16A34A"),
+            ResolveBrush("DiffAddText", "#15803D"),
+            ResolveBrush("DiffRemoveBg", "#1FDC2626"),
+            ResolveBrush("DiffRemoveText", "#DC2626"),
+            ResolveBrush("BorderSubtle", "#E2E8F0"));
 
         if (Application.Current is not null)
         {

@@ -28,6 +28,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private ClaudeAgentProcess? _process;
     private bool _stoppingIntentional;
     private bool _hasExactContextWindow;
+    private readonly Dictionary<string, int> _knownModelContextWindows = new(StringComparer.OrdinalIgnoreCase);
     private bool? _autoRemoteControlPreference;
     private bool _announceNextRemoteUrl;
     private bool _sendNextQueuedOnTurnEnd;
@@ -98,7 +99,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
     public string RawJsonCountText => RawJsonEntries.Count.ToString();
     public bool HasBlockedPermissions => BlockedPermissions.Count > 0;
-    public string PermissionsButtonLabel => BlockedPermissions.Count > 0 ? $"perms ({BlockedPermissions.Count})" : "perms";
+    public string PermissionsButtonLabel => BlockedPermissions.Count > 0 ? $"permissions ({BlockedPermissions.Count})" : "permissions";
     public event Action<RawJsonEntry>? RawJsonEntryAdded;
     public event Action? BlockedPermissionsChanged;
 
@@ -397,6 +398,8 @@ public sealed partial class AgentViewModel : ObservableObject
     public bool HasWorkingSubagent => Subagents.Any(s => s.IsWorking);
     public bool HasNeedsYouSubagent => Subagents.Any(s => s.IsNeedsYou);
 
+    public const double ContextBarTrackWidth = 64.0;
+
     public int ContextRemainingTokens => Math.Max(0, ContextWindowTokens - ContextUsedTokens);
     public int ContextUsedPercent => ContextWindowTokens > 0
         ? (int)Math.Clamp(Math.Round(ContextUsedTokens * 100.0 / ContextWindowTokens), 0, 100)
@@ -404,7 +407,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public int ContextRemainingPercent => Math.Max(0, 100 - ContextUsedPercent);
     public bool IsContextHigh => ContextUsedPercent >= 75;
     public double ContextBarWidth => ContextWindowTokens > 0
-        ? Math.Clamp(ContextUsedTokens / (double)ContextWindowTokens, 0.0, 1.0) * 56.0
+        ? Math.Clamp(ContextUsedTokens / (double)ContextWindowTokens, 0.0, 1.0) * ContextBarTrackWidth
         : 0.0;
     public string ContextShortText =>
         $"{FormatTokens(ContextUsedTokens)} / {FormatTokens(ContextWindowTokens)} \u00b7 {FormatTokens(ContextRemainingTokens)} left ({ContextRemainingPercent}%)";
@@ -416,7 +419,7 @@ public sealed partial class AgentViewModel : ObservableObject
         ? (int)Math.Clamp(Math.Round(LastCacheReadTokens * 100.0 / LastTotalInputTokens), 0, 100)
         : 0;
     public bool IsCacheUncachedWarning => HasCacheStats &&
-        (LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastUncachedTokens >= 2_000);
+        (LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastInputTokens >= 2_000);
     public string CacheStatusText => !HasCacheStats
         ? string.Empty
         : IsCacheUncachedWarning
@@ -711,6 +714,14 @@ public sealed partial class AgentViewModel : ObservableObject
         RawJsonEntries.Clear();
         RawJsonRailItems.Clear();
         Interlocked.Exchange(ref _rawJsonSequence, 0);
+        _hasExactContextWindow = false;
+        _knownModelContextWindows.Clear();
+        ContextUsedTokens = 0;
+        LastInputTokens = 0;
+        LastCacheCreationTokens = 0;
+        LastCacheReadTokens = 0;
+        TotalCostUsd = 0;
+        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
         var pendingLines = new Queue<string>(MaxRawJsonEntries + 1);
         var totalLines = 0;
         TranscriptLoader.LoadFromFile(transcriptPath, Items, _builder, ApplyMetadataEvent, line =>
@@ -744,6 +755,28 @@ public sealed partial class AgentViewModel : ObservableObject
     {
         switch (ev)
         {
+            case SessionInitEvent initEv:
+                if (!string.IsNullOrWhiteSpace(initEv.Model) && !IsSyntheticModel(initEv.Model))
+                {
+                    ModelName = initEv.Model;
+                    if (TryResolveKnownContextWindow(initEv.Model, out var knownWindow))
+                    {
+                        _hasExactContextWindow = true;
+                        ContextWindowTokens = knownWindow;
+                    }
+                    else if (!_hasExactContextWindow)
+                    {
+                        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(initEv.Model);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(initEv.PermissionMode) &&
+                    string.IsNullOrWhiteSpace(Record.PermissionMode))
+                {
+                    PermissionMode = initEv.PermissionMode;
+                }
+                break;
+
             case UsageUpdateEvent usageEv:
                 if (!string.IsNullOrWhiteSpace(usageEv.ParentToolUseId))
                 {
@@ -752,6 +785,17 @@ public sealed partial class AgentViewModel : ObservableObject
                 else
                 {
                     ApplyUsageUpdate(usageEv);
+                }
+                break;
+
+            case CompactBoundaryEvent compactEv:
+                if (!string.IsNullOrWhiteSpace(compactEv.ParentToolUseId))
+                {
+                    FindSubagent(compactEv.ParentToolUseId)?.ApplyCompactBoundary(compactEv);
+                }
+                else
+                {
+                    ApplyCompactBoundaryStats(compactEv);
                 }
                 break;
 
@@ -1451,11 +1495,14 @@ public sealed partial class AgentViewModel : ObservableObject
 
         PendingPermission = null;
         PendingQuestion = null;
+        _hasExactContextWindow = false;
+        _knownModelContextWindows.Clear();
         ContextUsedTokens = 0;
         LastInputTokens = 0;
         LastCacheCreationTokens = 0;
         LastCacheReadTokens = 0;
         TotalCostUsd = 0;
+        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
         ErrorMessage = null;
         SessionId = null;
         ConversationUpdated?.Invoke();
@@ -2095,10 +2142,15 @@ public sealed partial class AgentViewModel : ObservableObject
         switch (ev)
         {
             case SessionInitEvent initEv:
-                if (!string.IsNullOrWhiteSpace(initEv.Model))
+                if (!string.IsNullOrWhiteSpace(initEv.Model) && !IsSyntheticModel(initEv.Model))
                 {
                     ModelName = initEv.Model;
-                    if (!_hasExactContextWindow)
+                    if (TryResolveKnownContextWindow(initEv.Model, out var knownWindow))
+                    {
+                        _hasExactContextWindow = true;
+                        ContextWindowTokens = knownWindow;
+                    }
+                    else if (!_hasExactContextWindow)
                     {
                         ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(initEv.Model);
                     }
@@ -2149,6 +2201,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 else
                 {
                     IsCompacting = false;
+                    ApplyCompactBoundaryStats(compactEv);
                     if (_activeSlashCommandItem is { IsRunning: true } activeSlash &&
                         string.Equals(activeSlash.CommandName, "/compact", StringComparison.OrdinalIgnoreCase))
                     {
@@ -3207,18 +3260,91 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(ShellCountText));
     }
 
+    public static bool IsSyntheticModel(string? model) =>
+        string.Equals(model?.Trim(), "<synthetic>", StringComparison.OrdinalIgnoreCase);
+
+    private void ApplyCompactBoundaryStats(CompactBoundaryEvent compactEv)
+    {
+        LastInputTokens = 0;
+        LastCacheCreationTokens = 0;
+        LastCacheReadTokens = 0;
+        if (compactEv.PostTokens is > 0)
+        {
+            ContextUsedTokens = compactEv.PostTokens.Value;
+        }
+    }
+
+    private bool TryResolveKnownContextWindow(string? model, out int window)
+    {
+        window = 0;
+        if (string.IsNullOrWhiteSpace(model) || _knownModelContextWindows.Count == 0)
+        {
+            return false;
+        }
+
+        if (_knownModelContextWindows.TryGetValue(model.Trim(), out window) && window > 0)
+        {
+            return true;
+        }
+
+        var targetShort = FormatShortModel(model);
+        foreach (var kv in _knownModelContextWindows)
+        {
+            if (kv.Value > 0 && string.Equals(FormatShortModel(kv.Key), targetShort, StringComparison.OrdinalIgnoreCase))
+            {
+                window = kv.Value;
+                return true;
+            }
+        }
+
+        window = 0;
+        return false;
+    }
+
     private void ApplyUsageUpdate(UsageUpdateEvent u)
     {
-        if (!string.IsNullOrWhiteSpace(u.Model))
+        if (u.IsSidechain && string.IsNullOrWhiteSpace(u.ParentToolUseId))
+        {
+            return;
+        }
+
+        if (u.ModelContextWindows is not null)
+        {
+            foreach (var kv in u.ModelContextWindows)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key) && !IsSyntheticModel(kv.Key) && kv.Value > 0)
+                {
+                    _knownModelContextWindows[kv.Key.Trim()] = kv.Value;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(u.Model) && !IsSyntheticModel(u.Model))
         {
             ModelName = u.Model;
-            if (!_hasExactContextWindow && !u.ContextWindow.HasValue)
+            if (u.ContextWindow is > 0 && (u.ModelContextWindows is null || u.ModelContextWindows.Count <= 1))
+            {
+                _knownModelContextWindows[u.Model.Trim()] = u.ContextWindow.Value;
+            }
+
+            if (TryResolveKnownContextWindow(u.Model, out var knownWindow))
+            {
+                _hasExactContextWindow = true;
+                ContextWindowTokens = knownWindow;
+            }
+            else if (!_hasExactContextWindow && !u.ContextWindow.HasValue)
             {
                 ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(u.Model);
             }
         }
 
-        if (u.ContextWindow is > 0)
+        if (TryResolveKnownContextWindow(ModelName, out var exactForActive))
+        {
+            _hasExactContextWindow = true;
+            ContextWindowTokens = exactForActive;
+        }
+        else if (u.ContextWindow is > 0 &&
+                 (u.ModelContextWindows is null || u.ModelContextWindows.Count <= 1 || string.IsNullOrWhiteSpace(ModelName)))
         {
             _hasExactContextWindow = true;
             ContextWindowTokens = u.ContextWindow.Value;
@@ -3229,15 +3355,13 @@ public sealed partial class AgentViewModel : ObservableObject
             TotalCostUsd = u.TotalCostUsd.Value;
         }
 
-        if (u.InputTokens.HasValue || u.CacheCreationTokens.HasValue || u.CacheReadTokens.HasValue)
+        var totalIn = (u.InputTokens ?? 0) + (u.CacheCreationTokens ?? 0) + (u.CacheReadTokens ?? 0);
+        if (totalIn > 0)
         {
             LastInputTokens = u.InputTokens ?? 0;
             LastCacheCreationTokens = u.CacheCreationTokens ?? 0;
             LastCacheReadTokens = u.CacheReadTokens ?? 0;
-            ContextUsedTokens = LastInputTokens
-                + LastCacheCreationTokens
-                + LastCacheReadTokens
-                + (u.OutputTokens ?? 0);
+            ContextUsedTokens = totalIn + (u.OutputTokens ?? 0);
         }
     }
 
@@ -3261,7 +3385,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public static string FormatTokens(int tokens)
     {
-        if (tokens >= 1_000_000)
+        if (tokens >= 999_950)
         {
             return $"{tokens / 1_000_000.0:0.#}M";
         }
@@ -3277,7 +3401,8 @@ public sealed partial class AgentViewModel : ObservableObject
     public static string FormatShortModel(string? model)
     {
         if (string.IsNullOrWhiteSpace(model) ||
-            string.Equals(model.Trim(), "default", StringComparison.OrdinalIgnoreCase))
+            string.Equals(model.Trim(), "default", StringComparison.OrdinalIgnoreCase) ||
+            IsSyntheticModel(model))
         {
             return "model: default";
         }
@@ -3293,6 +3418,12 @@ public sealed partial class AgentViewModel : ObservableObject
         if (colonIdx > 0)
         {
             shortName = shortName[..colonIdx];
+        }
+
+        var bracketIdx = shortName.IndexOf('[');
+        if (bracketIdx > 0)
+        {
+            shortName = shortName[..bracketIdx];
         }
 
         var vIdx = shortName.LastIndexOf("-v", StringComparison.OrdinalIgnoreCase);

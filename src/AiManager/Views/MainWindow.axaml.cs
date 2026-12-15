@@ -589,7 +589,7 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsNewAgentOpen)
         {
-            if (NewAgentBedrockEnvInput.IsFocused && !(e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Enter))
+            if (NewAgentEnvInput.IsFocused && !(e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Enter))
             {
                 return;
             }
@@ -1947,7 +1947,7 @@ public sealed partial class MainWindow : Window
         disconnectItem.Click += (_, _) => _ = vm.SetSelectedRemoteControlAsync(false);
         flyout.Items.Add(disconnectItem);
 
-        flyout.ShowAt(RemoteControlButton);
+        Dispatcher.UIThread.Post(() => flyout.ShowAt(ChatToolsButton), DispatcherPriority.Background);
     }
 
     private void PermissionModeMenu_Click(object? sender, RoutedEventArgs e)
@@ -2123,6 +2123,24 @@ public sealed partial class MainWindow : Window
     private void NewGroupButton_Click(object? sender, RoutedEventArgs e)
     {
         ViewModel?.OpenNewGroupModal();
+    }
+
+    private void GroupMenuNewAgent_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: AgentGroupViewModel group } && ViewModel is not null)
+        {
+            ViewModel.OpenNewAgentForGroup(group.Name);
+            Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
+        }
+    }
+
+    private void SidebarNewAgent_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.OpenNewAgent();
+            Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
+        }
     }
 
     private void GroupMenuRename_Click(object? sender, RoutedEventArgs e)
@@ -3251,7 +3269,7 @@ public sealed partial class MainWindow : Window
         ViewModel.CloseGroupModal();
     }
 
-    private void SidebarSessions_PointerPressed(object? sender, PointerPressedEventArgs e)
+    private void SidebarSessions_Click(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is not null)
         {
@@ -3260,7 +3278,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SidebarShortcuts_PointerPressed(object? sender, PointerPressedEventArgs e)
+    private void SidebarShortcuts_Click(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is not null)
         {
@@ -3357,7 +3375,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SidebarSettings_PointerPressed(object? sender, PointerPressedEventArgs e)
+    private void SidebarSettings_Click(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is not null)
         {

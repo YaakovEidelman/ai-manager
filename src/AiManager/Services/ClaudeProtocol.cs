@@ -39,8 +39,18 @@ public sealed record PermissionDenialsEvent(IReadOnlyList<PermissionDenialInfo> 
 public sealed record BackgroundTaskSnapshot(string TaskId, string TaskType, string Description, DateTimeOffset? StartedAtUtc);
 public sealed record BackgroundTaskStartedEvent(string TaskId, string? ToolUseId, string TaskType, string Description, string? Command, string? OutputFile, DateTimeOffset StartedAtUtc) : ClaudeEvent;
 public sealed record BackgroundTasksChangedEvent(List<BackgroundTaskSnapshot> Tasks) : ClaudeEvent;
-public sealed record UsageUpdateEvent(int? InputTokens, int? CacheCreationTokens, int? CacheReadTokens, int? OutputTokens, int? ContextWindow, string? Model, double? TotalCostUsd, string? ParentToolUseId = null) : ClaudeEvent;
-public sealed record CompactBoundaryEvent(string Uuid, string Trigger, int? PreTokens, int? DurationMs, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record UsageUpdateEvent(
+    int? InputTokens,
+    int? CacheCreationTokens,
+    int? CacheReadTokens,
+    int? OutputTokens,
+    int? ContextWindow,
+    string? Model,
+    double? TotalCostUsd,
+    string? ParentToolUseId = null,
+    bool IsSidechain = false,
+    IReadOnlyDictionary<string, int>? ModelContextWindows = null) : ClaudeEvent;
+public sealed record CompactBoundaryEvent(string Uuid, string Trigger, int? PreTokens, int? DurationMs, string? ParentToolUseId, DateTimeOffset Timestamp, int? PostTokens = null) : ClaudeEvent;
 public sealed record CompactSummaryEvent(string Uuid, string SummaryContent, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record CompactingStatusEvent(bool IsCompacting) : ClaudeEvent;
 public sealed record SlashCommandOutputEvent(string Uuid, string Output, bool IsError, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
@@ -605,6 +615,7 @@ public static class ClaudeProtocol
             var timestamp = GetTimestamp(root);
             var trigger = subtype == "microcompact_boundary" ? "auto" : "manual";
             int? preTokens = null;
+            int? postTokens = null;
             int? durationMs = null;
 
             if ((root.TryGetProperty("compactMetadata", out var meta) ||
@@ -623,6 +634,17 @@ public static class ClaudeProtocol
                     preTokens = pt;
                 }
 
+                var postT = GetInt(meta, "postTokens", 0);
+                if (postT <= 0)
+                {
+                    postT = GetInt(meta, "post_tokens", 0);
+                }
+
+                if (postT > 0)
+                {
+                    postTokens = postT;
+                }
+
                 var dur = GetInt(meta, "durationMs", 0);
                 if (dur <= 0)
                 {
@@ -635,7 +657,7 @@ public static class ClaudeProtocol
                 }
             }
 
-            events.Add(new CompactBoundaryEvent(uuid, trigger, preTokens, durationMs, parentToolUseId, timestamp));
+            events.Add(new CompactBoundaryEvent(uuid, trigger, preTokens, durationMs, parentToolUseId, timestamp, postTokens));
         }
         else if (subtype == "status")
         {
@@ -709,29 +731,62 @@ public static class ClaudeProtocol
     private static void ParseResultUsage(JsonElement root, List<ClaudeEvent> events)
     {
         var cost = GetDouble(root, "total_cost_usd");
-        string? model = null;
-        int? contextWindow = null;
+        Dictionary<string, int>? modelWindows = null;
+        string? primaryModel = null;
+        int? primaryContextWindow = null;
+        long bestActivity = -1;
 
         if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
         {
             foreach (var prop in mu.EnumerateObject())
             {
-                if (prop.Value.ValueKind == JsonValueKind.Object &&
-                    prop.Value.TryGetProperty("contextWindow", out var cw) &&
+                if (string.Equals(prop.Name.Trim(), "<synthetic>", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (prop.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                if (prop.Value.TryGetProperty("contextWindow", out var cw) &&
                     cw.ValueKind == JsonValueKind.Number &&
                     cw.TryGetInt32(out var cwVal) &&
                     cwVal > 0)
                 {
-                    model = prop.Name;
-                    contextWindow = cwVal;
-                    break;
+                    modelWindows ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    modelWindows[prop.Name] = cwVal;
+
+                    var activity = (long)GetInt(prop.Value, "inputTokens", 0)
+                        + GetInt(prop.Value, "cacheReadInputTokens", 0)
+                        + GetInt(prop.Value, "cacheCreationInputTokens", 0)
+                        + GetInt(prop.Value, "outputTokens", 0);
+
+                    if (primaryContextWindow is null || activity > bestActivity)
+                    {
+                        bestActivity = activity;
+                        primaryModel = prop.Name;
+                        primaryContextWindow = cwVal;
+                    }
                 }
             }
         }
 
-        if (cost.HasValue || contextWindow.HasValue)
+        if (cost.HasValue || primaryContextWindow.HasValue || (modelWindows is not null && modelWindows.Count > 0))
         {
-            events.Add(new UsageUpdateEvent(null, null, null, null, contextWindow, model, cost));
+            var eventModel = modelWindows is { Count: 1 } ? primaryModel : null;
+            events.Add(new UsageUpdateEvent(
+                null,
+                null,
+                null,
+                null,
+                primaryContextWindow,
+                eventModel,
+                cost,
+                null,
+                false,
+                modelWindows));
         }
     }
 
@@ -834,39 +889,64 @@ public static class ClaudeProtocol
 
         var uuid = GetString(root, "uuid") ?? Guid.NewGuid().ToString("N");
         var parentToolUseId = GetString(root, "parent_tool_use_id");
+        var isApiError = GetBool(root, "isApiErrorMessage") || GetBool(root, "is_api_error_message");
+        var isSidechain = GetBool(root, "isSidechain") || GetBool(root, "is_sidechain");
         var timestamp = GetTimestamp(root);
         var model = GetString(msg, "model");
-
-        if (msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+        if (string.Equals(model?.Trim(), "<synthetic>", StringComparison.OrdinalIgnoreCase))
         {
-            var inputTokens = GetInt(usage, "input_tokens", 0);
-            var cacheCreate = GetInt(usage, "cache_creation_input_tokens", 0);
-            var cacheRead = GetInt(usage, "cache_read_input_tokens", 0);
-            var outputTokens = GetInt(usage, "output_tokens", 0);
-            if (inputTokens > 0 || cacheCreate > 0 || cacheRead > 0 || outputTokens > 0 || !string.IsNullOrWhiteSpace(model))
+            model = null;
+        }
+
+        if (!isApiError)
+        {
+            if (msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+            {
+                var inputTokens = GetInt(usage, "input_tokens", 0);
+                var cacheCreate = GetInt(usage, "cache_creation_input_tokens", 0);
+                var cacheRead = GetInt(usage, "cache_read_input_tokens", 0);
+                var outputTokens = GetInt(usage, "output_tokens", 0);
+                var hasInputUsage = inputTokens > 0 || cacheCreate > 0 || cacheRead > 0;
+                if (hasInputUsage)
+                {
+                    events.Add(new UsageUpdateEvent(
+                        inputTokens,
+                        cacheCreate,
+                        cacheRead,
+                        outputTokens,
+                        null,
+                        model,
+                        null,
+                        parentToolUseId,
+                        isSidechain));
+                }
+                else if (!string.IsNullOrWhiteSpace(model))
+                {
+                    events.Add(new UsageUpdateEvent(
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        model,
+                        null,
+                        parentToolUseId,
+                        isSidechain));
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(model))
             {
                 events.Add(new UsageUpdateEvent(
-                    inputTokens,
-                    cacheCreate,
-                    cacheRead,
-                    outputTokens,
+                    null,
+                    null,
+                    null,
+                    null,
                     null,
                     model,
                     null,
-                    parentToolUseId));
+                    parentToolUseId,
+                    isSidechain));
             }
-        }
-        else if (parentToolUseId is not null && !string.IsNullOrWhiteSpace(model))
-        {
-            events.Add(new UsageUpdateEvent(
-                null,
-                null,
-                null,
-                null,
-                null,
-                model,
-                null,
-                parentToolUseId));
         }
 
         var index = 0;

@@ -251,12 +251,29 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string? _newAgentError;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsNewAgentStandard))]
-    private bool _newAgentUseBedrock;
+    public const string NoGroupOption = "(no group)";
 
     [ObservableProperty]
-    private string _newAgentBedrockEnvText = string.Empty;
+    [NotifyPropertyChangedFor(nameof(NewAgentBedrockEnvText))]
+    [NotifyPropertyChangedFor(nameof(NewAgentUseBedrock))]
+    [NotifyPropertyChangedFor(nameof(IsNewAgentStandard))]
+    private string _newAgentEnvText = string.Empty;
+
+    [ObservableProperty]
+    private string _newAgentSelectedGroup = NoGroupOption;
+
+    public ObservableCollection<string> NewAgentGroupOptions { get; } = [];
+
+    public string NewAgentBedrockEnvText
+    {
+        get => NewAgentEnvText;
+        set => NewAgentEnvText = value;
+    }
+
+    public bool NewAgentUseBedrock =>
+        BedrockHelper.IsBedrockEnabled(EnvVarParser.Parse(NewAgentEnvText), null, null, _ => null);
+
+    public bool IsNewAgentStandard => !NewAgentUseBedrock;
 
     [ObservableProperty]
     private bool _isGroupModalOpen;
@@ -596,7 +613,6 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsSettingsScale150 => IsScaleSelected(1.5);
     public bool IsSettingsScale175 => IsScaleSelected(1.75);
     public bool IsSettingsScale200 => IsScaleSelected(2.0);
-    public bool IsNewAgentStandard => !NewAgentUseBedrock;
     public bool CanStopHost => IsHostConnected;
     public string HostStatusText => IsHostConnected
         ? (HostActiveSessionCount > 0 ? $"host on \u00b7 {HostActiveSessionCount} live" : "host on")
@@ -2266,6 +2282,11 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void OpenNewAgent()
     {
+        OpenNewAgentForGroup(null);
+    }
+
+    public void OpenNewAgentForGroup(string? groupName)
+    {
         IsPaletteOpen = false;
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
@@ -2280,8 +2301,30 @@ public sealed partial class MainViewModel : ObservableObject
         NewAgentName = string.Empty;
         NewAgentDescription = string.Empty;
         NewAgentMessage = string.Empty;
-        NewAgentUseBedrock = false;
-        NewAgentBedrockEnvText = EnvVarParser.Format(BedrockHelper.BuildBedrockEnvironment(_config.BedrockEnvironment));
+        NewAgentEnvText = string.Empty;
+
+        NewAgentGroupOptions.Clear();
+        NewAgentGroupOptions.Add(NoGroupOption);
+        string? matchedGroup = null;
+        foreach (var existing in _groupNames)
+        {
+            NewAgentGroupOptions.Add(existing);
+            if (!string.IsNullOrWhiteSpace(groupName) &&
+                string.Equals(existing, groupName.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                matchedGroup = existing;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(groupName) && matchedGroup is null)
+        {
+            var trimmedGroup = groupName.Trim();
+            NewAgentGroupOptions.Add(trimmedGroup);
+            matchedGroup = trimmedGroup;
+        }
+
+        NewAgentSelectedGroup = matchedGroup ?? NoGroupOption;
+
         if (string.IsNullOrWhiteSpace(NewAgentFolder))
         {
             NewAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
@@ -2293,14 +2336,74 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void AddNewAgentBedrockEnv()
+    {
+        NewAgentEnvText = MergeBedrockDefaultsIntoEnvText(NewAgentEnvText);
+    }
+
+    [RelayCommand]
+    public void AddEditAgentBedrockEnv()
+    {
+        EditAgentEnvText = MergeBedrockDefaultsIntoEnvText(EditAgentEnvText);
+    }
+
+    [RelayCommand]
     public void SetNewAgentBedrock(string value)
     {
         var useBedrock = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
-        NewAgentUseBedrock = useBedrock;
-        if (useBedrock && string.IsNullOrWhiteSpace(NewAgentBedrockEnvText))
+        if (useBedrock)
         {
-            NewAgentBedrockEnvText = EnvVarParser.Format(BedrockHelper.BuildBedrockEnvironment(_config.BedrockEnvironment));
+            AddNewAgentBedrockEnv();
+            return;
         }
+
+        var parsed = EnvVarParser.Parse(NewAgentEnvText);
+        var keysToRemove = parsed.Keys
+            .Where(k => string.Equals(k, "CLAUDE_CODE_USE_BEDROCK", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        foreach (var k in keysToRemove)
+        {
+            parsed.Remove(k);
+        }
+
+        NewAgentEnvText = EnvVarParser.Format(parsed);
+    }
+
+    private string MergeBedrockDefaultsIntoEnvText(string currentEnvText)
+    {
+        var parsed = EnvVarParser.Parse(currentEnvText);
+        var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in parsed)
+        {
+            if (!string.Equals(kv.Key, "ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
+            {
+                merged[kv.Key] = kv.Value;
+            }
+        }
+
+        var bedrockDefaults = BedrockHelper.BuildBedrockEnvironment(_config.BedrockEnvironment);
+        merged["CLAUDE_CODE_USE_BEDROCK"] = "1";
+
+        var hasCustomRegion = merged.ContainsKey("AWS_REGION") || merged.ContainsKey("AWS_DEFAULT_REGION");
+        foreach (var kv in bedrockDefaults)
+        {
+            if (string.Equals(kv.Key, "CLAUDE_CODE_USE_BEDROCK", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (string.Equals(kv.Key, "AWS_REGION", StringComparison.OrdinalIgnoreCase) && hasCustomRegion)
+            {
+                continue;
+            }
+
+            if (!merged.ContainsKey(kv.Key))
+            {
+                merged[kv.Key] = kv.Value;
+            }
+        }
+
+        return EnvVarParser.Format(merged);
     }
 
     [RelayCommand]
@@ -2332,22 +2435,14 @@ public sealed partial class MainViewModel : ObservableObject
 
         var description = string.IsNullOrWhiteSpace(NewAgentDescription) ? null : NewAgentDescription.Trim();
         var firstMessage = NewAgentMessage.Trim();
-        Dictionary<string, string>? agentEnv = null;
-        if (NewAgentUseBedrock)
+        var parsedEnv = EnvVarParser.Parse(NewAgentEnvText);
+        Dictionary<string, string>? agentEnv = parsedEnv.Count > 0 ? parsedEnv : null;
+
+        string? groupName = null;
+        if (!string.IsNullOrWhiteSpace(NewAgentSelectedGroup) &&
+            !string.Equals(NewAgentSelectedGroup, NoGroupOption, StringComparison.Ordinal))
         {
-            var parsedBedrock = EnvVarParser.Parse(NewAgentBedrockEnvText);
-            if (!parsedBedrock.Keys.Any(k => string.Equals(k, "CLAUDE_CODE_USE_BEDROCK", StringComparison.OrdinalIgnoreCase)))
-            {
-                parsedBedrock["CLAUDE_CODE_USE_BEDROCK"] = "1";
-            }
-
-            if (!parsedBedrock.Keys.Any(k => string.Equals(k, "AWS_REGION", StringComparison.OrdinalIgnoreCase)) &&
-                !parsedBedrock.Keys.Any(k => string.Equals(k, "AWS_DEFAULT_REGION", StringComparison.OrdinalIgnoreCase)))
-            {
-                parsedBedrock["AWS_REGION"] = BedrockHelper.GetEffectiveAwsRegion(null, _config.BedrockEnvironment) ?? "us-east-1";
-            }
-
-            agentEnv = parsedBedrock;
+            groupName = EnsureGroupExists(NewAgentSelectedGroup.Trim(), saveConfig: false);
         }
 
         var record = new AgentRecord
@@ -2357,6 +2452,7 @@ public sealed partial class MainViewModel : ObservableObject
             Description = description,
             WorkingDirectory = folder,
             Environment = agentEnv,
+            GroupName = groupName,
             Status = AgentStatus.Done,
             CreatedAtUtc = DateTimeOffset.UtcNow,
             UpdatedAtUtc = DateTimeOffset.UtcNow
@@ -2370,6 +2466,10 @@ public sealed partial class MainViewModel : ObservableObject
         _store.SaveConfig(_config);
 
         RefreshGroups();
+        if (groupName is not null && _groupVmsByName.TryGetValue(groupName, out var groupVm))
+        {
+            groupVm.IsExpanded = true;
+        }
         SelectedAgent = vm;
         SaveAgents();
         IsNewAgentOpen = false;

@@ -115,7 +115,7 @@ public sealed class PermissionsDashboardTests
         }
 
         Assert.True(agent.HasBlockedPermissions);
-        Assert.Equal("perms (2)", agent.PermissionsButtonLabel);
+        Assert.Equal("permissions (2)", agent.PermissionsButtonLabel);
         Assert.Equal(2, agent.BlockedPermissions.Count);
         Assert.Contains(agent.BlockedPermissions, b => b.ExactRule == "Bash(dotnet publish)");
         Assert.Contains(agent.BlockedPermissions, b => b.ExactRule == "WebFetch(domain:example.com)");

@@ -20,8 +20,8 @@ public sealed class TerminalEmulatorControl : Control
         AvaloniaProperty.Register<TerminalEmulatorControl, Func<IReadOnlyDictionary<string, string>?>?>(nameof(EnvProvider));
 
     private const double FontSize = 12.5;
-    private const double PaddingX = 12;
-    private const double PaddingY = 10;
+    private const double PaddingX = 16;
+    private const double PaddingY = 12;
 
     private static readonly FontFamily MonoFont = new("avares://ai-manager/Assets/Fonts#JetBrains Mono");
     private static readonly Typeface NormalTypeface = new(MonoFont, FontStyle.Normal, FontWeight.Normal);
@@ -31,9 +31,9 @@ public sealed class TerminalEmulatorControl : Control
 
     private static readonly IBrush DefaultBgBrush = new SolidColorBrush(Color.FromUInt32(TerminalScreenBuffer.DefaultBgArgb));
     private static readonly IBrush DefaultFgBrush = new SolidColorBrush(Color.FromUInt32(TerminalScreenBuffer.DefaultFgArgb));
-    private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.Parse("#CFE2FA"));
-    private static readonly IBrush CursorFocusedBrush = new SolidColorBrush(Color.FromArgb(145, 0xB8, 0x6A, 0x0B));
-    private static readonly IPen CursorUnfocusedPen = new Pen(new SolidColorBrush(Color.FromArgb(180, 0xB8, 0x6A, 0x0B)), 1.2);
+    private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.Parse("#264F78"));
+    private static readonly IBrush CursorFocusedBrush = new SolidColorBrush(Color.FromArgb(190, 0x60, 0xA5, 0xFA));
+    private static readonly IPen CursorUnfocusedPen = new Pen(new SolidColorBrush(Color.FromArgb(180, 0x60, 0xA5, 0xFA)), 1.2);
 
     private readonly Dictionary<uint, IBrush> _brushCache = new();
     private double _cellWidth = 7.5;

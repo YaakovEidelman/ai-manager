@@ -34,27 +34,27 @@ public sealed class TerminalSnapshot
 
 public sealed class TerminalScreenBuffer
 {
-    public const uint DefaultFgArgb = 0xFF1B1E23;
-    public const uint DefaultBgArgb = 0xFFF1F2EE;
+    public const uint DefaultFgArgb = 0xFFE2E8F0;
+    public const uint DefaultBgArgb = 0xFF0F172A;
 
     private static readonly uint[] Palette16 =
     [
-        0xFF1B1E23,
-        0xFFC93C37,
-        0xFF1D7A46,
-        0xFF9E6208,
-        0xFF1A62C6,
-        0xFF8A3FA0,
-        0xFF0E7490,
-        0xFF57606A,
-        0xFF6E7781,
-        0xFFE5534B,
-        0xFF2DA44E,
-        0xFFB86A0B,
-        0xFF218BFF,
-        0xFFA475F9,
-        0xFF1B8A9E,
-        0xFF1F2328
+        0xFF334155,
+        0xFFF87171,
+        0xFF4ADE80,
+        0xFFFBBF24,
+        0xFF60A5FA,
+        0xFFC084FC,
+        0xFF22D3EE,
+        0xFFCBD5E1,
+        0xFF64748B,
+        0xFFFCA5A5,
+        0xFF86EFAC,
+        0xFFFDE047,
+        0xFF93C5FD,
+        0xFFD8B4FE,
+        0xFF67E8F9,
+        0xFFF8FAFC
     ];
 
     private const int MaxScrollback = 2000;

@@ -392,13 +392,14 @@
                               VerticalScrollBarVisibility="Auto">
                   <SelectableTextBlock Text="{Binding Output}"
                                        FontSize="{StaticResource FontSizeSm}"
-                                       Foreground="{StaticResource TextCode}"
+                                       Foreground="{StaticResource TermTextCode}"
                                        LineHeight="18"
                                        TextWrapping="Wrap" />
                 </ScrollViewer>
                 <ctrl:CopyIconButton Grid.Column="1"
                                      CopyText="{Binding Output}"
                                      IsCompact="True"
+                                     Foreground="{StaticResource TermTextDim}"
                                      CopyTooltip="copy output"
                                      VerticalAlignment="Top"
                                      Margin="6,0,0,0" />
@@ -609,13 +610,14 @@
                               VerticalScrollBarVisibility="Auto">
                   <SelectableTextBlock Text="{Binding Output}"
                                        FontSize="{StaticResource FontSizeSm}"
-                                       Foreground="{StaticResource TextCode}"
+                                       Foreground="{StaticResource TermTextCode}"
                                        LineHeight="18"
                                        TextWrapping="Wrap" />
                 </ScrollViewer>
                 <ctrl:CopyIconButton Grid.Column="1"
                                      CopyText="{Binding Output}"
                                      IsCompact="True"
+                                     Foreground="{StaticResource TermTextDim}"
                                      CopyTooltip="copy output"
                                      VerticalAlignment="Top"
                                      Margin="6,0,0,0" />
@@ -677,21 +679,15 @@
                       Spacing="6"
                       IsVisible="{Binding !IsResolved}"
                       VerticalAlignment="Center">
-            <Button Classes="flat-action"
-                    Command="{Binding AllowCommand}">
-              <TextBlock Text="[y] allow"
-                         Foreground="{StaticResource AccentNeedsYou}" />
-            </Button>
-            <Button Classes="flat-action"
-                    Command="{Binding AlwaysCommand}">
-              <TextBlock Text="[a] always"
-                         Foreground="{StaticResource TextPrimary}" />
-            </Button>
-            <Button Classes="flat-action"
-                    Command="{Binding DenyCommand}">
-              <TextBlock Text="[n] no"
-                         Foreground="{StaticResource TextDim}" />
-            </Button>
+            <Button Classes="btn-primary compact"
+                    Content="[y] allow"
+                    Command="{Binding AllowCommand}" />
+            <Button Classes="btn-secondary compact"
+                    Content="[a] always"
+                    Command="{Binding AlwaysCommand}" />
+            <Button Classes="btn-danger compact"
+                    Content="[n] no"
+                    Command="{Binding DenyCommand}" />
           </StackPanel>
           <TextBlock Grid.Column="1"
                      Text="{Binding ResolutionText}"
@@ -913,25 +909,18 @@
 
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
               <Button Grid.Column="0"
-                      Classes="flat-action"
+                      Classes="btn-secondary compact"
+                      Content="&#8592; back"
                       IsVisible="{Binding CanGoPrevious}"
-                      Command="{Binding PreviousStepCommand}">
-                <TextBlock Text="&#8592; back"
-                           Foreground="{StaticResource TextDim}" />
-              </Button>
+                      Command="{Binding PreviousStepCommand}" />
               <Button Grid.Column="2"
-                      Classes="flat-action"
-                      Command="{Binding CancelCommand}">
-                <TextBlock Text="[esc] cancel"
-                           Foreground="{StaticResource TextDim}" />
-              </Button>
+                      Classes="btn-secondary compact"
+                      Content="[esc] cancel"
+                      Command="{Binding CancelCommand}" />
               <Button Grid.Column="3"
-                      Classes="flat-action"
-                      Command="{Binding ContinueOrSubmitCommand}">
-                <TextBlock Text="{Binding PrimaryActionLabel}"
-                           FontWeight="Medium"
-                           Foreground="{StaticResource AccentNeedsYou}" />
-              </Button>
+                      Classes="btn-primary compact"
+                      Content="{Binding PrimaryActionLabel}"
+                      Command="{Binding ContinueOrSubmitCommand}" />
             </Grid>
           </StackPanel>
         </StackPanel>
@@ -946,21 +935,27 @@
               Width="248"
               IsVisible="{Binding IsSidebarOpen}"
               Classes="sidebar">
-        <Grid RowDefinitions="Auto,*,Auto,Auto">
+        <Grid RowDefinitions="Auto,*,Auto">
           <Border Grid.Row="0" Classes="sidebar-header">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <TextBlock Grid.Column="0"
                          Text="agents"
                          FontSize="11"
                          FontWeight="SemiBold"
-                         Foreground="{StaticResource TextMuted}"
+                         Foreground="{StaticResource TextDim}"
                          VerticalAlignment="Center" />
-              <Button Grid.Column="1"
-                      Classes="sidebar-toggle-btn"
-                      Command="{Binding ToggleSidebarCommand}"
-                      ToolTip.Tip="hide sidebar">
-                <TextBlock Text="&#171;" FontSize="13" />
-              </Button>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <Button Classes="sidebar-icon-btn"
+                        Click="SidebarNewAgent_Click"
+                        ToolTip.Tip="new chat (ctrl+n)">
+                  <TextBlock Text="+" FontSize="13.5" FontWeight="SemiBold" />
+                </Button>
+                <Button Classes="sidebar-icon-btn"
+                        Command="{Binding ToggleSidebarCommand}"
+                        ToolTip.Tip="hide sidebar">
+                  <TextBlock Text="&#171;" FontSize="13" />
+                </Button>
+              </StackPanel>
             </Grid>
           </Border>
           <ScrollViewer x:Name="SidebarScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -1056,6 +1051,8 @@
                                   VerticalAlignment="Center">
                             <Button.Flyout>
                               <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuItem Header="New chat in group" Click="GroupMenuNewAgent_Click" />
+                                <Separator />
                                 <MenuItem Header="Rename group" Click="GroupMenuRename_Click" />
                                 <Separator />
                                 <MenuItem Header="Delete group" Classes="danger" Click="GroupMenuDelete_Click" />
@@ -1080,87 +1077,71 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <Button Classes="flat-action"
+            <Button Classes="btn-subtle compact"
                     Margin="12,0,12,0"
                     HorizontalAlignment="Left"
-                    Click="NewGroupButton_Click">
-              <TextBlock Text="+ new group"
-                         FontSize="11.5"
-                         Foreground="{StaticResource TextMuted}" />
-            </Button>
+                    Content="+ new group"
+                    Click="NewGroupButton_Click" />
           </StackPanel>
           </ScrollViewer>
           <Border Grid.Row="2"
-                  Classes="sidebar-host-bar">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <TextBlock Text="&#9679;"
-                           FontSize="8.5"
-                           Foreground="{StaticResource RemoteOnText}"
-                           IsVisible="{Binding IsHostConnected}"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="&#9679;"
-                           FontSize="8.5"
-                           Foreground="{StaticResource TextMuted}"
-                           IsVisible="{Binding !IsHostConnected}"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="{Binding HostStatusText}"
-                           FontSize="11"
-                           Foreground="{StaticResource TextDim}"
-                           TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center" />
-              </StackPanel>
-              <Button Grid.Column="1"
-                      Classes="danger-action"
-                      Command="{Binding ShutdownHostAndQuitCommand}"
-                      ToolTip.Tip="stop background host, end all running agents, and quit">
-                <TextBlock Text="stop host" FontSize="11" Foreground="{StaticResource AccentNeedsYou}" />
+                  Classes="sidebar-bottom-dock">
+            <StackPanel Spacing="6">
+              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="4">
+                <Button Grid.Column="0"
+                        Classes="sidebar-nav-btn"
+                        Click="SidebarSessions_Click"
+                        ToolTip.Tip="{Binding SidebarSessionsShortcut, StringFormat='all sessions ({0})'}">
+                  <TextBlock Text="sessions" />
+                </Button>
+                <Button Grid.Column="1"
+                        Classes="sidebar-nav-btn"
+                        Click="SidebarShortcuts_Click"
+                        ToolTip.Tip="keyboard shortcuts">
+                  <TextBlock Text="keys" />
+                </Button>
+                <Button Grid.Column="2"
+                        Classes="sidebar-nav-btn"
+                        Click="SidebarSettings_Click"
+                        ToolTip.Tip="{Binding SidebarSettingsShortcut, StringFormat='settings ({0})'}">
+                  <TextBlock Text="settings" />
+                </Button>
+              </Grid>
+              <Button Classes="sidebar-host-pill"
+                      ToolTip.Tip="background host status">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="&#9679;"
+                               FontSize="8"
+                               Foreground="{StaticResource RemoteOnText}"
+                               IsVisible="{Binding IsHostConnected}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="&#9679;"
+                               FontSize="8"
+                               Foreground="{StaticResource TextMuted}"
+                               IsVisible="{Binding !IsHostConnected}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding HostStatusText}"
+                               FontSize="11"
+                               Foreground="{StaticResource TextMuted}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="1"
+                             Text="&#8943;"
+                             FontSize="11"
+                             Foreground="{StaticResource TextMuted}"
+                             VerticalAlignment="Center" />
+                </Grid>
+                <Button.Flyout>
+                  <MenuFlyout Placement="TopEdgeAlignedRight">
+                    <MenuItem Header="Stop background host &amp; quit"
+                              Classes="danger"
+                              Command="{Binding ShutdownHostAndQuitCommand}" />
+                  </MenuFlyout>
+                </Button.Flyout>
               </Button>
-            </Grid>
-          </Border>
-          <Border Grid.Row="3"
-                  Classes="sidebar-footer-bar">
-            <Grid ColumnDefinitions="*,Auto,*,Auto,*">
-              <Border Grid.Column="0"
-                      Classes="sidebar-footer-cell"
-                      PointerPressed="SidebarSessions_PointerPressed">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Grid.Column="0"
-                             Text="sessions"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource TextDim}" />
-                  <TextBlock Grid.Column="1"
-                             Text="{Binding SidebarSessionsShortcut}"
-                             FontSize="11"
-                             Foreground="{StaticResource TextMuted}" />
-                </Grid>
-              </Border>
-              <Border Grid.Column="1" Classes="sidebar-footer-sep" />
-              <Border Grid.Column="2"
-                      Classes="sidebar-footer-cell"
-                      PointerPressed="SidebarShortcuts_PointerPressed"
-                      ToolTip.Tip="view all keyboard shortcuts">
-                <TextBlock Text="keys"
-                           FontSize="{StaticResource FontSizeSm}"
-                           Foreground="{StaticResource TextDim}"
-                           HorizontalAlignment="Center" />
-              </Border>
-              <Border Grid.Column="3" Classes="sidebar-footer-sep" />
-              <Border Grid.Column="4"
-                      Classes="sidebar-footer-cell"
-                      PointerPressed="SidebarSettings_PointerPressed">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Grid.Column="0"
-                             Text="settings"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource TextDim}" />
-                  <TextBlock Grid.Column="1"
-                             Text="{Binding SidebarSettingsShortcut}"
-                             FontSize="11"
-                             Foreground="{StaticResource TextMuted}" />
-                </Grid>
-              </Border>
-            </Grid>
+            </StackPanel>
           </Border>
         </Grid>
       </Border>
@@ -1282,51 +1263,41 @@
                              VerticalAlignment="Center"
                              MaxWidth="300"
                              TextTrimming="CharacterEllipsis" />
-                  <Button x:Name="RemoteControlButton"
-                          Classes="remote-btn"
-                          Classes.connected="{Binding IsRemoteControlConnected}"
-                          IsVisible="{Binding !IsBedrock}"
-                          Click="RemoteControlButton_Click"
-                          ToolTip.Tip="{Binding RemoteControlTooltip}">
-                    <TextBlock Text="{Binding RemoteControlButtonLabel}" />
-                  </Button>
-                  <Button Classes="flat-action"
-                          Click="OpenPermissions_Click"
-                          ToolTip.Tip="manage allowed, blocked, and conflicting permissions">
-                    <StackPanel>
-                      <TextBlock Text="{Binding PermissionsButtonLabel}"
+                  <Button x:Name="ChatToolsButton"
+                          Classes="header-tools-btn"
+                          Classes.has-alert="{Binding HasBlockedPermissions}"
+                          ToolTip.Tip="terminal, notes, prompt, permissions, remote control">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <TextBlock Text="&#9679;"
+                                 FontSize="7.5"
+                                 Foreground="{StaticResource RemoteOnText}"
+                                 IsVisible="{Binding IsRemoteControlConnected}"
+                                 VerticalAlignment="Center" />
+                      <TextBlock Text="&#9679;"
+                                 FontSize="7.5"
+                                 Foreground="{StaticResource AccentNeedsYou}"
                                  IsVisible="{Binding HasBlockedPermissions}"
+                                 VerticalAlignment="Center" />
+                      <TextBlock Text="tools"
                                  FontSize="11.5"
-                                 FontWeight="Medium"
-                                 Foreground="{StaticResource AccentNeedsYou}" />
-                      <TextBlock Text="{Binding PermissionsButtonLabel}"
-                                 IsVisible="{Binding !HasBlockedPermissions}"
-                                 FontSize="11.5"
-                                 Foreground="{StaticResource TextDim}" />
+                                 VerticalAlignment="Center" />
+                      <TextBlock Text="&#9662;"
+                                 FontSize="10"
+                                 Foreground="{StaticResource TextMuted}"
+                                 VerticalAlignment="Center" />
                     </StackPanel>
-                  </Button>
-                  <Button Classes="flat-action"
-                          Click="OpenPromptInspector_Click"
-                          ToolTip.Tip="view what claude reads in its prompt and memory">
-                    <TextBlock Text="prompt"
-                               FontSize="11.5"
-                               Foreground="{StaticResource TextDim}" />
-                  </Button>
-                  <Button Classes="flat-action"
-                          Classes.active="{Binding IsNotesOpen}"
-                          Click="ToggleNotes_Click"
-                          ToolTip.Tip="session notes">
-                    <TextBlock Text="{Binding NotesButtonLabel}"
-                               FontSize="11.5"
-                               Foreground="{StaticResource TextDim}" />
-                  </Button>
-                  <Button Classes="flat-action"
-                          Classes.active="{Binding IsTerminalOpen}"
-                          Click="ToggleTerminal_Click"
-                          ToolTip.Tip="toggle built-in terminal (ctrl+`)">
-                    <TextBlock Text="{Binding TerminalButtonLabel}"
-                               FontSize="11.5"
-                               Foreground="{StaticResource TextDim}" />
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="{Binding TerminalButtonLabel}" Click="ToggleTerminal_Click" />
+                        <MenuItem Header="{Binding NotesButtonLabel}" Click="ToggleNotes_Click" />
+                        <MenuItem Header="prompt &amp; memory" Click="OpenPromptInspector_Click" />
+                        <MenuItem Header="{Binding PermissionsButtonLabel}" Click="OpenPermissions_Click" />
+                        <Separator IsVisible="{Binding !IsBedrock}" />
+                        <MenuItem Header="{Binding RemoteControlButtonLabel}"
+                                  IsVisible="{Binding !IsBedrock}"
+                                  Click="RemoteControlButton_Click" />
+                      </MenuFlyout>
+                    </Button.Flyout>
                   </Button>
                 </StackPanel>
               </Grid>
@@ -1855,7 +1826,7 @@
                            Margin="4,-4,0,0" />
               </StackPanel>
 
-              <Grid IsVisible="{Binding IsViewingParentAgent}">
+              <Border Classes="status-bar-strip" IsVisible="{Binding IsViewingParentAgent}">
                 <Grid DataContext="{Binding SelectedAgent}"
                       ColumnDefinitions="*,Auto"
                       ToolTip.Tip="{Binding ContextTooltip}">
@@ -1957,9 +1928,9 @@
                     </StackPanel>
                   </StackPanel>
                 </Grid>
-              </Grid>
+              </Border>
 
-              <Grid IsVisible="{Binding IsViewingSubagent}">
+              <Border Classes="status-bar-strip" IsVisible="{Binding IsViewingSubagent}">
                 <Grid DataContext="{Binding SelectedSubagent}"
                       x:DataType="vm:SubagentViewModel"
                       ColumnDefinitions="*,Auto"
@@ -2018,7 +1989,7 @@
                     </Button>
                   </StackPanel>
                 </Grid>
-              </Grid>
+              </Border>
             </StackPanel>
           </Grid>
             </Grid>
@@ -2048,52 +2019,58 @@
                               Margin="0,0,8,0">
                     <TextBlock Text="terminal"
                                FontSize="11.5"
-                               FontWeight="Medium"
-                               Foreground="{StaticResource TextPrimary}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TermTextPrimary}"
                                VerticalAlignment="Center" />
-                    <Border Classes="tag-pill-accent"
+                    <Border Classes="term-pill-running"
                             IsVisible="{Binding IsRunning}"
                             VerticalAlignment="Center">
-                      <TextBlock Text="{Binding StatusText}"
-                                 FontSize="10"
-                                 Foreground="{StaticResource AccentNeedsYou}" />
+                      <StackPanel Orientation="Horizontal" Spacing="5">
+                        <TextBlock Text="&#9679;"
+                                   FontSize="7"
+                                   Foreground="{StaticResource TermAccentGreen}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding StatusText}"
+                                   FontSize="10"
+                                   Foreground="{StaticResource TermAccentGreen}" />
+                      </StackPanel>
                     </Border>
-                    <Border Classes="tag-pill"
+                    <Border Classes="term-pill"
                             IsVisible="{Binding !IsRunning}"
                             VerticalAlignment="Center">
                       <TextBlock Text="{Binding StatusText}"
                                  FontSize="10"
-                                 Foreground="{StaticResource TextDim}" />
+                                 Foreground="{StaticResource TermTextDim}" />
                     </Border>
                     <TextBlock Text="{Binding DisplayDirectory}"
                                FontSize="11"
-                               Foreground="{StaticResource TextMuted}"
+                               Foreground="{StaticResource TermTextMuted}"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
                   </StackPanel>
 
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <Button Classes="flat-action"
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button Classes="term-action"
                             Click="RestartTerminal_Click"
                             ToolTip.Tip="restart shell session">
-                      <TextBlock Text="restart" FontSize="11" Foreground="{StaticResource TextDim}" />
+                      <TextBlock Text="restart" />
                     </Button>
-                    <Button Classes="flat-action"
+                    <Button Classes="term-action"
                             DataContext="{Binding Terminal}"
                             x:DataType="vm:BuiltInTerminalViewModel"
                             Command="{Binding ClearCommand}"
                             ToolTip.Tip="clear terminal screen">
-                      <TextBlock Text="clear" FontSize="11" Foreground="{StaticResource TextDim}" />
+                      <TextBlock Text="clear" />
                     </Button>
-                    <Button Classes="flat-action"
+                    <Button Classes="term-action"
                             Click="OpenExternalFromTerminal_Click"
                             ToolTip.Tip="open agent in external terminal (ctrl+t)">
-                      <TextBlock Text="external" FontSize="11" Foreground="{StaticResource TextDim}" />
+                      <TextBlock Text="external" />
                     </Button>
-                    <Button Classes="flat-action"
+                    <Button Classes="term-action"
                             Command="{Binding ToggleTerminalCommand}"
                             ToolTip.Tip="hide terminal (ctrl+`)">
-                      <TextBlock Text="&#215;" FontSize="12" Foreground="{StaticResource TextMuted}" />
+                      <TextBlock Text="&#215;" FontSize="12.5" />
                     </Button>
                   </StackPanel>
                 </Grid>
@@ -2154,15 +2131,13 @@
                       Command="{Binding SessionsManager.SetFilterCommand}"
                       CommandParameter="Archived"
                       Content="archived" />
-              <Button Classes="flat-action"
+              <Button Classes="btn-secondary compact"
                       Margin="8,0,0,0"
-                      Click="RefreshSessions_Click">
-                <TextBlock Text="[r] refresh" Foreground="{StaticResource TextDim}" />
-              </Button>
-              <Button Classes="flat-action"
-                      Command="{Binding CloseSessionsManagerCommand}">
-                <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
-              </Button>
+                      Content="[r] refresh"
+                      Click="RefreshSessions_Click" />
+              <Button Classes="btn-secondary compact"
+                      Content="[esc] close"
+                      Command="{Binding CloseSessionsManagerCommand}" />
             </StackPanel>
           </Grid>
         </Border>
@@ -2193,16 +2168,12 @@
                     </Button>
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Button Classes="flat-action"
-                            Command="{Binding SessionsManager.ToggleArchiveSelectedCommand}">
-                      <TextBlock Text="{Binding SessionsManager.ArchiveActionLabel}"
-                                 Foreground="{StaticResource TextDim}" />
-                    </Button>
-                    <Button Classes="danger-action"
-                            Command="{Binding SessionsManager.RequestDeleteSelectedCommand}">
-                      <TextBlock Text="{Binding SessionsManager.DeleteActionLabel}"
-                                 Foreground="{StaticResource AccentNeedsYou}" />
-                    </Button>
+                    <Button Classes="btn-secondary compact"
+                            Content="{Binding SessionsManager.ArchiveActionLabel}"
+                            Command="{Binding SessionsManager.ToggleArchiveSelectedCommand}" />
+                    <Button Classes="btn-danger compact"
+                            Content="{Binding SessionsManager.DeleteActionLabel}"
+                            Command="{Binding SessionsManager.RequestDeleteSelectedCommand}" />
                   </StackPanel>
                 </Grid>
 
@@ -2216,14 +2187,12 @@
                              TextWrapping="Wrap"
                              Margin="0,0,12,0" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Button Classes="danger-action"
-                            Command="{Binding SessionsManager.ConfirmDeleteSelectedCommand}">
-                      <TextBlock Text="[y] delete" Foreground="{StaticResource AccentNeedsYou}" />
-                    </Button>
-                    <Button Classes="flat-action"
-                            Command="{Binding SessionsManager.CancelDeleteCommand}">
-                      <TextBlock Text="[n] cancel" Foreground="{StaticResource TextDim}" />
-                    </Button>
+                    <Button Classes="btn-danger compact"
+                            Content="[y] delete"
+                            Command="{Binding SessionsManager.ConfirmDeleteSelectedCommand}" />
+                    <Button Classes="btn-secondary compact"
+                            Content="[n] cancel"
+                            Command="{Binding SessionsManager.CancelDeleteCommand}" />
                   </StackPanel>
                 </Grid>
               </Grid>
@@ -2360,10 +2329,9 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                      <Button Classes="flat-action"
-                              Command="{Binding SessionsManager.SaveSelectedDetailsCommand}">
-                        <TextBlock Text="save details" Foreground="{StaticResource TextPrimary}" />
-                      </Button>
+                      <Button Classes="btn-primary compact"
+                              Content="save details"
+                              Command="{Binding SessionsManager.SaveSelectedDetailsCommand}" />
                       <TextBlock Text="{Binding SessionsManager.StatusMessage}"
                                  IsVisible="{Binding SessionsManager.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
                                  FontSize="11.5"
@@ -2381,14 +2349,12 @@
                                    Foreground="{StaticResource TextPrimary}"
                                    TextWrapping="Wrap" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                          <Button Classes="danger-action"
-                                  Command="{Binding SessionsManager.ConfirmDeleteSelectedCommand}">
-                            <TextBlock Text="[y] delete" Foreground="{StaticResource AccentNeedsYou}" />
-                          </Button>
-                          <Button Classes="flat-action"
-                                  Command="{Binding SessionsManager.CancelDeleteCommand}">
-                            <TextBlock Text="[n] cancel" Foreground="{StaticResource TextDim}" />
-                          </Button>
+                          <Button Classes="btn-danger compact"
+                                  Content="[y] delete"
+                                  Command="{Binding SessionsManager.ConfirmDeleteSelectedCommand}" />
+                          <Button Classes="btn-secondary compact"
+                                  Content="[n] cancel"
+                                  Command="{Binding SessionsManager.CancelDeleteCommand}" />
                         </StackPanel>
                       </StackPanel>
                     </Border>
@@ -2396,19 +2362,16 @@
                 </ScrollViewer>
 
                 <StackPanel Grid.Row="1" Spacing="8" Margin="0,14,0,0">
-                  <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Button Classes="flat-action"
-                            Command="{Binding SessionsManager.OpenSelectedCommand}">
-                      <TextBlock Text="[enter] open" Foreground="{StaticResource TextPrimary}" />
-                    </Button>
-                    <Button Classes="flat-action"
-                            Command="{Binding SessionsManager.ToggleArchiveSelectedCommand}">
-                      <TextBlock Text="{Binding SessionsManager.ArchiveActionLabel}" Foreground="{StaticResource TextDim}" />
-                    </Button>
-                    <Button Classes="danger-action"
-                            Command="{Binding SessionsManager.RequestDeleteSelectedCommand}">
-                      <TextBlock Text="{Binding SessionsManager.DeleteActionLabel}" Foreground="{StaticResource AccentNeedsYou}" />
-                    </Button>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="btn-primary compact"
+                            Content="[enter] open"
+                            Command="{Binding SessionsManager.OpenSelectedCommand}" />
+                    <Button Classes="btn-secondary compact"
+                            Content="{Binding SessionsManager.ArchiveActionLabel}"
+                            Command="{Binding SessionsManager.ToggleArchiveSelectedCommand}" />
+                    <Button Classes="btn-danger compact"
+                            Content="{Binding SessionsManager.DeleteActionLabel}"
+                            Command="{Binding SessionsManager.RequestDeleteSelectedCommand}" />
                   </StackPanel>
                   <TextBlock Text="up/down navigate · space select · ctrl+a all · del delete · / search · e edit"
                              FontSize="11"
@@ -2434,7 +2397,7 @@
         <StackPanel Spacing="14">
           <TextBlock Text="new agent"
                      FontSize="{StaticResource FontSizeMd}"
-                     FontWeight="Medium"
+                     FontWeight="SemiBold"
                      Foreground="{StaticResource TextPrimary}" />
 
           <StackPanel Spacing="6">
@@ -2446,22 +2409,29 @@
                        FontSize="{StaticResource FontSizeBase}"
                        Padding="10,8" />
               <Button Grid.Column="1"
-                      Classes="flat-action"
+                      Classes="btn-secondary"
                       Margin="8,0,0,0"
-                      Click="BrowseFolder_Click">
-                <TextBlock Text="browse" Foreground="{StaticResource TextDim}" />
-              </Button>
+                      Content="browse"
+                      Click="BrowseFolder_Click" />
             </Grid>
           </StackPanel>
 
-          <StackPanel Spacing="6">
-            <TextBlock Text="task name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
-            <TextBox x:Name="NewAgentNameInput"
-                     Text="{Binding NewAgentName, Mode=TwoWay}"
-                     PlaceholderText="optional short name"
-                     FontSize="{StaticResource FontSizeBase}"
-                     Padding="10,8" />
-          </StackPanel>
+          <Grid ColumnDefinitions="*,180" ColumnSpacing="10">
+            <StackPanel Grid.Column="0" Spacing="6">
+              <TextBlock Text="task name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+              <TextBox x:Name="NewAgentNameInput"
+                       Text="{Binding NewAgentName, Mode=TwoWay}"
+                       PlaceholderText="optional short name"
+                       FontSize="{StaticResource FontSizeBase}"
+                       Padding="10,8" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Text="add to group" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+              <ComboBox ItemsSource="{Binding NewAgentGroupOptions}"
+                        SelectedItem="{Binding NewAgentSelectedGroup, Mode=TwoWay}"
+                        HorizontalAlignment="Stretch" />
+            </StackPanel>
+          </Grid>
 
           <StackPanel Spacing="6">
             <TextBlock Text="description" FontSize="11.5" Foreground="{StaticResource TextDim}" />
@@ -2472,31 +2442,27 @@
                      Padding="10,8" />
           </StackPanel>
 
-          <StackPanel Spacing="8">
-            <TextBlock Text="provider" FontSize="11.5" Foreground="{StaticResource TextDim}" />
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <Button Classes="filter-tab"
-                      Classes.active="{Binding IsNewAgentStandard}"
-                      Command="{Binding SetNewAgentBedrockCommand}"
-                      CommandParameter="false"
-                      Content="claude" />
-              <Button Classes="filter-tab"
-                      Classes.active="{Binding NewAgentUseBedrock}"
-                      Command="{Binding SetNewAgentBedrockCommand}"
-                      CommandParameter="true"
-                      Content="bedrock" />
-            </StackPanel>
-            <StackPanel Spacing="4" IsVisible="{Binding NewAgentUseBedrock}">
-              <TextBlock Text="bedrock session env vars" FontSize="11" Foreground="{StaticResource TextMuted}" />
-              <TextBox x:Name="NewAgentBedrockEnvInput"
-                       Text="{Binding NewAgentBedrockEnvText, Mode=TwoWay}"
-                       PlaceholderText="CLAUDE_CODE_USE_BEDROCK=1&#10;AWS_REGION=us-east-1"
-                       FontSize="{StaticResource FontSizeSm}"
-                       Padding="10,8"
-                       AcceptsReturn="True"
-                       TextWrapping="NoWrap"
-                       Height="76" />
-            </StackPanel>
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="environment variables (optional)"
+                         FontSize="11.5"
+                         Foreground="{StaticResource TextDim}"
+                         VerticalAlignment="Center" />
+              <Button Grid.Column="1"
+                      Classes="btn-subtle compact"
+                      Content="+ bedrock env"
+                      Command="{Binding AddNewAgentBedrockEnvCommand}"
+                      ToolTip.Tip="fill CLAUDE_CODE_USE_BEDROCK=1 and AWS_REGION defaults" />
+            </Grid>
+            <TextBox x:Name="NewAgentEnvInput"
+                     Text="{Binding NewAgentEnvText, Mode=TwoWay}"
+                     PlaceholderText="KEY=VALUE (one per line)"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Padding="10,8"
+                     AcceptsReturn="True"
+                     TextWrapping="NoWrap"
+                     Height="78" />
           </StackPanel>
 
           <StackPanel Spacing="6">
@@ -2516,15 +2482,13 @@
                      FontSize="{StaticResource FontSizeSm}"
                      Foreground="{StaticResource AccentNeedsYou}" />
 
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="flat-action"
-                    Command="{Binding CreateAgentCommand}">
-              <TextBlock Text="create" Foreground="{StaticResource TextPrimary}" />
-            </Button>
-            <Button Classes="flat-action"
-                    Command="{Binding CloseNewAgentCommand}">
-              <TextBlock Text="cancel" Foreground="{StaticResource TextDim}" />
-            </Button>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="btn-primary"
+                    Content="create"
+                    Command="{Binding CreateAgentCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="cancel"
+                    Command="{Binding CloseNewAgentCommand}" />
           </StackPanel>
 
           <TextBlock Text="enter to start · esc to cancel"
@@ -2612,7 +2576,18 @@
           </StackPanel>
 
           <StackPanel Spacing="6">
-            <TextBlock Text="environment variables (overrides global)" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="environment variables (overrides global)"
+                         FontSize="11.5"
+                         Foreground="{StaticResource TextDim}"
+                         VerticalAlignment="Center" />
+              <Button Grid.Column="1"
+                      Classes="btn-subtle compact"
+                      Content="+ bedrock env"
+                      Command="{Binding AddEditAgentBedrockEnvCommand}"
+                      ToolTip.Tip="fill CLAUDE_CODE_USE_BEDROCK=1 and AWS_REGION defaults" />
+            </Grid>
             <TextBox x:Name="EditAgentEnvInput"
                      Text="{Binding EditAgentEnvText, Mode=TwoWay}"
                      PlaceholderText="KEY=VALUE (one per line)"
@@ -2623,20 +2598,17 @@
                      Height="104" />
           </StackPanel>
 
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="flat-action"
-                    Command="{Binding SaveEditAgentCommand}">
-              <TextBlock Text="save" Foreground="{StaticResource TextPrimary}" />
-            </Button>
-            <Button Classes="flat-action"
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="btn-primary"
+                    Content="save"
+                    Command="{Binding SaveEditAgentCommand}" />
+            <Button Classes="btn-warning"
+                    Content="save &amp; restart"
                     IsVisible="{Binding EditAgentIsRunning}"
-                    Command="{Binding SaveAndRestartEditAgentCommand}">
-              <TextBlock Text="save &amp; restart" Foreground="{StaticResource AccentNeedsYou}" />
-            </Button>
-            <Button Classes="flat-action"
-                    Command="{Binding CloseEditAgentCommand}">
-              <TextBlock Text="cancel" Foreground="{StaticResource TextDim}" />
-            </Button>
+                    Command="{Binding SaveAndRestartEditAgentCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="cancel"
+                    Command="{Binding CloseEditAgentCommand}" />
           </StackPanel>
 
           <TextBlock Text="enter to save · esc to cancel"
@@ -2867,11 +2839,10 @@
                            VerticalAlignment="Center" />
               </StackPanel>
               <Button Grid.Column="1"
-                      Classes="danger-action"
+                      Classes="btn-danger compact"
+                      Content="stop host &amp; quit"
                       Command="{Binding ShutdownHostAndQuitCommand}"
-                      ToolTip.Tip="stop background host, end all running agents, and quit">
-                <TextBlock Text="stop host &amp; quit" FontSize="{StaticResource FontSizeSm}" Foreground="{StaticResource AccentNeedsYou}" />
-              </Button>
+                      ToolTip.Tip="stop background host, end all running agents, and quit" />
             </Grid>
             <TextBlock Text="keeps agents running across window closes and app updates · stop host ends all live sessions and exits"
                        FontSize="11"
@@ -2879,15 +2850,13 @@
                        TextWrapping="Wrap" />
           </StackPanel>
 
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="flat-action"
-                    Command="{Binding SaveSettingsCommand}">
-              <TextBlock Text="[ctrl+s] save" Foreground="{StaticResource TextPrimary}" />
-            </Button>
-            <Button Classes="flat-action"
-                    Command="{Binding CloseSettingsCommand}">
-              <TextBlock Text="[esc] cancel" Foreground="{StaticResource TextDim}" />
-            </Button>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="btn-primary"
+                    Content="[ctrl+s] save"
+                    Command="{Binding SaveSettingsCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="[esc] cancel"
+                    Command="{Binding CloseSettingsCommand}" />
           </StackPanel>
         </StackPanel>
         </ScrollViewer>
@@ -2898,6 +2867,8 @@
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
       <Border Classes="modal-card"
+              Background="{StaticResource TermBg}"
+              BorderBrush="{StaticResource TermBorder}"
               Margin="18,16"
               HorizontalAlignment="Stretch"
               VerticalAlignment="Stretch"
@@ -2922,33 +2893,33 @@
                                 Classes.active="{Binding IsSelected}"
                                 Classes.done="{Binding !IsRunning}"
                                 Click="ShellTab_Click">
-                          <StackPanel Orientation="Horizontal" Spacing="6">
+                          <StackPanel Orientation="Horizontal" Spacing="7">
                             <TextBlock Text="{Binding StatusSymbol}"
-                                       FontSize="11"
-                                       Foreground="{StaticResource AccentNeedsYou}"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TermAccentGreen}"
                                        IsVisible="{Binding IsRunning}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text="{Binding StatusSymbol}"
                                        FontSize="10.5"
-                                       Foreground="{StaticResource TextMuted}"
+                                       Foreground="{StaticResource TermTextMuted}"
                                        IsVisible="{Binding !IsRunning}"
                                        VerticalAlignment="Center" />
-                            <Border Classes="tag-pill" IsVisible="{Binding IsRunning}" VerticalAlignment="Center">
-                              <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Foreground="{StaticResource TextDim}" />
+                            <Border Classes="term-pill" IsVisible="{Binding IsRunning}" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding KindLabel}" FontSize="10" Foreground="{StaticResource TermTextDim}" />
                             </Border>
                             <TextBlock Text="{Binding TabTitle}"
                                        IsVisible="{Binding IsRunning}"
                                        FontSize="{StaticResource FontSizeSm}"
-                                       Foreground="{StaticResource TextPrimary}"
+                                       Foreground="{StaticResource TermTextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text="{Binding TabTitle}"
                                        IsVisible="{Binding !IsRunning}"
                                        FontSize="11"
-                                       Foreground="{StaticResource TextMuted}"
+                                       Foreground="{StaticResource TermTextDim}"
                                        VerticalAlignment="Center" />
                           </StackPanel>
                         </Button>
-                        <Button Classes="row-delete-btn"
+                        <Button Classes="term-row-delete-btn"
                                 Content="&#215;"
                                 IsVisible="{Binding !IsRunning}"
                                 ToolTip.Tip="delete finished shell"
@@ -2960,30 +2931,30 @@
                 </ItemsControl>
               </ScrollViewer>
 
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Classes="danger-action"
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="term-danger-action"
                         DataContext="{Binding SelectedShellTask}"
                         IsVisible="{Binding IsRunning}"
                         Command="{Binding StopCommand}">
-                  <TextBlock Text="stop" Foreground="{StaticResource AccentNeedsYou}" />
+                  <TextBlock Text="stop" />
                 </Button>
-                <Button Classes="flat-action"
+                <Button Classes="term-action"
                         IsVisible="{Binding ShellsModalAgent.HasCompletedBackgroundTasks, FallbackValue=False, TargetNullValue=False}"
                         Command="{Binding ToggleShellsModalCompletedCommand}">
-                  <TextBlock Text="{Binding ShellsModalAgent.ToggleCompletedTasksLabel}" Foreground="{StaticResource TextDim}" />
+                  <TextBlock Text="{Binding ShellsModalAgent.ToggleCompletedTasksLabel}" />
                 </Button>
-                <Button Classes="flat-action"
+                <Button Classes="term-action"
                         IsVisible="{Binding ShellsModalAgent.HasCompletedBackgroundTasks, FallbackValue=False, TargetNullValue=False}"
                         Click="ClearCompletedShellsModal_Click">
-                  <TextBlock Text="clear done" Foreground="{StaticResource TextDim}" />
+                  <TextBlock Text="clear done" />
                 </Button>
-                <Button Classes="flat-action"
+                <Button Classes="term-action"
                         Command="{Binding RefreshSelectedShellOutputCommand}">
-                  <TextBlock Text="[r] refresh" Foreground="{StaticResource TextDim}" />
+                  <TextBlock Text="[r] refresh" />
                 </Button>
-                <Button Classes="flat-action"
+                <Button Classes="term-action"
                         Command="{Binding CloseShellsModalCommand}">
-                  <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
+                  <TextBlock Text="[esc] close" />
                 </Button>
               </StackPanel>
             </Grid>
@@ -3000,25 +2971,25 @@
                   <SelectableTextBlock Grid.Column="0"
                                        Text="{Binding PromptLine}"
                                        FontSize="12.5"
-                                       FontWeight="Medium"
-                                       Foreground="{StaticResource TextPrimary}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TermAccentBlue}"
                                        TextWrapping="Wrap"
                                        Margin="0,0,16,0" />
                   <TextBlock Grid.Column="1"
                              Text="{Binding TerminalHeaderLine}"
-                             FontSize="11.5"
-                             Foreground="{StaticResource TextMuted}"
+                             FontSize="11"
+                             Foreground="{StaticResource TermTextMuted}"
                              VerticalAlignment="Top" />
                 </Grid>
 
                 <TextBlock Text="waiting for output..."
                            IsVisible="{Binding !HasOutputPreview}"
                            FontSize="12.5"
-                           Foreground="{StaticResource TextMuted}" />
+                           Foreground="{StaticResource TermTextMuted}" />
                 <SelectableTextBlock Text="{Binding OutputPreview}"
                                      IsVisible="{Binding HasOutputPreview}"
                                      FontSize="12.5"
-                                     Foreground="{StaticResource TextCode}"
+                                     Foreground="{StaticResource TermTextCode}"
                                      LineHeight="19"
                                      TextWrapping="Wrap" />
               </StackPanel>
@@ -3037,28 +3008,26 @@
               VerticalAlignment="Stretch"
               PointerPressed="ModalCard_PointerPressed">
         <Grid RowDefinitions="Auto,*">
-          <Border Grid.Row="0" Classes="shell-tabs-header">
+          <Border Grid.Row="0" Classes="modal-header">
             <Grid ColumnDefinitions="*,Auto">
               <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
                 <TextBlock Text="{Binding PromptModalTitle}"
                            FontSize="{StaticResource FontSizeMd}"
-                           FontWeight="Medium"
+                           FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimary}"
                            TextTrimming="CharacterEllipsis" />
                 <TextBlock Text="{Binding PromptModalSummary}"
                            FontSize="11.5"
-                           Foreground="{StaticResource TextMuted}" />
+                           Foreground="{StaticResource TextDim}" />
               </StackPanel>
 
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Classes="flat-action"
-                        Command="{Binding RefreshPromptInspectorCommand}">
-                  <TextBlock Text="[r] refresh" Foreground="{StaticResource TextDim}" />
-                </Button>
-                <Button Classes="flat-action"
-                        Command="{Binding ClosePromptModalCommand}">
-                  <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
-                </Button>
+                <Button Classes="btn-secondary compact"
+                        Content="[r] refresh"
+                        Command="{Binding RefreshPromptInspectorCommand}" />
+                <Button Classes="btn-secondary compact"
+                        Content="[esc] close"
+                        Command="{Binding ClosePromptModalCommand}" />
               </StackPanel>
             </Grid>
           </Border>
@@ -3191,28 +3160,26 @@
               VerticalAlignment="Stretch"
               PointerPressed="ModalCard_PointerPressed">
         <Grid RowDefinitions="Auto,*">
-          <Border Grid.Row="0" Classes="shell-tabs-header">
+          <Border Grid.Row="0" Classes="modal-header">
             <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8">
               <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
                 <TextBlock Text="{Binding RawJsonModalTitle}"
                            FontSize="{StaticResource FontSizeMd}"
-                           FontWeight="Medium"
+                           FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimary}"
                            TextTrimming="CharacterEllipsis" />
                 <TextBlock Text="{Binding RawJsonModalSummary}"
                            FontSize="11.5"
-                           Foreground="{StaticResource TextMuted}" />
+                           Foreground="{StaticResource TextDim}" />
               </StackPanel>
 
               <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Classes="flat-action"
-                        Command="{Binding ToggleRawJsonFormatCommand}">
-                  <TextBlock Text="{Binding RawJsonFormatToggleLabel}" Foreground="{StaticResource TextDim}" />
-                </Button>
-                <Button Classes="flat-action"
-                        Command="{Binding CloseRawJsonModalCommand}">
-                  <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
-                </Button>
+                <Button Classes="btn-secondary compact"
+                        Content="{Binding RawJsonFormatToggleLabel}"
+                        Command="{Binding ToggleRawJsonFormatCommand}" />
+                <Button Classes="btn-secondary compact"
+                        Content="[esc] close"
+                        Command="{Binding CloseRawJsonModalCommand}" />
               </StackPanel>
 
               <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="10">
@@ -3401,29 +3368,27 @@
               VerticalAlignment="Stretch"
               PointerPressed="ModalCard_PointerPressed">
         <Grid RowDefinitions="Auto,*">
-          <Border Grid.Row="0" Classes="shell-tabs-header">
+          <Border Grid.Row="0" Classes="modal-header">
             <StackPanel Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
                   <TextBlock Text="keyboard shortcuts"
                              FontSize="{StaticResource FontSizeMd}"
-                             FontWeight="Medium"
+                             FontWeight="SemiBold"
                              Foreground="{StaticResource TextPrimary}" />
                   <TextBlock Text="{Binding ShortcutsConfigPath, StringFormat='customize keybindings in {0}'}"
                              FontSize="11"
-                             Foreground="{StaticResource TextMuted}"
+                             Foreground="{StaticResource TextDim}"
                              TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Button Classes="flat-action"
+                  <Button Classes="btn-secondary compact"
+                          Content="reset defaults"
                           IsVisible="{Binding HasAnyCustomShortcuts}"
-                          Command="{Binding ResetAllShortcutsCommand}">
-                    <TextBlock Text="reset defaults" Foreground="{StaticResource TextDim}" />
-                  </Button>
-                  <Button Classes="flat-action"
-                          Command="{Binding CloseShortcutsModalCommand}">
-                    <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
-                  </Button>
+                          Command="{Binding ResetAllShortcutsCommand}" />
+                  <Button Classes="btn-secondary compact"
+                          Content="[esc] close"
+                          Command="{Binding CloseShortcutsModalCommand}" />
                 </StackPanel>
               </Grid>
               <TextBox x:Name="ShortcutsSearchInput"
@@ -3556,28 +3521,26 @@
               VerticalAlignment="Stretch"
               PointerPressed="ModalCard_PointerPressed">
         <Grid RowDefinitions="Auto,*">
-          <Border Grid.Row="0" Classes="shell-tabs-header">
+          <Border Grid.Row="0" Classes="modal-header">
             <StackPanel Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
                   <TextBlock Text="{Binding PermissionsModalTitle}"
                              FontSize="{StaticResource FontSizeMd}"
-                             FontWeight="Medium"
+                             FontWeight="SemiBold"
                              Foreground="{StaticResource TextPrimary}"
                              TextTrimming="CharacterEllipsis" />
                   <TextBlock Text="{Binding PermissionsModalSummary}"
                              FontSize="11.5"
-                             Foreground="{StaticResource TextMuted}" />
+                             Foreground="{StaticResource TextDim}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Button Classes="flat-action"
-                          Command="{Binding RefreshPermissionsDashboardCommand}">
-                    <TextBlock Text="[r] refresh" Foreground="{StaticResource TextDim}" />
-                  </Button>
-                  <Button Classes="flat-action"
-                          Command="{Binding ClosePermissionsModalCommand}">
-                    <TextBlock Text="[esc] close" Foreground="{StaticResource TextDim}" />
-                  </Button>
+                  <Button Classes="btn-secondary compact"
+                          Content="[r] refresh"
+                          Command="{Binding RefreshPermissionsDashboardCommand}" />
+                  <Button Classes="btn-secondary compact"
+                          Content="[esc] close"
+                          Command="{Binding ClosePermissionsModalCommand}" />
                 </StackPanel>
               </Grid>
 
@@ -3613,15 +3576,11 @@
                            TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" />
                 <Button Grid.Column="2"
-                        Classes="flat-action"
+                        Classes="btn-warning compact"
+                        Content="apply to running chat"
                         IsVisible="{Binding PermissionsNeedsRestartHint}"
                         Command="{Binding ApplyPermissionsToRunningAgentCommand}"
-                        ToolTip.Tip="restart active claude process so edited settings take effect">
-                  <TextBlock Text="apply to running chat"
-                             FontSize="11"
-                             FontWeight="Medium"
-                             Foreground="{StaticResource AccentNeedsYou}" />
-                </Button>
+                        ToolTip.Tip="restart active claude process so edited settings take effect" />
               </Grid>
 
               <TextBlock Text="{Binding PermissionsStatusMessage}"
@@ -3776,20 +3735,13 @@
                            FontSize="{StaticResource FontSizeSm}"
                            Padding="8,6" />
                   <Button Grid.Column="1"
-                          Classes="flat-action"
-                          Command="{Binding AddCustomAllowRuleCommand}">
-                    <TextBlock Text="+ allow"
-                               FontSize="11.5"
-                               FontWeight="Medium"
-                               Foreground="{StaticResource TextPrimary}" />
-                  </Button>
+                          Classes="btn-primary compact"
+                          Content="+ allow"
+                          Command="{Binding AddCustomAllowRuleCommand}" />
                   <Button Grid.Column="2"
-                          Classes="danger-action"
-                          Command="{Binding AddCustomDenyRuleCommand}">
-                    <TextBlock Text="+ deny"
-                               FontSize="11.5"
-                               Foreground="{StaticResource AccentNeedsYou}" />
-                  </Button>
+                          Classes="btn-danger compact"
+                          Content="+ deny"
+                          Command="{Binding AddCustomDenyRuleCommand}" />
                 </Grid>
               </StackPanel>
 
@@ -3884,15 +3836,13 @@
                      FontSize="{StaticResource FontSizeSm}"
                      Foreground="{StaticResource TextDim}"
                      TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="danger-action"
-                    Command="{Binding ConfirmDeleteAgentCommand}">
-              <TextBlock Text="[y] delete" Foreground="{StaticResource AccentNeedsYou}" />
-            </Button>
-            <Button Classes="flat-action"
-                    Command="{Binding CancelDeleteAgentCommand}">
-              <TextBlock Text="[n] cancel" Foreground="{StaticResource TextDim}" />
-            </Button>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="btn-danger"
+                    Content="[y] delete"
+                    Command="{Binding ConfirmDeleteAgentCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="[n] cancel"
+                    Command="{Binding CancelDeleteAgentCommand}" />
           </StackPanel>
         </StackPanel>
       </Border>
@@ -3925,15 +3875,13 @@
                      FontSize="{StaticResource FontSizeSm}"
                      Foreground="{StaticResource AccentNeedsYou}"
                      TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Classes="flat-action"
-                    Command="{Binding SubmitGroupModalCommand}">
-              <TextBlock Text="save" Foreground="{StaticResource TextPrimary}" />
-            </Button>
-            <Button Classes="flat-action"
-                    Command="{Binding CloseGroupModalCommand}">
-              <TextBlock Text="cancel" Foreground="{StaticResource TextDim}" />
-            </Button>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="btn-primary"
+                    Content="save"
+                    Command="{Binding SubmitGroupModalCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="cancel"
+                    Command="{Binding CloseGroupModalCommand}" />
           </StackPanel>
           <TextBlock Text="enter to save · esc to cancel"
                      FontSize="11.5"
