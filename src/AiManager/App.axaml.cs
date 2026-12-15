@@ -3,6 +3,7 @@ using AiManager.Views;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 
 namespace AiManager;
 
@@ -21,6 +22,7 @@ public sealed class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             _mainViewModel = new MainViewModel();
+            _mainViewModel.RequestAppExit += () => Dispatcher.UIThread.Post(() => desktop.Shutdown());
             desktop.MainWindow = new MainWindow
             {
                 DataContext = _mainViewModel
@@ -28,6 +30,7 @@ public sealed class App : Application
 
             desktop.ShutdownRequested += (_, _) => ShutdownSync();
             AppDomain.CurrentDomain.ProcessExit += (_, _) => ShutdownSync();
+            _ = _mainViewModel.InitializeHostAsync();
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -47,7 +50,7 @@ public sealed class App : Application
 
         try
         {
-            Task.Run(() => _mainViewModel.ShutdownAllAsync()).GetAwaiter().GetResult();
+            Task.Run(() => _mainViewModel.DisconnectWindowAsync()).GetAwaiter().GetResult();
         }
         catch
         {

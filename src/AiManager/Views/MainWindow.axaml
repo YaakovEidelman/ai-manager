@@ -623,7 +623,35 @@
     </DataTemplate>
 
     <DataTemplate x:DataType="m:AssistantMessageItem">
-      <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}" />
+      <StackPanel Spacing="4">
+        <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}" />
+        <ctrl:CopyIconButton CopyText="{Binding Markdown}"
+                             CopyTooltip="copy response"
+                             IsCompact="True"
+                             HorizontalAlignment="Left" />
+      </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate x:DataType="m:AssistantAttachmentItem">
+      <Border Classes="attachment-card">
+        <StackPanel Spacing="6">
+          <Button Classes="tool-group"
+                  Command="{Binding ToggleExpandedCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="{Binding ExpandChevron}"
+                         FontSize="11.5"
+                         Foreground="{StaticResource TextDim}"
+                         VerticalAlignment="Center" />
+              <TextBlock Text="{Binding HeaderText}"
+                         FontSize="{StaticResource FontSizeSm}"
+                         Foreground="{StaticResource TextDim}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <ctrl:AttachmentPreviewControl IsVisible="{Binding IsExpanded}"
+                                         Attachment="{Binding}" />
+        </StackPanel>
+      </Border>
     </DataTemplate>
 
     <DataTemplate x:DataType="m:PermissionPromptItem">
@@ -797,10 +825,7 @@
                       <ScrollViewer MaxHeight="220"
                                     HorizontalScrollBarVisibility="Auto"
                                     VerticalScrollBarVisibility="Auto">
-                        <SelectableTextBlock Text="{Binding ActiveOptionMarkdown}"
-                                             FontSize="{StaticResource FontSizeSm}"
-                                             Foreground="{StaticResource TextCode}"
-                                             TextWrapping="Wrap" />
+                        <ctrl:SimpleMarkdownBlock Markdown="{Binding ActiveOptionMarkdown}" />
                       </ScrollViewer>
                     </Border>
 
@@ -917,7 +942,7 @@
               Width="248"
               IsVisible="{Binding IsSidebarOpen}"
               Classes="sidebar">
-        <Grid RowDefinitions="Auto,*,Auto">
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
           <Border Grid.Row="0" Classes="sidebar-header">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Grid.Column="0"
@@ -934,82 +959,119 @@
               </Button>
             </Grid>
           </Border>
-          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="0,14,0,14" Spacing="16">
-            <StackPanel IsVisible="{Binding HasNeedsYou}" Spacing="2">
-              <TextBlock Text="NEEDS YOU" Classes="group-header-accent" />
-              <ItemsControl ItemsSource="{Binding NeedsYouAgents}"
-                            ItemTemplate="{StaticResource SidebarAgentTemplate}" />
-            </StackPanel>
+          <ScrollViewer x:Name="SidebarScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,14,0,14" Spacing="14">
+            <Border x:Name="SidebarUngroupedZone"
+                    Classes="sidebar-ungrouped-zone"
+                    Classes.drag-over="{Binding IsUngroupedDropTarget}">
+              <StackPanel Spacing="14">
+                <StackPanel IsVisible="{Binding HasNeedsYou}" Spacing="2">
+                  <TextBlock Text="NEEDS YOU" Classes="group-header-accent" />
+                  <ItemsControl ItemsSource="{Binding NeedsYouAgents}"
+                                ItemTemplate="{StaticResource SidebarAgentTemplate}" />
+                </StackPanel>
 
-            <StackPanel IsVisible="{Binding HasWorking}" Spacing="2">
-              <TextBlock Text="WORKING" Classes="group-header-muted" />
-              <ItemsControl ItemsSource="{Binding WorkingAgents}"
-                            ItemTemplate="{StaticResource SidebarAgentTemplate}" />
-            </StackPanel>
+                <StackPanel IsVisible="{Binding HasWorking}" Spacing="2">
+                  <TextBlock Text="WORKING" Classes="group-header-muted" />
+                  <ItemsControl ItemsSource="{Binding WorkingAgents}"
+                                ItemTemplate="{StaticResource SidebarAgentTemplate}" />
+                </StackPanel>
 
-            <StackPanel IsVisible="{Binding HasDone}" Spacing="2">
-              <TextBlock Text="DONE" Classes="group-header" />
-              <ItemsControl ItemsSource="{Binding DoneAgents}"
-                            ItemTemplate="{StaticResource SidebarAgentTemplate}" />
-            </StackPanel>
+                <StackPanel IsVisible="{Binding HasDone}" Spacing="2">
+                  <TextBlock Text="DONE" Classes="group-header" />
+                  <ItemsControl ItemsSource="{Binding DoneAgents}"
+                                ItemTemplate="{StaticResource SidebarAgentTemplate}" />
+                </StackPanel>
+
+                <Border Classes="ungroup-drop-hint"
+                        Classes.drag-over="{Binding IsUngroupedDropTarget}"
+                        IsVisible="{Binding IsDraggingGroupedAgent}">
+                  <TextBlock Text="drop here to ungroup"
+                             FontSize="11"
+                             Foreground="{StaticResource TextDim}"
+                             HorizontalAlignment="Center" />
+                </Border>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="sidebar-section-divider"
+                    IsVisible="{Binding HasCustomGroups}" />
+
+            <TextBlock Text="GROUPS"
+                       Classes="sidebar-section-label"
+                       IsVisible="{Binding HasCustomGroups}" />
 
             <ItemsControl ItemsSource="{Binding CustomGroups}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                  <StackPanel Spacing="12" />
+                  <StackPanel Spacing="10" />
                 </ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:AgentGroupViewModel">
-                  <StackPanel Spacing="2">
-                    <Grid ColumnDefinitions="*,Auto" Margin="14,0,8,4">
-                      <Button Grid.Column="0"
-                              Classes="group-header-btn"
-                              Command="{Binding ToggleExpandedCommand}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                          <TextBlock Text="{Binding ExpandChevron}"
-                                     FontSize="10.5"
-                                     Foreground="{StaticResource TextMuted}"
-                                     VerticalAlignment="Center" />
-                          <TextBlock Text="{Binding HeaderTitle}"
-                                     FontSize="{StaticResource FontSizeXs}"
-                                     FontWeight="SemiBold"
-                                     Foreground="{StaticResource TextDim}"
-                                     TextTrimming="CharacterEllipsis"
-                                     VerticalAlignment="Center" />
-                          <TextBlock Text="&#9679;"
-                                     IsVisible="{Binding HasNeedsYou}"
-                                     FontSize="8.5"
-                                     Foreground="{StaticResource AccentNeedsYou}"
-                                     VerticalAlignment="Center" />
-                          <TextBlock Text="{Binding CountText}"
-                                     FontSize="10"
-                                     Foreground="{StaticResource TextMuted}"
-                                     VerticalAlignment="Center" />
+                  <Border Classes="sidebar-group-card"
+                          Classes.needs-you="{Binding HasNeedsYou}"
+                          Classes.drag-over="{Binding IsDropTarget}">
+                    <StackPanel>
+                      <Border Classes="sidebar-group-header"
+                              Classes.collapsed="{Binding !IsExpanded}">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <Button Grid.Column="0"
+                                  Classes="group-header-btn"
+                                  Command="{Binding ToggleExpandedCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding ExpandChevron}"
+                                         FontSize="11"
+                                         Foreground="{StaticResource TextDim}"
+                                         VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1"
+                                         Classes="group-card-title"
+                                         Text="{Binding Name}"
+                                         TextTrimming="CharacterEllipsis"
+                                         VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2"
+                                         Text="&#9679;"
+                                         IsVisible="{Binding HasNeedsYou}"
+                                         FontSize="8.5"
+                                         Foreground="{StaticResource AccentNeedsYou}"
+                                         VerticalAlignment="Center" />
+                              <Border Grid.Column="3"
+                                      Classes="group-count-badge"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CountText}"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextDim}" />
+                              </Border>
+                            </Grid>
+                          </Button>
+                          <Button Grid.Column="1"
+                                  Classes="row-menu-btn"
+                                  Content="&#8943;"
+                                  VerticalAlignment="Center">
+                            <Button.Flyout>
+                              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuItem Header="Rename group" Click="GroupMenuRename_Click" />
+                                <Separator />
+                                <MenuItem Header="Delete group" Classes="danger" Click="GroupMenuDelete_Click" />
+                              </MenuFlyout>
+                            </Button.Flyout>
+                          </Button>
+                        </Grid>
+                      </Border>
+                      <Border Classes="sidebar-group-body"
+                              IsVisible="{Binding IsExpanded}">
+                        <StackPanel Spacing="2">
+                          <ItemsControl ItemsSource="{Binding Agents}"
+                                        ItemTemplate="{StaticResource SidebarAgentTemplate}" />
+                          <TextBlock Text="drop a chat here"
+                                     Classes="group-empty-hint"
+                                     IsVisible="{Binding IsEmpty}" />
                         </StackPanel>
-                      </Button>
-                      <Button Grid.Column="1"
-                              Classes="row-menu-btn"
-                              Content="&#8943;"
-                              VerticalAlignment="Center">
-                        <Button.Flyout>
-                          <MenuFlyout Placement="BottomEdgeAlignedRight">
-                            <MenuItem Header="Rename group" Click="GroupMenuRename_Click" />
-                            <Separator />
-                            <MenuItem Header="Delete group" Classes="danger" Click="GroupMenuDelete_Click" />
-                          </MenuFlyout>
-                        </Button.Flyout>
-                      </Button>
-                    </Grid>
-                    <StackPanel IsVisible="{Binding IsExpanded}" Spacing="2">
-                      <ItemsControl ItemsSource="{Binding Agents}"
-                                    ItemTemplate="{StaticResource SidebarAgentTemplate}" />
-                      <TextBlock Text="empty"
-                                 Classes="group-empty-hint"
-                                 IsVisible="{Binding IsEmpty}" />
+                      </Border>
                     </StackPanel>
-                  </StackPanel>
+                  </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -1025,6 +1087,34 @@
           </StackPanel>
           </ScrollViewer>
           <Border Grid.Row="2"
+                  Classes="sidebar-host-bar">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock Text="&#9679;"
+                           FontSize="8.5"
+                           Foreground="{StaticResource RemoteOnText}"
+                           IsVisible="{Binding IsHostConnected}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="&#9679;"
+                           FontSize="8.5"
+                           Foreground="{StaticResource TextMuted}"
+                           IsVisible="{Binding !IsHostConnected}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding HostStatusText}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextDim}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+              <Button Grid.Column="1"
+                      Classes="danger-action"
+                      Command="{Binding ShutdownHostAndQuitCommand}"
+                      ToolTip.Tip="stop background host, end all running agents, and quit">
+                <TextBlock Text="stop host" FontSize="11" Foreground="{StaticResource AccentNeedsYou}" />
+              </Button>
+            </Grid>
+          </Border>
+          <Border Grid.Row="3"
                   Classes="sidebar-footer-bar">
             <Grid ColumnDefinitions="*,Auto,*,Auto,*">
               <Border Grid.Column="0"
@@ -1273,10 +1363,9 @@
             </Border>
 
             <Grid Grid.Row="2"
-                  ColumnDefinitions="*,Auto"
                   DataContext="{Binding SelectedAgent}">
-              <ScrollViewer Grid.Column="0"
-                            x:Name="ConversationScroll"
+              <ScrollViewer x:Name="ConversationScroll"
+                            Focusable="True"
                             BringIntoViewOnFocusChange="False"
                             HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto"
@@ -1284,10 +1373,12 @@
                 <StackPanel>
                   <ItemsControl x:Name="ConversationItems"
                                 ItemsSource="{Binding Items}"
-                                Margin="28,22,12,22">
+                                Margin="60,22,60,22"
+                                MaxWidth="820"
+                                HorizontalAlignment="Stretch">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>
-                        <StackPanel Spacing="18" MaxWidth="820" HorizontalAlignment="Stretch" />
+                        <StackPanel Spacing="18" />
                       </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
@@ -1295,7 +1386,10 @@
                 </StackPanel>
               </ScrollViewer>
 
-              <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
+              <StackPanel HorizontalAlignment="Right"
+                          VerticalAlignment="Center"
+                          Spacing="8"
+                          ZIndex="2">
                 <Border Classes="message-dots-rail"
                         IsVisible="{Binding HasUserMessageDots}">
                   <StackPanel Spacing="6" HorizontalAlignment="Center">
@@ -1476,10 +1570,9 @@
             </Border>
 
             <Grid Grid.Row="1"
-                  ColumnDefinitions="*,Auto"
                   DataContext="{Binding SelectedSubagent}">
-              <ScrollViewer Grid.Column="0"
-                            x:Name="SubagentConversationScroll"
+              <ScrollViewer x:Name="SubagentConversationScroll"
+                            Focusable="True"
                             BringIntoViewOnFocusChange="False"
                             HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto"
@@ -1487,10 +1580,12 @@
                 <StackPanel>
                   <ItemsControl x:Name="SubagentConversationItems"
                                 ItemsSource="{Binding Items}"
-                                Margin="28,22,12,22">
+                                Margin="60,22,60,22"
+                                MaxWidth="820"
+                                HorizontalAlignment="Stretch">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>
-                        <StackPanel Spacing="18" MaxWidth="820" HorizontalAlignment="Stretch" />
+                        <StackPanel Spacing="18" />
                       </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
@@ -1498,7 +1593,10 @@
                 </StackPanel>
               </ScrollViewer>
 
-              <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
+              <StackPanel HorizontalAlignment="Right"
+                          VerticalAlignment="Center"
+                          Spacing="8"
+                          ZIndex="2">
                 <Border Classes="message-dots-rail"
                         IsVisible="{Binding HasUserMessageDots}">
                   <StackPanel Spacing="6" HorizontalAlignment="Center">
@@ -1590,7 +1688,7 @@
           </Grid>
 
           <Grid Grid.Row="1"
-                Margin="28,0,28,16">
+                Margin="60,0,60,16">
             <StackPanel Spacing="8" MaxWidth="820" HorizontalAlignment="Stretch">
               <Border IsVisible="{Binding IsSlashPopupOpen}"
                       Classes="popup-surface"
@@ -2785,6 +2883,38 @@
                        TextWrapping="Wrap" />
           </StackPanel>
 
+          <StackPanel Spacing="6">
+            <TextBlock Text="background host" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock Text="&#9679;"
+                           FontSize="9"
+                           Foreground="{StaticResource RemoteOnText}"
+                           IsVisible="{Binding IsHostConnected}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="&#9679;"
+                           FontSize="9"
+                           Foreground="{StaticResource TextMuted}"
+                           IsVisible="{Binding !IsHostConnected}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding HostStatusText}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextPrimary}"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+              <Button Grid.Column="1"
+                      Classes="danger-action"
+                      Command="{Binding ShutdownHostAndQuitCommand}"
+                      ToolTip.Tip="stop background host, end all running agents, and quit">
+                <TextBlock Text="stop host &amp; quit" FontSize="{StaticResource FontSizeSm}" Foreground="{StaticResource AccentNeedsYou}" />
+              </Button>
+            </Grid>
+            <TextBlock Text="keeps agents running across window closes and app updates · stop host ends all live sessions and exits"
+                       FontSize="11"
+                       Foreground="{StaticResource TextMuted}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+
           <StackPanel Orientation="Horizontal" Spacing="10">
             <Button Classes="flat-action"
                     Command="{Binding SaveSettingsCommand}">
@@ -3847,6 +3977,24 @@
         </StackPanel>
       </Border>
     </Border>
+
+    <Canvas x:Name="DragOverlayCanvas" IsHitTestVisible="False">
+      <Border x:Name="DragGhostCard"
+              Classes="drag-ghost"
+              IsVisible="False">
+        <StackPanel Spacing="2">
+          <TextBlock x:Name="DragGhostTitle"
+                     FontSize="{StaticResource FontSizeSm}"
+                     FontWeight="SemiBold"
+                     Foreground="{StaticResource TextPrimary}"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="DragGhostHint"
+                     FontSize="10.5"
+                     Foreground="{StaticResource AccentNeedsYou}"
+                     TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Border>
+    </Canvas>
   </Grid>
   </LayoutTransformControl>
 </Window>

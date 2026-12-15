@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using AiManager.Host;
 using AiManager.Models;
 
 namespace AiManager.Services;
@@ -9,13 +10,24 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _stderrLock = new();
     private readonly List<string> _recentStderr = [];
+    private readonly AgentHostClient? _hostClient;
+    private readonly string? _agentId;
     private Process? _process;
     private CancellationTokenSource? _cts;
     private Task? _stdoutTask;
     private Task? _stderrTask;
+    private bool _isHostedRunning;
+    private bool _isHostedSubscribed;
+    private bool _detached;
     private int _disposed;
 
-    public bool IsRunning => _process is { HasExited: false };
+    public ClaudeAgentProcess(AgentHostClient? hostClient = null, string? agentId = null)
+    {
+        _hostClient = hostClient;
+        _agentId = agentId;
+    }
+
+    public bool IsRunning => _hostClient is not null ? _isHostedRunning : _process is { HasExited: false };
 
     public event Action<ClaudeEvent>? EventReceived;
     public event Action<string>? RawLineReceived;
@@ -45,6 +57,30 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
     {
         if (IsRunning)
         {
+            return;
+        }
+
+        if (_hostClient is { IsConnected: true } && !string.IsNullOrWhiteSpace(_agentId))
+        {
+            SubscribeHostEvents();
+            _detached = false;
+            var args = new HostStartSessionArgs
+            {
+                AgentId = _agentId,
+                ClaudePath = claudePath,
+                WorkingDirectory = workingDirectory,
+                ResumeSessionId = resumeSessionId,
+                DisableHooks = disableHooks,
+                ForkSession = forkSession,
+                PermissionMode = permissionMode,
+                ExtraEnvironment = extraEnvironment is { Count: > 0 }
+                    ? new Dictionary<string, string>(extraEnvironment, StringComparer.Ordinal)
+                    : null,
+                EnableChrome = enableChrome,
+                Model = model
+            };
+            var payload = await _hostClient.StartSessionAsync(args).ConfigureAwait(false);
+            _isHostedRunning = payload.IsRunning;
             return;
         }
 
@@ -143,9 +179,55 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         await SendLineAsync(ClaudeProtocol.BuildInitializeRequest(initRequestId)).ConfigureAwait(false);
     }
 
+    public void Attach(HostAttachPayload payload, bool replayBufferedLines = true)
+    {
+        if (_hostClient is null || string.IsNullOrWhiteSpace(_agentId))
+        {
+            return;
+        }
+
+        _detached = false;
+        SubscribeHostEvents();
+        _isHostedRunning = payload.IsRunning;
+
+        if (!string.IsNullOrWhiteSpace(payload.RecentStderr))
+        {
+            lock (_stderrLock)
+            {
+                _recentStderr.Clear();
+                foreach (var errLine in payload.RecentStderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    _recentStderr.Add(errLine);
+                }
+            }
+        }
+
+        if (!replayBufferedLines)
+        {
+            return;
+        }
+
+        foreach (var line in payload.BufferedLines)
+        {
+            RawLineReceived?.Invoke(line);
+            var events = ClaudeProtocol.ParseStreamLine(line);
+            foreach (var ev in events)
+            {
+                EventReceived?.Invoke(ev);
+            }
+        }
+    }
+
+    public void Detach()
+    {
+        _detached = true;
+        _isHostedRunning = false;
+        UnsubscribeHostEvents();
+    }
+
     public Task SendUserMessageAsync(string text)
     {
-        return SendLineAsync(ClaudeProtocol.BuildUserMessage(text));
+        return SendLineAsync(ClaudeProtocol.BuildUserMessage(text), userMessageText: text);
     }
 
     public Task SendInterruptAsync()
@@ -189,13 +271,13 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             prompt.RawInput,
             always,
             prompt.PermissionSuggestions);
-        return SendLineAsync(payload);
+        return SendLineAsync(payload, resolvedRequestId: prompt.RequestId);
     }
 
     public Task SendPermissionDenyAsync(PermissionPromptItem prompt, string reason = "User denied permission")
     {
         var payload = ClaudeProtocol.BuildPermissionDenyResponse(prompt.RequestId, reason);
-        return SendLineAsync(payload);
+        return SendLineAsync(payload, resolvedRequestId: prompt.RequestId);
     }
 
     public Task SendAskUserQuestionResponseAsync(
@@ -206,7 +288,7 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             prompt.RequestId,
             prompt.RawInput,
             answers);
-        return SendLineAsync(payload);
+        return SendLineAsync(payload, resolvedRequestId: prompt.RequestId);
     }
 
     public Task SendAskUserQuestionCancelAsync(
@@ -214,11 +296,30 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         string reason = "User cancelled the question prompt")
     {
         var payload = ClaudeProtocol.BuildPermissionDenyResponse(prompt.RequestId, reason);
-        return SendLineAsync(payload);
+        return SendLineAsync(payload, resolvedRequestId: prompt.RequestId);
     }
 
     public async Task StopAsync()
     {
+        if (_hostClient is not null)
+        {
+            UnsubscribeHostEvents();
+            var wasRunning = _isHostedRunning;
+            _isHostedRunning = false;
+            if (wasRunning && _hostClient.IsConnected && !string.IsNullOrWhiteSpace(_agentId))
+            {
+                try
+                {
+                    await _hostClient.StopSessionAsync(_agentId).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+
+            return;
+        }
+
         var process = _process;
         if (process is null)
         {
@@ -295,12 +396,34 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             return;
         }
 
-        await StopAsync().ConfigureAwait(false);
+        if (!_detached)
+        {
+            await StopAsync().ConfigureAwait(false);
+        }
+        else
+        {
+            UnsubscribeHostEvents();
+        }
+
         _writeLock.Dispose();
     }
 
-    private async Task SendLineAsync(string json)
+    private async Task SendLineAsync(
+        string json,
+        string? userMessageText = null,
+        string? resolvedRequestId = null)
     {
+        if (_hostClient is not null)
+        {
+            if (!_isHostedRunning || !_hostClient.IsConnected || string.IsNullOrWhiteSpace(_agentId))
+            {
+                throw new InvalidOperationException("Claude hosted process is not running.");
+            }
+
+            await _hostClient.SendLineAsync(_agentId, json, userMessageText, resolvedRequestId).ConfigureAwait(false);
+            return;
+        }
+
         var process = _process;
         if (process is null || process.HasExited)
         {
@@ -432,22 +555,67 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
 
     public static void SanitizeChildEnvironment(IDictionary<string, string?> environment)
     {
-        var toRemove = new List<string>();
-        foreach (var key in environment.Keys)
+        HostedClaudeSession.SanitizeChildEnvironment(environment);
+    }
+
+    private void SubscribeHostEvents()
+    {
+        if (_hostClient is null || _isHostedSubscribed)
         {
-            if (StrippedEnvKeys.Contains(key) ||
-                StrippedEnvPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
-            {
-                toRemove.Add(key);
-            }
+            return;
         }
 
-        foreach (var key in toRemove)
+        _hostClient.RawLineReceived += OnHostRawLine;
+        _hostClient.SessionExited += OnHostSessionExited;
+        _hostClient.HostShuttingDown += OnHostClosed;
+        _hostClient.Disconnected += OnHostClosed;
+        _isHostedSubscribed = true;
+    }
+
+    private void UnsubscribeHostEvents()
+    {
+        if (_hostClient is null || !_isHostedSubscribed)
         {
-            environment.Remove(key);
+            return;
         }
 
-        environment["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1";
-        environment["NO_COLOR"] = "1";
+        _hostClient.RawLineReceived -= OnHostRawLine;
+        _hostClient.SessionExited -= OnHostSessionExited;
+        _hostClient.HostShuttingDown -= OnHostClosed;
+        _hostClient.Disconnected -= OnHostClosed;
+        _isHostedSubscribed = false;
+    }
+
+    private void OnHostRawLine(string agentId, string line)
+    {
+        if (!string.Equals(agentId, _agentId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        RawLineReceived?.Invoke(line);
+        var events = ClaudeProtocol.ParseStreamLine(line);
+        foreach (var ev in events)
+        {
+            EventReceived?.Invoke(ev);
+        }
+    }
+
+    private void OnHostSessionExited(string agentId, int exitCode, string? stderr)
+    {
+        if (!string.Equals(agentId, _agentId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _isHostedRunning = false;
+        UnsubscribeHostEvents();
+        Exited?.Invoke(exitCode, stderr);
+    }
+
+    private void OnHostClosed()
+    {
+        _isHostedRunning = false;
+        UnsubscribeHostEvents();
     }
 }

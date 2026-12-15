@@ -82,6 +82,16 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
                     FontStyle = FontStyle.Italic,
                     Foreground = dimBrush
                 },
+                InlineSegmentKind.BoldItalic => new Run(segment.Text)
+                {
+                    FontWeight = FontWeight.Bold,
+                    FontStyle = FontStyle.Italic
+                },
+                InlineSegmentKind.Strikethrough => new Run(segment.Text)
+                {
+                    Foreground = dimBrush,
+                    TextDecorations = global::Avalonia.Media.TextDecorations.Strikethrough
+                },
                 InlineSegmentKind.Link => new Run(segment.Text)
                 {
                     Foreground = linkBrush,
@@ -205,6 +215,8 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
         InvalidateMeasure();
         InvalidateVisual();
     }
+
+    internal string? HitTestLinkAt(Point point) => HitTestLink(point);
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {

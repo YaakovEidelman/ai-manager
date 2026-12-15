@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Text.Json;
+using AiManager.Host;
 using AiManager.Models;
 using AiManager.Services;
 using Avalonia.Threading;
@@ -16,6 +17,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Action<AgentViewModel> _onChanged;
     private readonly Action<List<SlashCommandInfo>> _onSlashCommands;
     private readonly Action<List<ModelOptionInfo>>? _onAvailableModels;
+    private readonly Func<AgentHostClient?>? _getHostClient;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);
@@ -44,12 +46,14 @@ public sealed partial class AgentViewModel : ObservableObject
         Action<AgentViewModel> onChanged,
         Action<List<SlashCommandInfo>> onSlashCommands,
         Action<Action>? dispatch = null,
-        Action<List<ModelOptionInfo>>? onAvailableModels = null)
+        Action<List<ModelOptionInfo>>? onAvailableModels = null,
+        Func<AgentHostClient?>? getHostClient = null)
     {
         Record = record;
         _onChanged = onChanged;
         _onSlashCommands = onSlashCommands;
         _onAvailableModels = onAvailableModels;
+        _getHostClient = getHostClient;
         _dispatch = dispatch ?? (action => Dispatcher.UIThread.Post(action));
         _name = record.Name;
         _description = record.Description;
@@ -842,7 +846,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         _autoRemoteControlPreference = autoRemoteControl;
         _stoppingIntentional = false;
-        var proc = new ClaudeAgentProcess();
+        var proc = new ClaudeAgentProcess(_getHostClient?.Invoke(), Id);
         proc.EventReceived += HandleClaudeEvent;
         proc.RawLineReceived += HandleRawJsonLine;
         proc.Exited += HandleProcessExited;
@@ -878,7 +882,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         _autoRemoteControlPreference = autoRemoteControl;
         _stoppingIntentional = false;
-        var proc = new ClaudeAgentProcess();
+        var proc = new ClaudeAgentProcess(_getHostClient?.Invoke(), Id);
         proc.EventReceived += HandleClaudeEvent;
         proc.RawLineReceived += HandleRawJsonLine;
         proc.Exited += HandleProcessExited;
@@ -1823,6 +1827,200 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
+    public void AttachToHostSession(AgentHostClient hostClient, HostAttachPayload payload)
+    {
+        if (_process is not null)
+        {
+            _process.EventReceived -= HandleClaudeEvent;
+            _process.RawLineReceived -= HandleRawJsonLine;
+            _process.Exited -= HandleProcessExited;
+            _process.Detach();
+        }
+
+        _stoppingIntentional = false;
+        var proc = new ClaudeAgentProcess(hostClient, Id);
+        proc.EventReceived += HandleClaudeEvent;
+        proc.RawLineReceived += HandleRawJsonLine;
+        proc.Exited += HandleProcessExited;
+        _process = proc;
+        proc.Attach(payload, replayBufferedLines: false);
+
+        var bufferedUserCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var stdinEv in payload.BufferedStdinEvents)
+        {
+            if (string.Equals(stdinEv.Kind, "user", StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(stdinEv.UserMessageText))
+            {
+                var key = stdinEv.UserMessageText.Trim();
+                bufferedUserCounts[key] = bufferedUserCounts.GetValueOrDefault(key) + 1;
+            }
+        }
+
+        var existingUserCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var existingUser in Items.OfType<UserMessageItem>().Where(u => !u.IsSystemNotice))
+        {
+            var key = existingUser.Text.Trim();
+            existingUserCounts[key] = existingUserCounts.GetValueOrDefault(key) + 1;
+        }
+
+        foreach (var stdinEv in payload.BufferedStdinEvents)
+        {
+            if (string.Equals(stdinEv.Kind, "user", StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(stdinEv.UserMessageText))
+            {
+                var key = stdinEv.UserMessageText.Trim();
+                var needed = bufferedUserCounts.GetValueOrDefault(key);
+                var have = existingUserCounts.GetValueOrDefault(key);
+                if (have < needed)
+                {
+                    Items.Add(new UserMessageItem
+                    {
+                        Text = stdinEv.UserMessageText,
+                        Timestamp = stdinEv.TimestampUtc
+                    });
+                    existingUserCounts[key] = have + 1;
+                }
+            }
+        }
+
+        var resolvedIds = new HashSet<string>(
+            payload.BufferedStdinEvents
+                .Where(e => !string.IsNullOrWhiteSpace(e.ResolvedRequestId))
+                .Select(e => e.ResolvedRequestId!),
+            StringComparer.Ordinal);
+
+        var lastActivityAfterTurnResult = false;
+        foreach (var line in payload.BufferedLines)
+        {
+            RecordRawJsonLine(line);
+            foreach (var ev in ClaudeProtocol.ParseStreamLine(line))
+            {
+                ProcessClaudeEvent(ev);
+                if (ev is TurnResultEvent)
+                {
+                    lastActivityAfterTurnResult = false;
+                }
+                else if (ev is AssistantTextEvent or AssistantAttachmentEvent or ToolUseEvent or PermissionControlRequestEvent or AskUserQuestionEvent)
+                {
+                    lastActivityAfterTurnResult = true;
+                }
+            }
+        }
+
+        foreach (var reqId in resolvedIds)
+        {
+            ResolvePromptByRequestId(reqId);
+        }
+
+        if (PendingPermission is { IsResolved: false } || PendingQuestion is { IsResolved: false })
+        {
+            Status = AgentStatus.NeedsYou;
+        }
+        else if (payload.IsRunning && (lastActivityAfterTurnResult || payload.BufferedStdinEvents.Count > 0 && Items.LastOrDefault() is UserMessageItem))
+        {
+            Status = AgentStatus.Working;
+        }
+
+        if (!string.IsNullOrWhiteSpace(payload.ClaudeSessionId) && SessionId != payload.ClaudeSessionId)
+        {
+            SessionId = payload.ClaudeSessionId;
+        }
+
+        Record.Status = Status;
+        Record.SessionId = SessionId;
+        OnPropertyChanged(nameof(IsProcessRunning));
+        ConversationUpdated?.Invoke();
+    }
+
+    public void ApplyRemoteStdinEvent(HostBufferedStdinEvent ev)
+    {
+        if (string.Equals(ev.Kind, "user", StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(ev.UserMessageText))
+        {
+            var lastUser = Items.LastOrDefault() as UserMessageItem;
+            if (lastUser is null || !string.Equals(lastUser.Text, ev.UserMessageText, StringComparison.Ordinal))
+            {
+                Items.Add(new UserMessageItem
+                {
+                    Text = ev.UserMessageText,
+                    Timestamp = ev.TimestampUtc
+                });
+            }
+
+            Status = AgentStatus.Working;
+            IsViewed = false;
+            SyncRecord();
+            ConversationUpdated?.Invoke();
+            return;
+        }
+
+        if (string.Equals(ev.Kind, "control_response", StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(ev.ResolvedRequestId))
+        {
+            ResolvePromptByRequestId(ev.ResolvedRequestId);
+        }
+    }
+
+    public void DetachProcess()
+    {
+        StopRunningLocalShells();
+        Terminal.StopRunning();
+
+        var proc = _process;
+        if (proc is null)
+        {
+            return;
+        }
+
+        _stoppingIntentional = true;
+        _process = null;
+        proc.EventReceived -= HandleClaudeEvent;
+        proc.RawLineReceived -= HandleRawJsonLine;
+        proc.Exited -= HandleProcessExited;
+        proc.Detach();
+        _ = proc.DisposeAsync();
+        OnPropertyChanged(nameof(IsProcessRunning));
+    }
+
+    private void ResolvePromptByRequestId(string requestId)
+    {
+        if (PendingPermission is { IsResolved: false } perm &&
+            string.Equals(perm.RequestId, requestId, StringComparison.Ordinal))
+        {
+            perm.IsResolved = true;
+            perm.ResolutionText = "resolved";
+            PendingPermission = null;
+        }
+
+        if (PendingQuestion is { IsResolved: false } question &&
+            string.Equals(question.RequestId, requestId, StringComparison.Ordinal))
+        {
+            question.IsResolved = true;
+            question.ResolutionSummary = "submitted";
+            PendingQuestion = null;
+            ClearSubagentPendingQuestion(question.ParentToolUseId);
+        }
+
+        foreach (var item in Items)
+        {
+            if (item is PermissionPromptItem p && !p.IsResolved && string.Equals(p.RequestId, requestId, StringComparison.Ordinal))
+            {
+                p.IsResolved = true;
+                p.ResolutionText = "resolved";
+            }
+            else if (item is AskUserQuestionPromptItem q && !q.IsResolved && string.Equals(q.RequestId, requestId, StringComparison.Ordinal))
+            {
+                q.IsResolved = true;
+                q.ResolutionSummary = "submitted";
+            }
+        }
+
+        if (PendingPermission is null && PendingQuestion is null && Status == AgentStatus.NeedsYou)
+        {
+            Status = AgentStatus.Working;
+        }
+    }
+
     public void UpdateDetails(string name, string? description, Dictionary<string, string>? environment = null)
     {
         var cleanName = string.IsNullOrWhiteSpace(name) ? Name : name.Trim();
@@ -2477,6 +2675,28 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 _builder.Apply(Items, textEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case AssistantAttachmentEvent attEv:
+                if (attEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+
+                if (!string.IsNullOrWhiteSpace(attEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(attEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(attEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, attEv);
                 ConversationUpdated?.Invoke();
                 break;
 

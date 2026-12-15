@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using AiManager.Host;
 using AiManager.Models;
 using AiManager.Services;
 using Avalonia.Input;
@@ -34,6 +35,11 @@ public sealed partial class MainViewModel : ObservableObject
     private AgentViewModel? _pendingGroupAssignAgent;
     private string? _claudePath;
     private Task _pendingSaveTask = Task.CompletedTask;
+    private readonly object _saveQueueLock = new();
+    private List<AgentRecord>? _queuedSaveSnapshot;
+    private bool _isSaveWorkerRunning;
+    private volatile bool _isDirtyForSave;
+    private AgentHostClient? _hostClient;
     private AgentViewModel? _editingAgent;
     private bool _isSwappingDraft;
     private readonly string? _userProfileOverride;
@@ -259,6 +265,12 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _groupModalError;
 
     [ObservableProperty]
+    private bool _isDraggingGroupedAgent;
+
+    [ObservableProperty]
+    private bool _isUngroupedDropTarget;
+
+    [ObservableProperty]
     private bool _isEditAgentOpen;
 
     [ObservableProperty]
@@ -317,6 +329,18 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsSettingsScale175))]
     [NotifyPropertyChangedFor(nameof(IsSettingsScale200))]
     private string _settingsUiScale = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HostStatusText))]
+    [NotifyPropertyChangedFor(nameof(CanStopHost))]
+    private bool _isHostConnected;
+
+    [ObservableProperty]
+    private int? _hostPid;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HostStatusText))]
+    private int _hostActiveSessionCount;
 
     [ObservableProperty]
     private bool _isSessionsManagerOpen;
@@ -541,6 +565,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasNeedsYou => NeedsYouAgents.Count > 0;
     public bool HasWorking => WorkingAgents.Count > 0;
     public bool HasDone => DoneAgents.Count > 0;
+    public bool HasAnyUngroupedAgents => HasNeedsYou || HasWorking || HasDone;
     public bool HasCustomGroups => CustomGroups.Count > 0;
     public bool HasAnyAgents => _allAgents.Count > 0;
     public bool HasActiveSelection => SelectedAgent is not null || SelectedSubagent is not null;
@@ -566,6 +591,10 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsSettingsScale175 => IsScaleSelected(1.75);
     public bool IsSettingsScale200 => IsScaleSelected(2.0);
     public bool IsNewAgentStandard => !NewAgentUseBedrock;
+    public bool CanStopHost => IsHostConnected;
+    public string HostStatusText => IsHostConnected
+        ? (HostActiveSessionCount > 0 ? $"host on \u00b7 {HostActiveSessionCount} live" : "host on")
+        : "local mode";
     private bool DisableHooks => _config.DisableHooks ?? true;
     private bool EnableChrome => _config.EnableChrome ?? true;
 
@@ -582,6 +611,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? FocusGroupModalRequested;
     public event Action? FocusNotesRequested;
     public event Action? FocusTerminalRequested;
+    public event Action? RequestAppExit;
 
     partial void OnInputTextChanged(string value)
     {
@@ -2148,7 +2178,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = now
         };
 
-        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
+        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
         forked.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         var transcriptPath = PlatformPaths.FindTranscriptPath(source.WorkingDirectory, source.SessionId);
         if (transcriptPath is not null)
@@ -2275,7 +2305,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
         vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
 
@@ -2572,7 +2602,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
         vm.LoadTranscriptFromDisk();
         vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
@@ -3228,6 +3258,64 @@ public sealed partial class MainViewModel : ObservableObject
         return FindRootAgent(agent).Record.GroupName;
     }
 
+    public bool CanDropAgentOnGroup(AgentViewModel? agent, AgentGroupViewModel? targetGroup)
+    {
+        if (agent is null || targetGroup is null)
+        {
+            return false;
+        }
+
+        var currentGroup = GetAgentGroupName(agent);
+        return !string.Equals(currentGroup, targetGroup.Name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool CanDropAgentToUngrouped(AgentViewModel? agent)
+    {
+        return agent is not null && !string.IsNullOrWhiteSpace(GetAgentGroupName(agent));
+    }
+
+    public bool DropAgentOnGroup(AgentViewModel? agent, AgentGroupViewModel? targetGroup)
+    {
+        if (!CanDropAgentOnGroup(agent, targetGroup))
+        {
+            return false;
+        }
+
+        MoveAgentToGroup(agent!, targetGroup!.Name);
+        return true;
+    }
+
+    public bool DropAgentToUngrouped(AgentViewModel? agent)
+    {
+        if (!CanDropAgentToUngrouped(agent))
+        {
+            return false;
+        }
+
+        MoveAgentToGroup(agent!, null);
+        return true;
+    }
+
+    public void SetSidebarDropTarget(AgentGroupViewModel? group, bool ungrouped)
+    {
+        foreach (var candidate in CustomGroups)
+        {
+            candidate.IsDropTarget = ReferenceEquals(candidate, group);
+        }
+
+        IsUngroupedDropTarget = ungrouped;
+    }
+
+    public void ClearSidebarDragState()
+    {
+        IsDraggingGroupedAgent = false;
+        IsUngroupedDropTarget = false;
+        foreach (var group in CustomGroups)
+        {
+            group.IsDropTarget = false;
+        }
+    }
+
     private void CloseOtherModalsForGroup()
     {
         IsPaletteOpen = false;
@@ -3382,12 +3470,321 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    public async Task InitializeHostAsync(string? socketPathOverride = null, bool autoStartHost = true)
+    {
+        var client = new AgentHostClient();
+        var connected = await client.ConnectOrStartAsync(socketPathOverride, autoStartHost);
+        if (!connected)
+        {
+            await client.DisposeAsync();
+            IsHostConnected = false;
+            return;
+        }
+
+        _hostClient = client;
+        client.AgentsChanged += sourceClientId =>
+        {
+            if (!string.Equals(sourceClientId, client.ClientId, StringComparison.Ordinal))
+            {
+                DispatchToUi(() => _ = SyncAgentsFromHostAsync());
+            }
+        };
+        client.SessionStarted += (agentId, sourceClientId) =>
+        {
+            DispatchToUi(() => _ = HandleHostSessionStartedAsync(agentId, sourceClientId));
+        };
+        client.SessionExited += (_, _, _) =>
+        {
+            DispatchToUi(() => _ = RefreshHostSessionCountAsync());
+        };
+        client.StdinEventReceived += (agentId, sourceClientId, stdinEv) =>
+        {
+            if (!string.Equals(sourceClientId, client.ClientId, StringComparison.Ordinal))
+            {
+                DispatchToUi(() =>
+                {
+                    var match = _allAgents.FirstOrDefault(a => string.Equals(a.Id, agentId, StringComparison.Ordinal));
+                    match?.ApplyRemoteStdinEvent(stdinEv);
+                });
+            }
+        };
+        client.HostShuttingDown += () => DispatchToUi(HandleHostDisconnected);
+        client.Disconnected += () => DispatchToUi(HandleHostDisconnected);
+
+        IsHostConnected = true;
+        HostPid = client.HostPid;
+
+        try
+        {
+            var sessions = await client.ListSessionsAsync();
+            if (sessions.Any(s => s.IsRunning && _allAgents.All(a => !string.Equals(a.Id, s.AgentId, StringComparison.Ordinal))))
+            {
+                SyncAgentsFromDiskCore();
+            }
+
+            foreach (var session in sessions)
+            {
+                if (!session.IsRunning)
+                {
+                    continue;
+                }
+
+                var agent = _allAgents.FirstOrDefault(a => string.Equals(a.Id, session.AgentId, StringComparison.Ordinal));
+                if (agent is not null && !agent.IsProcessRunning)
+                {
+                    var payload = await client.AttachSessionAsync(session.AgentId);
+                    if (payload is not null)
+                    {
+                        agent.AttachToHostSession(client, payload);
+                    }
+                }
+            }
+
+            HostActiveSessionCount = sessions.Count(s => s.IsRunning);
+            RefreshGroups();
+        }
+        catch
+        {
+        }
+    }
+
+    public async Task DisconnectWindowAsync()
+    {
+        var client = _hostClient;
+        if (client is { IsConnected: true })
+        {
+            if (_isDirtyForSave)
+            {
+                await FlushSaveAsync();
+            }
+
+            foreach (var agent in _allAgents)
+            {
+                agent.DetachProcess();
+            }
+
+            _hostClient = null;
+            IsHostConnected = false;
+            HostPid = null;
+            HostActiveSessionCount = 0;
+            await client.DisposeAsync();
+            return;
+        }
+
+        await ShutdownAllAsync();
+    }
+
+    [RelayCommand]
+    public async Task ShutdownHostAndQuitAsync()
+    {
+        if (_isDirtyForSave)
+        {
+            await FlushSaveAsync();
+        }
+
+        var client = _hostClient;
+        _hostClient = null;
+
+        if (client is { IsConnected: true })
+        {
+            foreach (var agent in _allAgents)
+            {
+                agent.DetachProcess();
+            }
+
+            await client.ShutdownHostAsync();
+            await client.DisposeAsync();
+        }
+        else
+        {
+            var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();
+            await Task.WhenAll(tasks);
+        }
+
+        IsHostConnected = false;
+        HostPid = null;
+        HostActiveSessionCount = 0;
+        RequestAppExit?.Invoke();
+    }
+
     public async Task ShutdownAllAsync()
     {
         SaveAgents();
         await FlushSaveAsync();
         var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();
         await Task.WhenAll(tasks);
+    }
+
+    private async Task SyncAgentsFromHostAsync()
+    {
+        SyncAgentsFromDiskCore();
+        var client = _hostClient;
+        if (client is not { IsConnected: true })
+        {
+            return;
+        }
+
+        try
+        {
+            var sessions = await client.ListSessionsAsync();
+            foreach (var session in sessions)
+            {
+                if (!session.IsRunning)
+                {
+                    continue;
+                }
+
+                var agent = _allAgents.FirstOrDefault(a => string.Equals(a.Id, session.AgentId, StringComparison.Ordinal));
+                if (agent is not null && !agent.IsProcessRunning)
+                {
+                    var payload = await client.AttachSessionAsync(session.AgentId);
+                    if (payload is not null)
+                    {
+                        agent.AttachToHostSession(client, payload);
+                    }
+                }
+            }
+
+            HostActiveSessionCount = sessions.Count(s => s.IsRunning);
+            RefreshGroups();
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task HandleHostSessionStartedAsync(string agentId, string? sourceClientId)
+    {
+        var client = _hostClient;
+        if (client is not { IsConnected: true })
+        {
+            return;
+        }
+
+        await RefreshHostSessionCountAsync();
+        if (string.Equals(sourceClientId, client.ClientId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var agent = _allAgents.FirstOrDefault(a => string.Equals(a.Id, agentId, StringComparison.Ordinal));
+        if (agent is null)
+        {
+            SyncAgentsFromDiskCore();
+            agent = _allAgents.FirstOrDefault(a => string.Equals(a.Id, agentId, StringComparison.Ordinal));
+        }
+
+        if (agent is not null && !agent.IsProcessRunning)
+        {
+            try
+            {
+                var payload = await client.AttachSessionAsync(agentId);
+                if (payload is not null)
+                {
+                    agent.AttachToHostSession(client, payload);
+                    RefreshGroups();
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private async Task RefreshHostSessionCountAsync()
+    {
+        var client = _hostClient;
+        if (client is not { IsConnected: true })
+        {
+            HostActiveSessionCount = 0;
+            return;
+        }
+
+        try
+        {
+            var sessions = await client.ListSessionsAsync();
+            HostActiveSessionCount = sessions.Count(s => s.IsRunning);
+        }
+        catch
+        {
+        }
+    }
+
+    private void HandleHostDisconnected()
+    {
+        IsHostConnected = false;
+        HostPid = null;
+        HostActiveSessionCount = 0;
+        _hostClient = null;
+        foreach (var agent in _allAgents)
+        {
+            if (agent.IsProcessRunning)
+            {
+                agent.DetachProcess();
+            }
+        }
+    }
+
+    private void SyncAgentsFromDiskCore()
+    {
+        var latestConfig = _store.LoadConfig();
+        if (latestConfig.Groups is not null)
+        {
+            foreach (var group in latestConfig.Groups)
+            {
+                if (!string.IsNullOrWhiteSpace(group))
+                {
+                    EnsureGroupExists(group.Trim(), saveConfig: false);
+                }
+            }
+        }
+
+        var records = _store.LoadAgents();
+        var byId = _allAgents.ToDictionary(a => a.Id, StringComparer.Ordinal);
+        var desiredIds = new HashSet<string>(records.Select(r => r.Id), StringComparer.Ordinal);
+
+        for (var i = _allAgents.Count - 1; i >= 0; i--)
+        {
+            if (!desiredIds.Contains(_allAgents[i].Id))
+            {
+                _allAgents[i].DetachProcess();
+                _allAgents.RemoveAt(i);
+            }
+        }
+
+        foreach (var record in records)
+        {
+            if (!string.IsNullOrWhiteSpace(record.GroupName))
+            {
+                record.GroupName = EnsureGroupExists(record.GroupName.Trim(), saveConfig: false);
+            }
+
+            if (byId.TryGetValue(record.Id, out var existing))
+            {
+                existing.Record.GroupName = record.GroupName;
+                existing.Name = record.Name;
+                existing.Description = record.Description;
+                existing.Record.Name = record.Name;
+                existing.Record.Description = record.Description;
+                if (!string.IsNullOrWhiteSpace(record.SessionId) && string.IsNullOrWhiteSpace(existing.SessionId))
+                {
+                    existing.SessionId = record.SessionId;
+                }
+            }
+            else
+            {
+                var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
+                vm.LoadTranscriptFromDisk();
+                vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
+                _allAgents.Add(vm);
+            }
+        }
+
+        RefreshGroups();
+        if (SelectedAgent is not null && !_allAgents.Contains(SelectedAgent))
+        {
+            SelectedAgent = GetFlatAgents().FirstOrDefault();
+        }
     }
 
     private void LoadPersistedAgents()
@@ -3411,7 +3808,7 @@ public sealed partial class MainViewModel : ObservableObject
                 record.GroupName = EnsureGroupExists(record.GroupName.Trim(), saveConfig: false);
             }
 
-            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels);
+            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
             vm.LoadTranscriptFromDisk();
             _allAgents.Add(vm);
         }
@@ -3428,7 +3825,23 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void SaveAgents()
     {
-        var snapshot = _allAgents
+        var snapshot = CreateAgentRecordSnapshot();
+        _isDirtyForSave = true;
+
+        lock (_saveQueueLock)
+        {
+            _queuedSaveSnapshot = snapshot;
+            if (!_isSaveWorkerRunning)
+            {
+                _isSaveWorkerRunning = true;
+                _pendingSaveTask = Task.Run(DrainSaveQueueAsync);
+            }
+        }
+    }
+
+    private List<AgentRecord> CreateAgentRecordSnapshot()
+    {
+        return _allAgents
             .Select(a => new AgentRecord
             {
                 Id = a.Record.Id,
@@ -3453,19 +3866,50 @@ public sealed partial class MainViewModel : ObservableObject
                 UpdatedAtUtc = a.Record.UpdatedAtUtc
             })
             .ToList();
+    }
 
-        _pendingSaveTask = Task.Run(async () =>
+    private async Task DrainSaveQueueAsync()
+    {
+        while (true)
         {
+            List<AgentRecord>? batch;
+            lock (_saveQueueLock)
+            {
+                batch = _queuedSaveSnapshot;
+                _queuedSaveSnapshot = null;
+                if (batch is null)
+                {
+                    _isSaveWorkerRunning = false;
+                    return;
+                }
+            }
+
             await _saveLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                _store.SaveAgents(snapshot);
+                _store.SaveAgents(batch);
             }
             finally
             {
                 _saveLock.Release();
             }
-        });
+
+            bool queueEmptyNow;
+            lock (_saveQueueLock)
+            {
+                queueEmptyNow = _queuedSaveSnapshot is null;
+            }
+
+            if (queueEmptyNow)
+            {
+                _isDirtyForSave = false;
+                var client = _hostClient;
+                if (client is { IsConnected: true })
+                {
+                    _ = client.NotifyAgentsChangedAsync();
+                }
+            }
+        }
     }
 
     private async Task FlushSaveAsync()
@@ -3481,7 +3925,8 @@ public sealed partial class MainViewModel : ObservableObject
         await _saveLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            _store.SaveAgents(_allAgents.Select(a => a.Record).ToList());
+            _store.SaveAgents(CreateAgentRecordSnapshot());
+            _isDirtyForSave = false;
         }
         finally
         {
@@ -3589,6 +4034,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNeedsYou));
         OnPropertyChanged(nameof(HasWorking));
         OnPropertyChanged(nameof(HasDone));
+        OnPropertyChanged(nameof(HasAnyUngroupedAgents));
         OnPropertyChanged(nameof(HasCustomGroups));
         OnPropertyChanged(nameof(HasAnyAgents));
     }
@@ -3997,7 +4443,8 @@ public sealed partial class MainViewModel : ObservableObject
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
-            new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync())
+            new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync()),
+            new("Stop Background Host & Quit", string.Empty, "stop kill shutdown host daemon quit exit all", () => _ = ShutdownHostAndQuitAsync())
         };
 
         foreach (var agent in GetFlatAgents())

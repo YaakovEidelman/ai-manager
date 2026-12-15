@@ -833,3 +833,29 @@ public sealed partial class AskUserQuestionPromptItem : ConversationItem
     [RelayCommand]
     public Task CancelAsync() => CancelCallback?.Invoke(this) ?? Task.CompletedTask;
 }
+
+public sealed partial class AssistantAttachmentItem : ConversationItem
+{
+    public required string Kind { get; init; }
+    public required string Title { get; init; }
+    public string? MediaType { get; init; }
+    public string? Base64Data { get; init; }
+    public string? Url { get; init; }
+    public string? TextContent { get; init; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExpandChevron))]
+    private bool _isExpanded;
+
+    public string ExpandChevron => IsExpanded ? "▾" : "▸";
+    public bool IsThinking => string.Equals(Kind, "thinking", StringComparison.OrdinalIgnoreCase);
+    public bool IsImage => string.Equals(Kind, "image", StringComparison.OrdinalIgnoreCase);
+    public bool IsMarkdownBody => string.Equals(Kind, "search_results", StringComparison.OrdinalIgnoreCase);
+    public string HeaderText => string.IsNullOrWhiteSpace(MediaType) ? Title : $"{Title} ({MediaType})";
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        IsExpanded = !IsExpanded;
+    }
+}

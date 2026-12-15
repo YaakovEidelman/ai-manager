@@ -93,6 +93,31 @@ public sealed class ConversationBuilder
                 }
                 break;
 
+            case AssistantAttachmentEvent attEv:
+                if (!_seenUuids.Add(attEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && attEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                items.Add(new AssistantAttachmentItem
+                {
+                    Kind = attEv.Kind,
+                    Title = attEv.Title,
+                    MediaType = attEv.MediaType,
+                    Base64Data = attEv.Base64Data,
+                    Url = attEv.Url,
+                    TextContent = attEv.TextContent,
+                    IsExpanded = string.Equals(attEv.Kind, "image", StringComparison.OrdinalIgnoreCase),
+                    ParentToolUseId = attEv.ParentToolUseId,
+                    Timestamp = attEv.Timestamp
+                });
+                break;
+
             case ToolUseEvent toolEv:
                 if (!_seenUuids.Add(toolEv.Uuid))
                 {

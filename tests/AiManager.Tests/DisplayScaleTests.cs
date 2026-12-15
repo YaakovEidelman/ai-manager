@@ -155,6 +155,108 @@ public sealed class DisplayScaleTests
     }
 
     [Fact]
+    public void ParseModernLinuxCompositorsAndDpiFiles_ExtractsExpectedScales()
+    {
+        var kwinJson = """
+            [
+              {
+                "name": "outputs",
+                "data": [
+                  { "scale": 1.25, "enabled": true, "priority": 1 },
+                  { "scale": 1.75, "enabled": true, "priority": 0 }
+                ]
+              }
+            ]
+            """;
+        Assert.Equal(1.75, DisplayScaleService.ParseKwinOutputConfigJson(kwinJson));
+
+        var kscreenOutput = """
+            Output: 1 eDP-1
+                    enabled
+                    priority 1
+                    Scale: 1.5
+            Output: 2 HDMI-1
+                    disabled
+                    Scale: 2
+            """;
+        Assert.Equal(1.5, DisplayScaleService.ParseKscreenDoctorOutput(kscreenOutput));
+
+        var mutterOutput = "(uint32 1, [(0, 0, 1.5, uint32 0, true, [('eDP-1', 'BOE', '0x0001', '0x0000')], {})])";
+        Assert.Equal(1.5, DisplayScaleService.ParseMutterDisplayConfigOutput(mutterOutput));
+
+        var hyprJson = """
+            [
+              { "name": "HDMI-A-1", "scale": 1.0, "focused": false },
+              { "name": "eDP-1", "scale": 1.6, "focused": true }
+            ]
+            """;
+        Assert.Equal(1.6, DisplayScaleService.ParseHyprctlMonitorsJson(hyprJson));
+
+        var swayJson = """
+            [
+              { "name": "HDMI-A-1", "active": false, "scale": 2.0 },
+              { "name": "eDP-1", "active": true, "focused": true, "scale": 1.5 }
+            ]
+            """;
+        Assert.Equal(1.5, DisplayScaleService.ParseSwayOutputsJson(swayJson));
+
+        var wlrOutput = """
+            eDP-1 "Vendor"
+              Enabled: yes
+              Scale: 1.500000
+            """;
+        Assert.Equal(1.5, DisplayScaleService.ParseWlrRandrOutput(wlrOutput));
+
+        Assert.Equal(1.5, DisplayScaleService.ParseGtkSettingsIni("[Settings]\ngtk-xft-dpi=147456\n"));
+        Assert.Equal(1.25, DisplayScaleService.ParseXsettingsdConf("Xft/DPI 122880\n"));
+    }
+
+    [Fact]
+    public void DetectLinuxDesktopScale_DoesNotShortCircuitOnDefaultUnitTextScaling()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "fake-home-unit");
+        var kwinPath = Path.Combine(home, ".config", "kwinoutputconfig.json");
+        var files = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [kwinPath] = """[{"name":"outputs","data":[{"scale":1.5,"enabled":true,"priority":0}]}]"""
+        };
+
+        var fromKwin = DisplayScaleService.DetectLinuxDesktopScale(
+            readFile: p => files.TryGetValue(p, out var val) ? val : null,
+            runCommand: (exe, args) => exe == "gsettings" && args.Contains("text-scaling-factor", StringComparison.Ordinal)
+                ? "1.0"
+                : null,
+            getEnv: _ => null,
+            homeDir: home);
+        Assert.Equal(1.5, fromKwin);
+
+        var fromXftAfterUnitTextScale = DisplayScaleService.DetectLinuxDesktopScale(
+            readFile: _ => null,
+            runCommand: (exe, args) =>
+            {
+                if (exe == "gsettings" && args.Contains("text-scaling-factor", StringComparison.Ordinal))
+                {
+                    return "1.0";
+                }
+
+                if (exe == "xrdb")
+                {
+                    return "Xft.dpi: 144\n";
+                }
+
+                return null;
+            },
+            getEnv: k => k == "DISPLAY" ? ":0" : null,
+            homeDir: home);
+        Assert.Equal(1.5, fromXftAfterUnitTextScale);
+
+        Assert.Equal(2.0, DisplayScaleService.ComputeLayoutMultiplier(null, 1.0, 1.0, isLinux: true, screenPixelWidth: 3840));
+        Assert.Equal(1.25, DisplayScaleService.ComputeLayoutMultiplier(null, 1.0, 1.0, isLinux: true, screenPixelWidth: 2560));
+        Assert.Equal(1.0, DisplayScaleService.ComputeLayoutMultiplier(null, 1.0, 2.0, isLinux: true, screenPixelWidth: 3840));
+        Assert.Equal(1.0, DisplayScaleService.ComputeLayoutMultiplier(null, 1.0, 1.0, isLinux: false, screenPixelWidth: 3840));
+    }
+
+    [Fact]
     public async Task MainViewModel_SaveSettings_PersistsAndReloadsUiScale()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-scale-vm-{Guid.NewGuid():N}");

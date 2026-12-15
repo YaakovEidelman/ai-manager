@@ -17,6 +17,16 @@ public sealed record LocalShellCommandEvent(string Uuid, string Command, string?
 public sealed record LocalShellOutputEvent(string Uuid, string Output, bool IsError, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record SkillPromptEvent(string Uuid, string SkillName, string Content, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record AssistantAttachmentEvent(
+    string Uuid,
+    string Kind,
+    string Title,
+    string? MediaType,
+    string? Base64Data,
+    string? Url,
+    string? TextContent,
+    string? ParentToolUseId,
+    DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null) : ClaudeEvent;
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
@@ -37,6 +47,10 @@ public sealed record SlashCommandOutputEvent(string Uuid, string Output, bool Is
 
 public static class ClaudeProtocol
 {
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new()
+    {
+        WriteIndented = true
+    };
     public static string BuildInitializeRequest(string requestId)
     {
         var payload = new
@@ -882,6 +896,54 @@ public static class ClaudeProtocol
                 var entry = CreateToolCallEntry(toolUseId, parentToolUseId, toolName, input);
                 events.Add(new ToolUseEvent($"{uuid}:tool:{toolUseId}", entry, timestamp));
             }
+            else if (blockType == "redacted_thinking")
+            {
+            }
+            else if (blockType == "thinking")
+            {
+                var thinking = GetString(block, "thinking");
+                if (!string.IsNullOrWhiteSpace(thinking))
+                {
+                    events.Add(new AssistantAttachmentEvent(
+                        $"{uuid}:thinking:{index}",
+                        "thinking",
+                        "thought",
+                        null,
+                        null,
+                        null,
+                        thinking,
+                        parentToolUseId,
+                        timestamp));
+                }
+            }
+            else if (blockType == "image")
+            {
+                if (TryParseImageAttachment(block, $"{uuid}:image:{index}", parentToolUseId, timestamp, out var imageEvent))
+                {
+                    events.Add(imageEvent);
+                }
+            }
+            else if (blockType == "document")
+            {
+                events.Add(ParseDocumentAttachment(block, $"{uuid}:document:{index}", parentToolUseId, timestamp));
+            }
+            else if (blockType == "web_search_tool_result")
+            {
+                events.Add(ParseWebSearchAttachment(block, $"{uuid}:search:{index}", parentToolUseId, timestamp));
+            }
+            else if (!string.IsNullOrWhiteSpace(blockType))
+            {
+                events.Add(new AssistantAttachmentEvent(
+                    $"{uuid}:{blockType}:{index}",
+                    blockType,
+                    blockType,
+                    null,
+                    null,
+                    null,
+                    FormatBlockJson(block),
+                    parentToolUseId,
+                    timestamp));
+            }
 
             index++;
         }
@@ -1666,6 +1728,149 @@ public static class ClaudeProtocol
         }
 
         return null;
+    }
+
+    private static bool TryParseImageAttachment(
+        JsonElement block,
+        string uuid,
+        string? parentToolUseId,
+        DateTimeOffset timestamp,
+        out AssistantAttachmentEvent attachment)
+    {
+        attachment = null!;
+        if (!block.TryGetProperty("source", out var source) || source.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var sourceType = GetString(source, "type");
+        var mediaType = GetString(source, "media_type");
+        var data = string.Equals(sourceType, "base64", StringComparison.OrdinalIgnoreCase)
+            ? GetString(source, "data")
+            : null;
+        var url = string.Equals(sourceType, "url", StringComparison.OrdinalIgnoreCase)
+            ? GetString(source, "url")
+            : null;
+
+        if (string.IsNullOrWhiteSpace(data) && string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        var title = GetString(block, "title");
+        attachment = new AssistantAttachmentEvent(
+            uuid,
+            "image",
+            string.IsNullOrWhiteSpace(title) ? "image" : title,
+            mediaType,
+            data,
+            url,
+            null,
+            parentToolUseId,
+            timestamp);
+        return true;
+    }
+
+    private static AssistantAttachmentEvent ParseDocumentAttachment(
+        JsonElement block,
+        string uuid,
+        string? parentToolUseId,
+        DateTimeOffset timestamp)
+    {
+        var title = GetString(block, "title");
+        var displayTitle = string.IsNullOrWhiteSpace(title) ? "document" : title;
+        string? mediaType = null;
+        string? url = null;
+        string? textContent = null;
+
+        if (block.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.Object)
+        {
+            var sourceType = GetString(source, "type");
+            mediaType = GetString(source, "media_type");
+            if (string.Equals(sourceType, "text", StringComparison.OrdinalIgnoreCase))
+            {
+                textContent = GetString(source, "data") ?? GetString(source, "text");
+            }
+            else if (string.Equals(sourceType, "url", StringComparison.OrdinalIgnoreCase))
+            {
+                url = GetString(source, "url");
+            }
+            else if (string.Equals(sourceType, "base64", StringComparison.OrdinalIgnoreCase))
+            {
+                textContent = string.IsNullOrWhiteSpace(mediaType)
+                    ? "[base64 document attached]"
+                    : $"[{mediaType} document attached]";
+            }
+            else
+            {
+                textContent = FormatBlockJson(block);
+            }
+        }
+        else
+        {
+            textContent = FormatBlockJson(block);
+        }
+
+        return new AssistantAttachmentEvent(
+            uuid,
+            "document",
+            displayTitle,
+            mediaType,
+            null,
+            url,
+            textContent,
+            parentToolUseId,
+            timestamp);
+    }
+
+    private static AssistantAttachmentEvent ParseWebSearchAttachment(
+        JsonElement block,
+        string uuid,
+        string? parentToolUseId,
+        DateTimeOffset timestamp)
+    {
+        var lines = new List<string>();
+        if (block.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in content.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var url = GetString(item, "url");
+                var title = GetString(item, "title");
+                if (!string.IsNullOrWhiteSpace(url))
+                {
+                    var label = string.IsNullOrWhiteSpace(title) ? url : title.Replace('[', '(').Replace(']', ')');
+                    lines.Add($"- [{label}]({url})");
+                }
+                else if (!string.IsNullOrWhiteSpace(title))
+                {
+                    lines.Add($"- {title}");
+                }
+            }
+        }
+
+        var body = lines.Count > 0 ? string.Join('\n', lines) : FormatBlockJson(block);
+        return new AssistantAttachmentEvent(
+            uuid,
+            "search_results",
+            "web search results",
+            null,
+            null,
+            null,
+            body,
+            parentToolUseId,
+            timestamp);
+    }
+
+    private static string FormatBlockJson(JsonElement block)
+    {
+        const int maxChars = 16384;
+        var json = JsonSerializer.Serialize(block, IndentedJsonOptions);
+        return json.Length <= maxChars ? json : json[..maxChars] + "\n...";
     }
 
     private static string ShortenPath(string path)

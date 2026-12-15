@@ -96,6 +96,99 @@ public sealed class GroupsAndMascotTests
     }
 
     [Fact]
+    public async Task ChatGroups_DragAndDropHelpersMoveChatsAndClearState()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-manager-group-dnd-{Guid.NewGuid():N}");
+        var workDir = Path.Combine(root, "work");
+        var claudeRoot = Path.Combine(root, "claude");
+        var archiveDir = Path.Combine(root, "archive");
+        var metaPath = Path.Combine(root, "meta.json");
+        var cachePath = Path.Combine(root, "cache.json");
+        Directory.CreateDirectory(workDir);
+        Directory.CreateDirectory(claudeRoot);
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                Path.Combine(root, "models.json"));
+
+            var now = DateTimeOffset.UtcNow;
+            store.SaveAgents(
+            [
+                new AgentRecord { Id = "root1", Name = "main-chat", WorkingDirectory = workDir, Status = AgentStatus.Done, UpdatedAtUtc = now },
+                new AgentRecord { Id = "fork1", ParentAgentId = "root1", Name = "fork-chat", WorkingDirectory = workDir, Status = AgentStatus.Done, UpdatedAtUtc = now.AddMinutes(-1) }
+            ]);
+
+            var catalog = new ClaudeSessionCatalog(claudeRoot, archiveDir, metaPath, cachePath);
+            var vm = new MainViewModel(store, catalog);
+
+            Assert.True(vm.CreateGroup("Alpha"));
+            Assert.True(vm.CreateGroup("Beta"));
+
+            var alpha = vm.CustomGroups[0];
+            var beta = vm.CustomGroups[1];
+            alpha.IsExpanded = false;
+
+            var rootAgent = vm.DoneAgents.Single(a => a.Id == "root1");
+            var forkAgent = rootAgent.Forks.Single(f => f.Id == "fork1");
+
+            Assert.True(vm.HasAnyUngroupedAgents);
+            Assert.False(vm.CanDropAgentToUngrouped(rootAgent));
+            Assert.False(vm.DropAgentToUngrouped(rootAgent));
+            Assert.False(vm.CanDropAgentOnGroup(null, alpha));
+            Assert.False(vm.CanDropAgentOnGroup(rootAgent, null));
+            Assert.True(vm.CanDropAgentOnGroup(rootAgent, alpha));
+
+            vm.SetSidebarDropTarget(alpha, false);
+            Assert.True(alpha.IsDropTarget);
+            Assert.False(beta.IsDropTarget);
+            Assert.False(vm.IsUngroupedDropTarget);
+
+            Assert.True(vm.DropAgentOnGroup(rootAgent, alpha));
+            Assert.True(alpha.IsExpanded);
+            Assert.False(vm.HasAnyUngroupedAgents);
+            Assert.Single(alpha.Agents);
+            Assert.Equal("root1", alpha.Agents[0].Id);
+            Assert.False(vm.CanDropAgentOnGroup(rootAgent, alpha));
+            Assert.False(vm.DropAgentOnGroup(rootAgent, alpha));
+
+            Assert.True(vm.CanDropAgentOnGroup(forkAgent, beta));
+            Assert.True(vm.DropAgentOnGroup(forkAgent, beta));
+            Assert.Equal("Beta", vm.GetAgentGroupName(forkAgent));
+            Assert.Equal("Beta", vm.GetAgentGroupName(rootAgent));
+            Assert.Empty(alpha.Agents);
+            Assert.Single(beta.Agents);
+
+            Assert.True(vm.CanDropAgentToUngrouped(forkAgent));
+            vm.IsDraggingGroupedAgent = true;
+            vm.SetSidebarDropTarget(null, true);
+            Assert.True(vm.IsUngroupedDropTarget);
+            Assert.False(beta.IsDropTarget);
+
+            Assert.True(vm.DropAgentToUngrouped(forkAgent));
+            Assert.Null(vm.GetAgentGroupName(rootAgent));
+            Assert.Empty(beta.Agents);
+            Assert.True(vm.HasAnyUngroupedAgents);
+            Assert.Single(vm.DoneAgents);
+
+            vm.ClearSidebarDragState();
+            Assert.False(vm.IsDraggingGroupedAgent);
+            Assert.False(vm.IsUngroupedDropTarget);
+            Assert.False(alpha.IsDropTarget);
+            Assert.False(beta.IsDropTarget);
+
+            await vm.ShutdownAllAsync();
+        }
+        finally
+        {
+            await Task.Delay(50);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void WorkingMascot_SupportsActiveAndIdleStates()
     {
         var mascot = new WorkingMascot();

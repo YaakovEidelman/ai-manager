@@ -27,4 +27,11 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\AiManager.Host\HostPaths.cs" Link="Services\HostPaths.cs" />
+    <Compile Include="..\AiManager.Host\HostProtocol.cs" Link="Services\HostProtocol.cs" />
+    <Compile Include="..\AiManager.Host\HostedClaudeSession.cs" Link="Services\HostedClaudeSession.cs" />
+    <Compile Include="..\AiManager.Host\AgentHostServer.cs" Link="Services\AgentHostServer.cs" />
+  </ItemGroup>
 </Project>

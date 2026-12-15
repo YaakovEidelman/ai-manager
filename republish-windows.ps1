@@ -2,7 +2,9 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = $PSScriptRoot
 $projectPath = Join-Path $repoRoot "src\AiManager\AiManager.csproj"
+$hostProjectPath = Join-Path $repoRoot "src\AiManager.Host\AiManager.Host.csproj"
 $publishDir = Join-Path $repoRoot "publish\win-x64"
+$hostPublishDir = Join-Path $repoRoot "publish\win-x64-host"
 $installDir = Join-Path $env:LOCALAPPDATA "ai-manager"
 
 Get-Process -Name "ai-manager" -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -13,9 +15,24 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+& dotnet publish $hostProjectPath -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $hostPublishDir
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 Get-ChildItem -Path $publishDir -File | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination (Join-Path $installDir $_.Name) -Force
+}
+
+$hostRunning = Get-Process -Name "ai-manager-host" -ErrorAction SilentlyContinue
+if (-not $hostRunning) {
+    Get-ChildItem -Path $hostPublishDir -File | ForEach-Object {
+        Copy-Item -Path $_.FullName -Destination (Join-Path $installDir $_.Name) -Force
+    }
+}
+else {
+    Write-Output "Keeping running ai-manager-host intact so live sessions stay active (stop host in UI to update host binary)."
 }
 
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")

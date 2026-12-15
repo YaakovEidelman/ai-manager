@@ -17,6 +17,9 @@
 
     <SolidColorBrush x:Key="BgMain">#FAFAF8</SolidColorBrush>
     <SolidColorBrush x:Key="BgSidebar">#F3F3F0</SolidColorBrush>
+    <SolidColorBrush x:Key="BgGroupCard">#F8F8F5</SolidColorBrush>
+    <SolidColorBrush x:Key="BgGroupHeader">#EAEAE4</SolidColorBrush>
+    <SolidColorBrush x:Key="BgGroupHeaderHover">#E1E1D9</SolidColorBrush>
     <SolidColorBrush x:Key="BgSurface">#FFFFFF</SolidColorBrush>
     <SolidColorBrush x:Key="BgCode">#F1F2EE</SolidColorBrush>
     <SolidColorBrush x:Key="BgHover">#E8E8E3</SolidColorBrush>
@@ -25,6 +28,7 @@
     <SolidColorBrush x:Key="BgBackdrop">#40000000</SolidColorBrush>
 
     <SolidColorBrush x:Key="BorderSubtle">#E2E2DC</SolidColorBrush>
+    <SolidColorBrush x:Key="BorderGroupCard">#CFCFC6</SolidColorBrush>
     <SolidColorBrush x:Key="BorderHover">#CECEC6</SolidColorBrush>
     <SolidColorBrush x:Key="BorderFocus">#BDBDB5</SolidColorBrush>
 
@@ -52,6 +56,19 @@
     <SolidColorBrush x:Key="SlashModeText">#1A62C6</SolidColorBrush>
     <SolidColorBrush x:Key="CompactBg">#F4F4F0</SolidColorBrush>
     <SolidColorBrush x:Key="CompactBorder">#D9D9D1</SolidColorBrush>
+    <SolidColorBrush x:Key="BgTableHeader">#EAEAE4</SolidColorBrush>
+    <SolidColorBrush x:Key="BgTableRowAlt">#F7F7F4</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffAddBg">#241D7A46</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffAddText">#1D7A46</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffRemoveBg">#22B83B3B</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffRemoveText">#B83B3B</SolidColorBrush>
+    <SolidColorBrush x:Key="SelectionBg">#B5D5FF</SolidColorBrush>
+    <SolidColorBrush x:Key="SelectionFg">#111827</SolidColorBrush>
+    <SolidColorBrush x:Key="BgInlineCode">#141B1E23</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutNoteBorder">#1A62C6</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutTipBorder">#1D7A46</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutWarnBorder">#B86A0B</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutCautionBorder">#B83B3B</SolidColorBrush>
   </Styles.Resources>
 
   <Style Selector="Window">
@@ -66,6 +83,8 @@
 
   <Style Selector="SelectableTextBlock">
     <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="SelectionBrush" Value="{StaticResource SelectionBg}" />
+    <Setter Property="SelectionForegroundBrush" Value="{StaticResource SelectionFg}" />
   </Style>
 
   <Style Selector="TextBox">
@@ -74,6 +93,8 @@
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}" />
+    <Setter Property="SelectionBrush" Value="{StaticResource SelectionBg}" />
+    <Setter Property="SelectionForegroundBrush" Value="{StaticResource SelectionFg}" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
   </Style>
 
@@ -359,13 +380,121 @@
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="12,10" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Border.md-code-header">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="12,5,8,5" />
+  </Style>
+
+  <Style Selector="TextBlock.md-code-lang">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
   <Style Selector="SelectableTextBlock.md-code-text">
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
     <Setter Property="Foreground" Value="{StaticResource TextCode}" />
     <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="SelectableTextBlock.md-code-block-text">
+    <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="Foreground" Value="{StaticResource TextCode}" />
+    <Setter Property="TextWrapping" Value="NoWrap" />
+  </Style>
+
+  <Style Selector="Border.md-table-wrap">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <Style Selector="Border.md-table-header-cell">
+    <Setter Property="Background" Value="{StaticResource BgTableHeader}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="Padding" Value="10,7" />
+  </Style>
+
+  <Style Selector="Border.md-table-cell">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="Padding" Value="10,6" />
+  </Style>
+
+  <Style Selector="Border.md-table-cell-alt">
+    <Setter Property="Background" Value="{StaticResource BgTableRowAlt}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="Padding" Value="10,6" />
+  </Style>
+
+  <Style Selector="Border.md-blockquote">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+    <Setter Property="CornerRadius" Value="0,4,4,0" />
+    <Setter Property="Padding" Value="12,8" />
+  </Style>
+
+  <Style Selector="Border.md-blockquote.callout-note">
+    <Setter Property="BorderBrush" Value="{StaticResource CalloutNoteBorder}" />
+    <Setter Property="Background" Value="{StaticResource BedrockBg}" />
+  </Style>
+
+  <Style Selector="Border.md-blockquote.callout-tip">
+    <Setter Property="BorderBrush" Value="{StaticResource CalloutTipBorder}" />
+    <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
+  </Style>
+
+  <Style Selector="Border.md-blockquote.callout-important">
+    <Setter Property="BorderBrush" Value="{StaticResource CalloutNoteBorder}" />
+    <Setter Property="Background" Value="{StaticResource SlashModeBg}" />
+  </Style>
+
+  <Style Selector="Border.md-blockquote.callout-warning">
+    <Setter Property="BorderBrush" Value="{StaticResource CalloutWarnBorder}" />
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+  </Style>
+
+  <Style Selector="Border.md-blockquote.callout-caution">
+    <Setter Property="BorderBrush" Value="{StaticResource CalloutCautionBorder}" />
+    <Setter Property="Background" Value="{StaticResource DiffRemoveBg}" />
+  </Style>
+
+  <Style Selector="Border.md-hr">
+    <Setter Property="Height" Value="1" />
+    <Setter Property="Background" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="Margin" Value="0,4" />
+  </Style>
+
+  <Style Selector="Border.md-image-card">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="10" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <Style Selector="Border.attachment-card">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="10,7" />
+  </Style>
+
+  <Style Selector="Border.sidebar-host-bar">
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="Padding" Value="12,7,8,7" />
   </Style>
 
   <Style Selector="Border.sidebar-footer-bar">
@@ -729,7 +858,7 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Padding" Value="5,7" />
-    <Setter Property="Margin" Value="0,0,10,0" />
+    <Setter Property="Margin" Value="0,0,14,0" />
   </Style>
 
   <Style Selector="Border.raw-json-rail">
@@ -738,7 +867,7 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Padding" Value="5,7" />
-    <Setter Property="Margin" Value="0,0,10,0" />
+    <Setter Property="Margin" Value="0,0,14,0" />
   </Style>
 
   <Style Selector="Border.json-dot-pill">
@@ -990,27 +1119,153 @@
   </Style>
 
   <Style Selector="Border.working-indicator">
-    <Setter Property="Padding" Value="28,2,28,6" />
+    <Setter Property="Padding" Value="60,2,60,6" />
     <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Border.sidebar-section-divider">
+    <Setter Property="Height" Value="1" />
+    <Setter Property="Background" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="Margin" Value="10,2,10,0" />
+  </Style>
+
+  <Style Selector="TextBlock.sidebar-section-label">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+    <Setter Property="Margin" Value="14,0,12,2" />
+    <Setter Property="LetterSpacing" Value="1" />
+  </Style>
+
+  <Style Selector="Border.sidebar-ungrouped-zone">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
+    <Setter Property="Margin" Value="6,0" />
+    <Setter Property="Padding" Value="0,2" />
+  </Style>
+
+  <Style Selector="Border.sidebar-ungrouped-zone.drag-over">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+  </Style>
+
+  <Style Selector="Border.ungroup-drop-hint">
+    <Setter Property="Background" Value="{StaticResource BgGroupCard}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderGroupCard}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Margin" Value="4,4,4,2" />
+    <Setter Property="Padding" Value="8,7" />
+  </Style>
+
+  <Style Selector="Border.ungroup-drop-hint.drag-over">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-card">
+    <Setter Property="Background" Value="{StaticResource BgGroupCard}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderGroupCard}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
+    <Setter Property="Margin" Value="8,0" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-card.needs-you">
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-card.drag-over">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-header">
+    <Setter Property="Background" Value="{StaticResource BgGroupHeader}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderGroupCard}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="10,8,6,8" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-header:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgGroupHeaderHover}" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-header.collapsed">
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-card.drag-over Border.sidebar-group-header">
+    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
   </Style>
 
   <Style Selector="Button.group-header-btn">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="Padding" Value="0" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
   </Style>
 
   <Style Selector="Button.group-header-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="TextBlock.group-card-title">
+    <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="LetterSpacing" Value="0.3" />
+  </Style>
+
+  <Style Selector="Border.group-count-badge">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderGroupCard}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="6,1" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-body">
+    <Setter Property="Padding" Value="0,4,0,5" />
+  </Style>
+
+  <Style Selector="Border.sidebar-group-card Border.agent-row">
+    <Setter Property="Margin" Value="4,1" />
+    <Setter Property="Padding" Value="8,7" />
   </Style>
 
   <Style Selector="TextBlock.group-empty-hint">
     <Setter Property="FontSize" Value="11" />
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
-    <Setter Property="Margin" Value="22,2,12,2" />
+    <Setter Property="Margin" Value="10,6,10,6" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Border.agent-row.dragging">
+    <Setter Property="Opacity" Value="0.4" />
+  </Style>
+
+  <Style Selector="Border.fork-row.dragging">
+    <Setter Property="Opacity" Value="0.4" />
+  </Style>
+
+  <Style Selector="Border.drag-ghost">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="10,7" />
+    <Setter Property="BoxShadow" Value="0 8 20 0 #26000000" />
+    <Setter Property="Opacity" Value="0.96" />
+    <Setter Property="MaxWidth" Value="220" />
   </Style>
 
   <Style Selector="Border.tag-pill-bedrock">

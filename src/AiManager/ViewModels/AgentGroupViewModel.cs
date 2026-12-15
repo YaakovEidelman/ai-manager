@@ -24,6 +24,9 @@ public sealed partial class AgentGroupViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ExpandChevron))]
     private bool _isExpanded = true;
 
+    [ObservableProperty]
+    private bool _isDropTarget;
+
     public string ExpandChevron => IsExpanded ? "\u25be" : "\u25b8";
 
     public bool HasNeedsYou => Agents.Any(a => a.Status == AgentStatus.NeedsYou);

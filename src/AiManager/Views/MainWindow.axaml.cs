@@ -28,11 +28,29 @@ public sealed partial class MainWindow : Window
     private bool _userScrolledManually;
     private double _savedTerminalWidth = 480;
     private double _activeLayoutScale = 1.0;
+    private AgentViewModel? _dragCandidateAgent;
+    private Border? _dragCandidateRow;
+    private Point _dragStartPoint;
+    private bool _isDraggingAgent;
+    private AgentGroupViewModel? _hoveredDropGroup;
+    private bool _hoveredUngrouped;
+    private readonly ConversationSelectionCoordinator _conversationSelection;
+    private readonly ConversationSelectionCoordinator _subagentSelection;
 
     public MainWindow()
     {
         InitializeComponent();
+        _conversationSelection = new ConversationSelectionCoordinator(
+            ConversationScroll,
+            () => ViewModel?.SelectedAgent?.WorkingDirectory);
+        _subagentSelection = new ConversationSelectionCoordinator(
+            SubagentConversationScroll,
+            () => ViewModel?.SelectedAgent?.WorkingDirectory);
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
+        AddHandler(PointerReleasedEvent, OnWindowPointerReleased, RoutingStrategies.Tunnel);
+        PointerCaptureLost += OnWindowPointerCaptureLost;
+        Deactivated += (_, _) => CancelSidebarAgentDrag();
         MessageInput.PropertyChanged += MessageInput_PropertyChanged;
         SideTerminalControl.EnvProvider = () => ViewModel?.GetMergedEnvironmentFor(ViewModel.SelectedAgent);
         DataContextChanged += OnDataContextChanged;
@@ -92,11 +110,15 @@ public sealed partial class MainWindow : Window
 
     private void ApplyUiScale()
     {
+        var screenWidth = Screens.ScreenFromWindow(this)?.Bounds.Width
+            ?? Screens.Primary?.Bounds.Width
+            ?? 0;
         var nextScale = DisplayScaleService.ComputeLayoutMultiplier(
             ViewModel?.ConfiguredUiScale,
             ViewModel?.DetectedDesktopScale ?? 1.0,
             RenderScaling,
-            OperatingSystem.IsLinux());
+            OperatingSystem.IsLinux(),
+            screenWidth);
         ViewModel?.UpdateEffectiveUiScale(nextScale, RenderScaling);
         _activeLayoutScale = nextScale;
         RootScaleHost.LayoutTransform = Math.Abs(nextScale - 1.0) < 0.005
@@ -234,6 +256,8 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _conversationSelection.Dispose();
+        _subagentSelection.Dispose();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
     }
@@ -247,7 +271,15 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
         {
+            _conversationSelection.ClearSelection();
+            _subagentSelection.ClearSelection();
             HookSelectedAgentTerminal(ViewModel.SelectedAgent);
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.SelectedSubagent))
+        {
+            _subagentSelection.ClearSelection();
             return;
         }
 
@@ -463,6 +495,25 @@ public sealed partial class MainWindow : Window
         if (SideTerminalControl.IsFocused)
         {
             return;
+        }
+
+        if (!hasOpenModal &&
+            KeyChord.NormalizeModifiers(e.KeyModifiers) == KeyModifiers.Control &&
+            e.Key == Key.C)
+        {
+            if (focusedBefore is TextBox focusedTextBox &&
+                focusedTextBox.SelectionStart != focusedTextBox.SelectionEnd)
+            {
+                return;
+            }
+
+            var coordinator = vm.IsViewingSubagent ? _subagentSelection : _conversationSelection;
+            if (coordinator.HasSelection)
+            {
+                _ = coordinator.CopySelectionToClipboardAsync(this);
+                e.Handled = true;
+                return;
+            }
         }
 
         if (e.Key == Key.Escape && HandleEscapeFallback(vm))
@@ -911,6 +962,12 @@ public sealed partial class MainWindow : Window
 
     private bool HandleEscapeFallback(MainViewModel vm)
     {
+        if (_isDraggingAgent)
+        {
+            CancelSidebarAgentDrag();
+            return true;
+        }
+
         if (vm.IsPaletteOpen)
         {
             vm.ClosePalette();
@@ -1424,6 +1481,7 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Border { DataContext: AgentViewModel agent } row &&
             !IsInsideButton(e.Source as Visual, row) &&
+            e.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
             ViewModel is not null)
         {
             ViewModel.SelectAgent(agent);
@@ -1436,7 +1494,213 @@ public sealed partial class MainWindow : Window
                 MessageInput.Focus();
                 MessageInput.CaretIndex = (MessageInput.Text ?? string.Empty).Length;
             }
+
+            if (ViewModel.HasCustomGroups)
+            {
+                _dragCandidateAgent = agent;
+                _dragCandidateRow = row;
+                _dragStartPoint = e.GetPosition(DragOverlayCanvas);
+                _isDraggingAgent = false;
+            }
         }
+    }
+
+    private void OnWindowPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_dragCandidateAgent is null || ViewModel is null)
+        {
+            return;
+        }
+
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            CancelSidebarAgentDrag(e.Pointer);
+            return;
+        }
+
+        var overlayPos = e.GetPosition(DragOverlayCanvas);
+        if (!_isDraggingAgent)
+        {
+            var dx = overlayPos.X - _dragStartPoint.X;
+            var dy = overlayPos.Y - _dragStartPoint.Y;
+            if (dx * dx + dy * dy < 36.0)
+            {
+                return;
+            }
+
+            _isDraggingAgent = true;
+            e.Pointer.Capture(this);
+            _dragCandidateRow?.Classes.Add("dragging");
+            ViewModel.IsDraggingGroupedAgent = ViewModel.CanDropAgentToUngrouped(_dragCandidateAgent);
+            DragGhostTitle.Text = _dragCandidateAgent.Name;
+            DragGhostCard.IsVisible = true;
+        }
+
+        Canvas.SetLeft(DragGhostCard, Math.Max(4, overlayPos.X + 12));
+        Canvas.SetTop(DragGhostCard, Math.Max(4, overlayPos.Y - 14));
+
+        var sidebarPos = e.GetPosition(SidebarScrollViewer);
+        TryAutoScrollSidebar(sidebarPos);
+        UpdateSidebarDropTarget(sidebarPos);
+    }
+
+    private void OnWindowPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_dragCandidateAgent is null)
+        {
+            return;
+        }
+
+        if (_isDraggingAgent && ViewModel is not null)
+        {
+            var agent = _dragCandidateAgent;
+            var targetGroup = _hoveredDropGroup;
+            var targetUngrouped = _hoveredUngrouped;
+            CancelSidebarAgentDrag(e.Pointer);
+
+            if (targetGroup is not null)
+            {
+                ViewModel.DropAgentOnGroup(agent, targetGroup);
+            }
+            else if (targetUngrouped)
+            {
+                ViewModel.DropAgentToUngrouped(agent);
+            }
+
+            e.Handled = true;
+        }
+        else
+        {
+            _dragCandidateAgent = null;
+            _dragCandidateRow = null;
+        }
+    }
+
+    private void OnWindowPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_isDraggingAgent)
+        {
+            CancelSidebarAgentDrag();
+        }
+    }
+
+    private void TryAutoScrollSidebar(Point sidebarPos)
+    {
+        var width = SidebarScrollViewer.Bounds.Width;
+        var height = SidebarScrollViewer.Bounds.Height;
+        if (sidebarPos.X < 0 || sidebarPos.X > width || sidebarPos.Y < 0 || sidebarPos.Y > height)
+        {
+            return;
+        }
+
+        var maxY = Math.Max(0, SidebarScrollViewer.Extent.Height - SidebarScrollViewer.Viewport.Height);
+        if (maxY <= 0)
+        {
+            return;
+        }
+
+        var current = SidebarScrollViewer.Offset;
+        if (sidebarPos.Y < 28)
+        {
+            SidebarScrollViewer.Offset = new Vector(current.X, Math.Max(0, current.Y - 10));
+        }
+        else if (sidebarPos.Y > height - 28)
+        {
+            SidebarScrollViewer.Offset = new Vector(current.X, Math.Min(maxY, current.Y + 10));
+        }
+    }
+
+    private void UpdateSidebarDropTarget(Point sidebarPos)
+    {
+        if (_dragCandidateAgent is null || ViewModel is null)
+        {
+            return;
+        }
+
+        if (sidebarPos.X < 0 || sidebarPos.Y < 0 ||
+            sidebarPos.X > SidebarScrollViewer.Bounds.Width ||
+            sidebarPos.Y > SidebarScrollViewer.Bounds.Height)
+        {
+            _hoveredDropGroup = null;
+            _hoveredUngrouped = false;
+            ViewModel.SetSidebarDropTarget(null, false);
+            DragGhostHint.Text = "drag onto a group";
+            return;
+        }
+
+        foreach (var hit in SidebarScrollViewer.GetVisualsAt(sidebarPos))
+        {
+            foreach (var ancestor in hit.GetSelfAndVisualAncestors())
+            {
+                if (ReferenceEquals(ancestor, SidebarScrollViewer))
+                {
+                    break;
+                }
+
+                if (ancestor is Border { DataContext: AgentGroupViewModel group } card &&
+                    card.Classes.Contains("sidebar-group-card"))
+                {
+                    if (ViewModel.CanDropAgentOnGroup(_dragCandidateAgent, group))
+                    {
+                        _hoveredDropGroup = group;
+                        _hoveredUngrouped = false;
+                        ViewModel.SetSidebarDropTarget(group, false);
+                        DragGhostHint.Text = $"drop into {group.Name}";
+                    }
+                    else
+                    {
+                        _hoveredDropGroup = null;
+                        _hoveredUngrouped = false;
+                        ViewModel.SetSidebarDropTarget(null, false);
+                        DragGhostHint.Text = $"already in {group.Name}";
+                    }
+
+                    return;
+                }
+
+                if (ReferenceEquals(ancestor, SidebarUngroupedZone))
+                {
+                    if (ViewModel.CanDropAgentToUngrouped(_dragCandidateAgent))
+                    {
+                        _hoveredDropGroup = null;
+                        _hoveredUngrouped = true;
+                        ViewModel.SetSidebarDropTarget(null, true);
+                        DragGhostHint.Text = "drop to ungroup";
+                    }
+                    else
+                    {
+                        _hoveredDropGroup = null;
+                        _hoveredUngrouped = false;
+                        ViewModel.SetSidebarDropTarget(null, false);
+                        DragGhostHint.Text = "drag onto a group";
+                    }
+
+                    return;
+                }
+            }
+        }
+
+        _hoveredDropGroup = null;
+        _hoveredUngrouped = false;
+        ViewModel.SetSidebarDropTarget(null, false);
+        DragGhostHint.Text = "drag onto a group";
+    }
+
+    private void CancelSidebarAgentDrag(IPointer? pointer = null)
+    {
+        if (pointer is not null && ReferenceEquals(pointer.Captured, this))
+        {
+            pointer.Capture(null);
+        }
+
+        _dragCandidateRow?.Classes.Remove("dragging");
+        _dragCandidateAgent = null;
+        _dragCandidateRow = null;
+        _isDraggingAgent = false;
+        _hoveredDropGroup = null;
+        _hoveredUngrouped = false;
+        DragGhostCard.IsVisible = false;
+        ViewModel?.ClearSidebarDragState();
     }
 
     private void SubagentRow_PointerPressed(object? sender, PointerPressedEventArgs e)

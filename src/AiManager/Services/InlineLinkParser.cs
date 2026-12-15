@@ -8,6 +8,8 @@ public enum InlineSegmentKind
     Code,
     Bold,
     Italic,
+    BoldItalic,
+    Strikethrough,
     Link
 }
 
@@ -56,6 +58,16 @@ public static class InlineLinkParser
 
         while (i < text.Length)
         {
+            if (parseMarkdownFormatting &&
+                text[i] == '\\' &&
+                i + 1 < text.Length &&
+                IsEscapableMarkdownChar(text[i + 1]))
+            {
+                sb.Append(text[i + 1]);
+                i += 2;
+                continue;
+            }
+
             if (parseMarkdownFormatting && text[i] == '`')
             {
                 var end = text.IndexOf('`', i + 1);
@@ -68,7 +80,20 @@ public static class InlineLinkParser
                 }
             }
 
-            if (text[i] == '[' && TryParseMarkdownLink(text, i, out var linkLabel, out var linkTarget, out var linkNext))
+            if (parseMarkdownFormatting &&
+                text[i] == '!' &&
+                i + 1 < text.Length &&
+                text[i + 1] == '[' &&
+                TryParseMarkdownLink(text, i + 1, allowEmptyLabel: true, out var imgAlt, out var imgTarget, out var imgNext))
+            {
+                FlushText();
+                var label = string.IsNullOrWhiteSpace(imgAlt) ? "[image]" : imgAlt;
+                result.Add(new InlineSegment(InlineSegmentKind.Link, label, imgTarget));
+                i = imgNext;
+                continue;
+            }
+
+            if (text[i] == '[' && TryParseMarkdownLink(text, i, allowEmptyLabel: false, out var linkLabel, out var linkTarget, out var linkNext))
             {
                 FlushText();
                 result.Add(new InlineSegment(InlineSegmentKind.Link, linkLabel, linkTarget));
@@ -82,6 +107,23 @@ public static class InlineLinkParser
                 result.Add(new InlineSegment(InlineSegmentKind.Link, autoUrl, autoUrl));
                 i = autoNext;
                 continue;
+            }
+
+            if (parseMarkdownFormatting &&
+                i + 2 < text.Length &&
+                text[i] == '*' &&
+                text[i + 1] == '*' &&
+                text[i + 2] == '*' &&
+                !char.IsWhiteSpace(text[i + 3]))
+            {
+                var end = text.IndexOf("***", i + 3, StringComparison.Ordinal);
+                if (end > i + 3 && !char.IsWhiteSpace(text[end - 1]))
+                {
+                    FlushText();
+                    result.Add(new InlineSegment(InlineSegmentKind.BoldItalic, text[(i + 3)..end]));
+                    i = end + 3;
+                    continue;
+                }
             }
 
             if (parseMarkdownFormatting && i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*')
@@ -108,9 +150,61 @@ public static class InlineLinkParser
                 }
             }
 
-            if (parseMarkdownFormatting && text[i] == '*' && i + 1 < text.Length && text[i + 1] != ' ')
+            if (parseMarkdownFormatting &&
+                i + 1 < text.Length &&
+                text[i] == '_' &&
+                text[i + 1] == '_' &&
+                IsDelimiterOpenBoundary(text, i) &&
+                i + 2 < text.Length &&
+                !char.IsWhiteSpace(text[i + 2]))
+            {
+                var end = FindClosingDoubleDelimiter(text, "__", i + 2);
+                if (end > i + 2)
+                {
+                    FlushText();
+                    result.Add(new InlineSegment(InlineSegmentKind.Bold, text[(i + 2)..end]));
+                    i = end + 2;
+                    continue;
+                }
+            }
+
+            if (parseMarkdownFormatting &&
+                i + 1 < text.Length &&
+                text[i] == '~' &&
+                text[i + 1] == '~' &&
+                i + 2 < text.Length &&
+                !char.IsWhiteSpace(text[i + 2]))
+            {
+                var end = text.IndexOf("~~", i + 2, StringComparison.Ordinal);
+                if (end > i + 2 && !char.IsWhiteSpace(text[end - 1]))
+                {
+                    FlushText();
+                    result.Add(new InlineSegment(InlineSegmentKind.Strikethrough, text[(i + 2)..end]));
+                    i = end + 2;
+                    continue;
+                }
+            }
+
+            if (parseMarkdownFormatting && text[i] == '*' && i + 1 < text.Length && !char.IsWhiteSpace(text[i + 1]))
             {
                 var end = text.IndexOf('*', i + 1);
+                if (end > i + 1 && !char.IsWhiteSpace(text[end - 1]))
+                {
+                    FlushText();
+                    result.Add(new InlineSegment(InlineSegmentKind.Italic, text[(i + 1)..end]));
+                    i = end + 1;
+                    continue;
+                }
+            }
+
+            if (parseMarkdownFormatting &&
+                text[i] == '_' &&
+                IsDelimiterOpenBoundary(text, i) &&
+                i + 1 < text.Length &&
+                !char.IsWhiteSpace(text[i + 1]) &&
+                text[i + 1] != '_')
+            {
+                var end = FindClosingSingleUnderscore(text, i + 1);
                 if (end > i + 1)
                 {
                     FlushText();
@@ -136,7 +230,65 @@ public static class InlineLinkParser
         return result;
     }
 
-    private static bool TryParseMarkdownLink(string text, int start, out string label, out string target, out int nextIndex)
+    private static bool IsEscapableMarkdownChar(char ch) =>
+        ch is '\\' or '`' or '*' or '_' or '[' or ']' or '(' or ')' or '~' or '|' or '#' or '!' or '-' or '+' or '.' or '<' or '>';
+
+    private static bool IsDelimiterOpenBoundary(string text, int index) =>
+        index == 0 || (!char.IsLetterOrDigit(text[index - 1]) && text[index - 1] != '_');
+
+    private static bool IsDelimiterCloseBoundary(string text, int endExclusive) =>
+        endExclusive >= text.Length || (!char.IsLetterOrDigit(text[endExclusive]) && text[endExclusive] != '_');
+
+    private static int FindClosingDoubleDelimiter(string text, string marker, int searchFrom)
+    {
+        var pos = searchFrom;
+        while (pos < text.Length)
+        {
+            var idx = text.IndexOf(marker, pos, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                return -1;
+            }
+
+            if (idx > searchFrom &&
+                !char.IsWhiteSpace(text[idx - 1]) &&
+                IsDelimiterCloseBoundary(text, idx + marker.Length))
+            {
+                return idx;
+            }
+
+            pos = idx + 1;
+        }
+
+        return -1;
+    }
+
+    private static int FindClosingSingleUnderscore(string text, int searchFrom)
+    {
+        var pos = searchFrom;
+        while (pos < text.Length)
+        {
+            var idx = text.IndexOf('_', pos);
+            if (idx < 0)
+            {
+                return -1;
+            }
+
+            if (idx > searchFrom &&
+                !char.IsWhiteSpace(text[idx - 1]) &&
+                text[idx - 1] != '_' &&
+                IsDelimiterCloseBoundary(text, idx + 1))
+            {
+                return idx;
+            }
+
+            pos = idx + 1;
+        }
+
+        return -1;
+    }
+
+    private static bool TryParseMarkdownLink(string text, int start, bool allowEmptyLabel, out string label, out string target, out int nextIndex)
     {
         label = string.Empty;
         target = string.Empty;
@@ -159,7 +311,7 @@ public static class InlineLinkParser
             pos++;
         }
 
-        if (pos >= text.Length || text[pos] != ']' || pos == start + 1)
+        if (pos >= text.Length || text[pos] != ']' || (!allowEmptyLabel && pos == start + 1))
         {
             return false;
         }
@@ -205,22 +357,20 @@ public static class InlineLinkParser
 
         var rawLabel = text[(start + 1)..pos].Trim();
         var rawTarget = text[targetStart..tPos].Trim();
-        if (string.IsNullOrWhiteSpace(rawLabel) || string.IsNullOrWhiteSpace(rawTarget))
+        if ((!allowEmptyLabel && string.IsNullOrWhiteSpace(rawLabel)) || string.IsNullOrWhiteSpace(rawTarget))
         {
             return false;
+        }
+
+        var titleIdx = rawTarget.IndexOf(" \"", StringComparison.Ordinal);
+        if (titleIdx > 0)
+        {
+            rawTarget = rawTarget[..titleIdx].Trim();
         }
 
         if (rawTarget.Length >= 2 && rawTarget[0] == '<' && rawTarget[^1] == '>')
         {
             rawTarget = rawTarget[1..^1].Trim();
-        }
-        else
-        {
-            var titleIdx = rawTarget.IndexOf(" \"", StringComparison.Ordinal);
-            if (titleIdx > 0)
-            {
-                rawTarget = rawTarget[..titleIdx].Trim();
-            }
         }
 
         if (string.IsNullOrWhiteSpace(rawTarget))

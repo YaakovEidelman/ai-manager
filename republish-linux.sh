@@ -11,18 +11,26 @@ if [[ -z "$RID" ]]; then
 fi
 
 PROJECT_PATH="$REPO_ROOT/src/AiManager/AiManager.csproj"
+HOST_PROJECT_PATH="$REPO_ROOT/src/AiManager.Host/AiManager.Host.csproj"
 PUBLISH_DIR="$REPO_ROOT/publish/$RID"
+HOST_PUBLISH_DIR="$REPO_ROOT/publish/$RID-host"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 APPS_DIR="$DATA_DIR/applications"
 
 dotnet publish "$PROJECT_PATH" -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -o "$PUBLISH_DIR"
+dotnet publish "$HOST_PROJECT_PATH" -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -o "$HOST_PUBLISH_DIR"
 
 mkdir -p "$BIN_DIR" "$APPS_DIR"
 TMP_BIN="$(mktemp "$BIN_DIR/.ai-manager.XXXXXX")"
 cp "$PUBLISH_DIR/ai-manager" "$TMP_BIN"
 chmod 755 "$TMP_BIN"
 mv -f "$TMP_BIN" "$BIN_DIR/ai-manager"
+
+TMP_HOST_BIN="$(mktemp "$BIN_DIR/.ai-manager-host.XXXXXX")"
+cp "$HOST_PUBLISH_DIR/ai-manager-host" "$TMP_HOST_BIN"
+chmod 755 "$TMP_HOST_BIN"
+mv -f "$TMP_HOST_BIN" "$BIN_DIR/ai-manager-host"
 
 DESKTOP_SRC="$REPO_ROOT/packaging/ai-manager.desktop"
 DESKTOP_DST="$APPS_DIR/ai-manager.desktop"
