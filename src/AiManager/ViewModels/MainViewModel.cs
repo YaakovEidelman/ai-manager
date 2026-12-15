@@ -246,9 +246,6 @@ public sealed partial class MainViewModel : ObservableObject
     private string _newAgentDescription = string.Empty;
 
     [ObservableProperty]
-    private string _newAgentMessage = string.Empty;
-
-    [ObservableProperty]
     private string? _newAgentError;
 
     public const string NoGroupOption = "(no group)";
@@ -2300,7 +2297,6 @@ public sealed partial class MainViewModel : ObservableObject
         NewAgentError = null;
         NewAgentName = string.Empty;
         NewAgentDescription = string.Empty;
-        NewAgentMessage = string.Empty;
         NewAgentEnvText = string.Empty;
 
         NewAgentGroupOptions.Clear();
@@ -2414,13 +2410,13 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task CreateAgentAsync()
+    public Task CreateAgentAsync()
     {
         var folder = PlatformPaths.ExpandHome(NewAgentFolder);
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
         {
             NewAgentError = "Folder does not exist.";
-            return;
+            return Task.CompletedTask;
         }
 
         var name = NewAgentName.Trim();
@@ -2434,7 +2430,6 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var description = string.IsNullOrWhiteSpace(NewAgentDescription) ? null : NewAgentDescription.Trim();
-        var firstMessage = NewAgentMessage.Trim();
         var parsedEnv = EnvVarParser.Parse(NewAgentEnvText);
         Dictionary<string, string>? agentEnv = parsedEnv.Count > 0 ? parsedEnv : null;
 
@@ -2476,13 +2471,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSessionsManagerOpen = false;
         NewAgentError = null;
 
-        if (!string.IsNullOrWhiteSpace(firstMessage))
-        {
-            _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-            await vm.SendMessageAsync(firstMessage, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl);
-        }
-
         FocusInputRequested?.Invoke();
+        return Task.CompletedTask;
     }
 
     [RelayCommand]

@@ -30,7 +30,7 @@ public sealed class PasteAndDoneCleanupTests
         var xamlPath = Path.Combine(FindRepoRoot(), "src", "AiManager", "Views", "MainWindow.axaml");
         var xaml = File.ReadAllText(xamlPath);
 
-        foreach (var boxName in new[] { "MessageInput", "NewAgentMessageInput", "EditAgentDescriptionInput" })
+        foreach (var boxName in new[] { "MessageInput", "EditAgentDescriptionInput" })
         {
             var match = Regex.Match(xaml, $@"<TextBox[^>]*x:Name=""{boxName}""[^>]*/>", RegexOptions.Singleline);
             Assert.True(match.Success, $"Missing TextBox {boxName}");

@@ -2465,18 +2465,6 @@
                      Height="78" />
           </StackPanel>
 
-          <StackPanel Spacing="6">
-            <TextBlock Text="first message" FontSize="11.5" Foreground="{StaticResource TextDim}" />
-            <TextBox x:Name="NewAgentMessageInput"
-                     Text="{Binding NewAgentMessage, Mode=TwoWay}"
-                     PlaceholderText="what should this agent do?"
-                     FontSize="{StaticResource FontSizeBase}"
-                     Padding="10,8"
-                     AcceptsReturn="True"
-                     TextWrapping="Wrap"
-                     MaxHeight="120" />
-          </StackPanel>
-
           <TextBlock Text="{Binding NewAgentError}"
                      IsVisible="{Binding NewAgentError, Converter={x:Static ObjectConverters.IsNotNull}}"
                      FontSize="{StaticResource FontSizeSm}"
@@ -2491,7 +2479,7 @@
                     Command="{Binding CloseNewAgentCommand}" />
           </StackPanel>
 
-          <TextBlock Text="enter to start · esc to cancel"
+          <TextBlock Text="enter to create · esc to cancel"
                      FontSize="11.5"
                      Foreground="{StaticResource TextMuted}" />
         </StackPanel>

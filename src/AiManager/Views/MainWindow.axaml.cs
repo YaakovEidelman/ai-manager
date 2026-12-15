@@ -599,11 +599,6 @@ public sealed partial class MainWindow : Window
                 _ = vm.CreateAgentAsync();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Enter && shift && NewAgentMessageInput.IsFocused)
-            {
-                InsertNewline(NewAgentMessageInput);
-                e.Handled = true;
-            }
 
             return;
         }
