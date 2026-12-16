@@ -6,6 +6,7 @@ public enum ArtifactKind
 {
     Plan,
     Markdown,
+    WebArtifact,
     Image,
     Html,
     Code,
@@ -39,19 +40,23 @@ public sealed partial class SessionArtifactItem : ObservableObject
     private bool _isSelected;
 
     public bool HasFilePath => !string.IsNullOrWhiteSpace(FilePath);
+    public bool HasUrl => !string.IsNullOrWhiteSpace(Url);
+    public bool HasFileOrUrl => HasFilePath || HasUrl;
+    public string CopyPathValue => HasFilePath ? FilePath! : (Url ?? DisplayPath);
     public bool HasBase64Image => !string.IsNullOrWhiteSpace(Base64Data);
     public bool IsImageArtifact => Kind == ArtifactKind.Image && (HasBase64Image || (HasFilePath && ExistsOnDisk));
     public bool HasTextContent => !string.IsNullOrWhiteSpace(Content);
     public bool IsMarkdownRenderable => (Kind == ArtifactKind.Plan || Kind == ArtifactKind.Markdown) && HasTextContent;
-    public bool CanToggleRawView => IsMarkdownRenderable;
-    public bool CanOpenExternally => (HasFilePath && ExistsOnDisk) || !string.IsNullOrWhiteSpace(Url);
+    public bool IsWebRenderable => Kind == ArtifactKind.WebArtifact || (Kind == ArtifactKind.Html && (HasTextContent || (HasFilePath && ExistsOnDisk)));
+    public bool CanToggleRawView => IsMarkdownRenderable || (Kind == ArtifactKind.Html && HasTextContent);
     public bool CanRevealInFolder => HasFilePath && ExistsOnDisk;
 
     public string FilterGroup => Kind switch
     {
         ArtifactKind.Plan or ArtifactKind.Markdown => "docs",
+        ArtifactKind.WebArtifact or ArtifactKind.Html => "web",
         ArtifactKind.Image => "images",
-        ArtifactKind.Code or ArtifactKind.Data or ArtifactKind.Html => "code",
+        ArtifactKind.Code or ArtifactKind.Data => "code",
         _ => "other"
     };
 
@@ -62,7 +67,11 @@ public sealed partial class SessionArtifactItem : ObservableObject
         get
         {
             var parts = new List<string> { SourceLabel };
-            if (Kind == ArtifactKind.Image)
+            if (Kind == ArtifactKind.WebArtifact)
+            {
+                parts.Add("live artifact");
+            }
+            else if (Kind == ArtifactKind.Image)
             {
                 if (!string.IsNullOrWhiteSpace(MediaType))
                 {

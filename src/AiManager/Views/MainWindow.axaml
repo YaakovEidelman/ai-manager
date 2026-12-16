@@ -1105,25 +1105,18 @@
           </ScrollViewer>
           <Border Grid.Row="2"
                   Classes="sidebar-bottom-dock">
-            <StackPanel Spacing="4">
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                <Button Grid.Column="0"
-                        Classes="sidebar-nav-btn"
-                        Click="SidebarSessions_Click"
-                        ToolTip.Tip="{Binding SidebarSessionsShortcut, StringFormat='all sessions ({0})'}">
-                  <TextBlock Text="Sessions" />
-                </Button>
-                <Button Grid.Column="1"
-                        Classes="sidebar-nav-btn"
-                        Click="SidebarSettings_Click"
-                        ToolTip.Tip="{Binding SidebarSettingsShortcut, StringFormat='settings ({0})'}">
-                  <TextBlock Text="Settings" />
-                </Button>
-              </Grid>
-              <Button Classes="sidebar-host-pill"
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+              <Button Grid.Column="0"
+                      Classes="sidebar-nav-btn"
+                      Click="SidebarSettings_Click"
+                      ToolTip.Tip="{Binding SidebarSettingsShortcut, StringFormat='settings ({0})'}">
+                <TextBlock Text="Settings" />
+              </Button>
+              <Button Grid.Column="1"
+                      Classes="sidebar-host-pill"
                       ToolTip.Tip="background host status">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                     <TextBlock Text="&#9679;"
                                FontSize="8"
                                Foreground="{StaticResource RemoteOnText}"
@@ -1154,13 +1147,13 @@
                   </MenuFlyout>
                 </Button.Flyout>
               </Button>
-            </StackPanel>
+            </Grid>
           </Border>
         </Grid>
       </Border>
 
       <Grid Grid.Column="1" Background="{StaticResource BgMain}">
-        <Grid IsVisible="{Binding !HasActiveSelection}">
+        <Grid IsVisible="{Binding IsEmptyWorkspaceVisible}">
           <Button Classes="sidebar-toggle-btn"
                   IsVisible="{Binding !IsSidebarOpen}"
                   Command="{Binding ToggleSidebarCommand}"
@@ -1190,7 +1183,7 @@
 
         <Grid x:Name="WorkspaceSplitGrid"
               ColumnDefinitions="*,Auto,0"
-              IsVisible="{Binding HasActiveSelection}">
+              IsVisible="{Binding IsChatWorkspaceVisible}">
           <Border Grid.Column="0"
                   Classes="chat-frame"
                   Classes.subagent-active="{Binding IsViewingSubagent}">
@@ -1279,7 +1272,7 @@
                   <Button x:Name="ChatToolsButton"
                           Classes="header-tools-btn"
                           Classes.has-alert="{Binding HasBlockedPermissions}"
-                          ToolTip.Tip="terminal, notes, prompt, artifacts, raw json, permissions, remote control">
+                          ToolTip.Tip="search, sessions, terminal, notes, prompt, artifacts, raw json, permissions, remote control">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <TextBlock Text="&#9679;"
                                  FontSize="7.5"
@@ -1301,6 +1294,9 @@
                     </StackPanel>
                     <Button.Flyout>
                       <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="search chats" Click="OpenSearch_Click" />
+                        <MenuItem Header="sessions" Click="SidebarSessions_Click" />
+                        <Separator />
                         <MenuItem Header="{Binding TerminalButtonLabel}" Click="ToggleTerminal_Click" />
                         <MenuItem Header="{Binding NotesButtonLabel}" Click="ToggleNotes_Click" />
                         <MenuItem Header="prompt &amp; memory" Click="OpenPromptInspector_Click" />
@@ -2094,6 +2090,332 @@
                                             Session="{Binding Terminal, FallbackValue={x:Null}, TargetNullValue={x:Null}}" />
             </Grid>
           </Border>
+        </Grid>
+
+        <Grid x:Name="ArtifactsWorkspaceView"
+              RowDefinitions="Auto,*"
+              IsVisible="{Binding IsArtifactsModalOpen}"
+              Background="{StaticResource BgMain}">
+          <Border Grid.Row="0" Classes="chat-header">
+            <Grid ColumnDefinitions="Auto,*">
+              <Button Grid.Column="0"
+                      Classes="sidebar-toggle-btn"
+                      IsVisible="{Binding !IsSidebarOpen}"
+                      Command="{Binding ToggleSidebarCommand}"
+                      ToolTip.Tip="show sidebar"
+                      Margin="0,0,10,0"
+                      VerticalAlignment="Center">
+                <TextBlock Text="&#187;" FontSize="13" />
+              </Button>
+              <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                  <Button Classes="btn-secondary compact"
+                          Command="{Binding CloseArtifactsModalCommand}"
+                          ToolTip.Tip="back to chat (Esc)">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <TextBlock Text="&#8592;" FontSize="12.5" VerticalAlignment="Center" />
+                      <TextBlock Text="Back" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button Classes="filter-tab"
+                            Classes.active="{Binding IsArtifactsTabSession}"
+                            Command="{Binding SetArtifactsTabCommand}"
+                            CommandParameter="session"
+                            Content="Session" />
+                    <Button Classes="filter-tab"
+                            Classes.active="{Binding IsArtifactsTabTeam}"
+                            Command="{Binding SetArtifactsTabCommand}"
+                            CommandParameter="team"
+                            Content="Team &amp; Claude.ai" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding ArtifactsModalTitle}"
+                             FontSize="{StaticResource FontSizeSm}"
+                             FontWeight="Medium"
+                             Foreground="{StaticResource TextPrimary}"
+                             MaxWidth="260"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding ArtifactsModalSummary}"
+                             FontSize="11.5"
+                             Foreground="{StaticResource TextMuted}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Classes="btn-secondary compact"
+                          IsVisible="{Binding IsArtifactsTabSession}"
+                          Content="Refresh"
+                          Command="{Binding RefreshArtifactsCommand}" />
+                  <StackPanel Orientation="Horizontal"
+                              Spacing="4"
+                              IsVisible="{Binding IsArtifactsTabTeam}">
+                    <Button Classes="btn-secondary compact"
+                            Content="&#8592;"
+                            IsEnabled="{Binding TeamWebCanGoBack}"
+                            Click="TeamArtifactsBack_Click"
+                            ToolTip.Tip="back" />
+                    <Button Classes="btn-secondary compact"
+                            Content="&#8594;"
+                            IsEnabled="{Binding TeamWebCanGoForward}"
+                            Click="TeamArtifactsForward_Click"
+                            ToolTip.Tip="forward" />
+                    <Button Classes="btn-secondary compact"
+                            Content="&#8635;"
+                            Click="TeamArtifactsReload_Click"
+                            ToolTip.Tip="reload" />
+                    <Button Classes="btn-secondary compact"
+                            Content="Home"
+                            Click="TeamArtifactsHome_Click"
+                            ToolTip.Tip="open claude.ai artifacts gallery" />
+                  </StackPanel>
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Border>
+
+          <Grid Grid.Row="1">
+            <Grid IsVisible="{Binding IsArtifactsTabSession}" ColumnDefinitions="300,*">
+              <Border Grid.Column="0"
+                      Background="{StaticResource BgSidebar}"
+                      BorderBrush="{StaticResource BorderSubtle}"
+                      BorderThickness="0,0,1,0"
+                      Padding="10">
+                <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+                  <WrapPanel Grid.Row="0" Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
+                    <Button Classes="json-filter-chip"
+                            Classes.active="{Binding IsArtifactsFilterAll}"
+                            Command="{Binding SetArtifactsCategoryFilterCommand}"
+                            CommandParameter="all">
+                      <TextBlock Text="all" />
+                    </Button>
+                    <Button Classes="json-filter-chip"
+                            Classes.active="{Binding IsArtifactsFilterDocs}"
+                            Command="{Binding SetArtifactsCategoryFilterCommand}"
+                            CommandParameter="docs">
+                      <TextBlock Text="plans &amp; docs" />
+                    </Button>
+                    <Button Classes="json-filter-chip"
+                            Classes.active="{Binding IsArtifactsFilterWeb}"
+                            Command="{Binding SetArtifactsCategoryFilterCommand}"
+                            CommandParameter="web">
+                      <TextBlock Text="web" />
+                    </Button>
+                    <Button Classes="json-filter-chip"
+                            Classes.active="{Binding IsArtifactsFilterImages}"
+                            Command="{Binding SetArtifactsCategoryFilterCommand}"
+                            CommandParameter="images">
+                      <TextBlock Text="images" />
+                    </Button>
+                    <Button Classes="json-filter-chip"
+                            Classes.active="{Binding IsArtifactsFilterCode}"
+                            Command="{Binding SetArtifactsCategoryFilterCommand}"
+                            CommandParameter="code">
+                      <TextBlock Text="code &amp; data" />
+                    </Button>
+                  </WrapPanel>
+
+                  <TextBox Grid.Row="1"
+                           x:Name="ArtifactsSearchInput"
+                           Text="{Binding ArtifactsSearchText, Mode=TwoWay}"
+                           PlaceholderText="filter session or teammate artifacts..."
+                           FontSize="{StaticResource FontSizeSm}"
+                           Padding="8,5" />
+
+                  <Grid Grid.Row="2">
+                    <StackPanel IsVisible="{Binding !HasFilteredArtifacts}"
+                                Spacing="10"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="16">
+                      <TextBlock Text="{Binding ArtifactEmptyStateText}"
+                                 FontSize="{StaticResource FontSizeSm}"
+                                 Foreground="{StaticResource TextMuted}"
+                                 HorizontalAlignment="Center"
+                                 TextWrapping="Wrap" />
+                      <Button Classes="btn-secondary compact"
+                              Content="Browse Team &amp; Claude.ai"
+                              Command="{Binding SetArtifactsTabCommand}"
+                              CommandParameter="team"
+                              HorizontalAlignment="Center" />
+                    </StackPanel>
+
+                    <ScrollViewer IsVisible="{Binding HasFilteredArtifacts}"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                      <ItemsControl ItemsSource="{Binding FilteredArtifacts}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="m:SessionArtifactItem">
+                            <Button Classes="prompt-source-row"
+                                    Classes.selected="{Binding IsSelected}"
+                                    Margin="0,1"
+                                    Click="ArtifactRow_Click">
+                              <StackPanel Spacing="3">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding Title}"
+                                             FontSize="{StaticResource FontSizeSm}"
+                                             FontWeight="Medium"
+                                             Foreground="{StaticResource TextPrimary}"
+                                             TextTrimming="CharacterEllipsis"
+                                             VerticalAlignment="Center" />
+                                  <Border Grid.Column="1"
+                                          Classes="tag-pill-accent"
+                                          IsVisible="{Binding IsAccentBadge}"
+                                          Margin="6,0,0,0"
+                                          VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding CategoryLabel}"
+                                               FontSize="10"
+                                               Foreground="{StaticResource AccentNeedsYou}" />
+                                  </Border>
+                                  <Border Grid.Column="1"
+                                          Classes="tag-pill"
+                                          IsVisible="{Binding !IsAccentBadge}"
+                                          Margin="6,0,0,0"
+                                          VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding CategoryLabel}"
+                                               FontSize="10"
+                                               Foreground="{StaticResource TextDim}" />
+                                  </Border>
+                                </Grid>
+                                <TextBlock Text="{Binding DisplayPath}"
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource TextMuted}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding MetaSummary}"
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource TextDim}"
+                                           TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </Grid>
+                </Grid>
+              </Border>
+
+              <Border Grid.Column="1" Background="{StaticResource BgSurface}">
+                <Grid>
+                  <StackPanel IsVisible="{Binding SelectedArtifact, Converter={x:Static ObjectConverters.IsNull}}"
+                              Spacing="10"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center">
+                    <TextBlock Text="Select an artifact to render in the app"
+                               FontSize="{StaticResource FontSizeSm}"
+                               Foreground="{StaticResource TextMuted}"
+                               HorizontalAlignment="Center" />
+                  </StackPanel>
+
+                  <Grid IsVisible="{Binding SelectedArtifact, Converter={x:Static ObjectConverters.IsNotNull}}"
+                        RowDefinitions="Auto,*">
+                    <Border Grid.Row="0"
+                            BorderBrush="{StaticResource BorderSubtle}"
+                            BorderThickness="0,0,0,1"
+                            Padding="20,12">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Grid.Column="0"
+                                    DataContext="{Binding SelectedArtifact}"
+                                    Spacing="3"
+                                    VerticalAlignment="Center">
+                          <SelectableTextBlock x:DataType="m:SessionArtifactItem"
+                                               Text="{Binding DetailHeader}"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               TextWrapping="Wrap" />
+                          <StackPanel x:DataType="m:SessionArtifactItem" Orientation="Horizontal" Spacing="6">
+                            <SelectableTextBlock Text="{Binding CopyPathValue}"
+                                                 IsVisible="{Binding HasFileOrUrl}"
+                                                 FontFamily="{StaticResource AppMonoFont}"
+                                                 FontSize="11.5"
+                                                 Foreground="{StaticResource TextMuted}"
+                                                 TextWrapping="Wrap"
+                                                 VerticalAlignment="Center" />
+                            <SelectableTextBlock Text="{Binding DisplayPath}"
+                                                 IsVisible="{Binding !HasFileOrUrl}"
+                                                 FontFamily="{StaticResource AppMonoFont}"
+                                                 FontSize="11.5"
+                                                 Foreground="{StaticResource TextMuted}"
+                                                 TextWrapping="Wrap"
+                                                 VerticalAlignment="Center" />
+                            <ctrl:CopyIconButton IsVisible="{Binding HasFileOrUrl}"
+                                                 CopyText="{Binding CopyPathValue, FallbackValue=''}"
+                                                 IsCompact="True"
+                                                 CopyTooltip="copy path or url"
+                                                 VerticalAlignment="Center" />
+                          </StackPanel>
+                          <TextBlock x:DataType="m:SessionArtifactItem"
+                                     Text="{Binding MetaSummary}"
+                                     FontSize="11"
+                                     Foreground="{StaticResource TextDim}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    Spacing="6"
+                                    VerticalAlignment="Center">
+                          <Button Classes="btn-secondary compact"
+                                  Content="{Binding ArtifactRawToggleLabel}"
+                                  IsVisible="{Binding CanToggleSelectedArtifactRaw}"
+                                  Command="{Binding ToggleArtifactRawSourceCommand}" />
+                          <ctrl:CopyIconButton IsVisible="{Binding SelectedArtifact.HasTextContent, FallbackValue=False}"
+                                               CopyText="{Binding SelectedArtifact.Content, FallbackValue=''}"
+                                               CopyTooltip="copy content"
+                                               VerticalAlignment="Center" />
+                          <Button Classes="btn-secondary compact"
+                                  Content="Reveal"
+                                  IsVisible="{Binding SelectedArtifact.CanRevealInFolder, FallbackValue=False}"
+                                  Click="RevealArtifactInFolder_Click" />
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="1">
+                      <ctrl:InAppWebViewHost x:Name="SessionArtifactWebView"
+                                             IsVisible="{Binding IsSessionWebArtifactVisible}"
+                                             Background="{StaticResource BgSurface}" />
+                      <ScrollViewer IsVisible="{Binding !IsSessionWebArtifactVisible}"
+                                    Padding="24,18"
+                                    HorizontalScrollBarVisibility="Disabled"
+                                    VerticalScrollBarVisibility="Auto">
+                        <ctrl:ArtifactPreviewControl Artifact="{Binding SelectedArtifact}"
+                                                     ShowRawSource="{Binding ShowArtifactRawSource}" />
+                      </ScrollViewer>
+                    </Grid>
+                  </Grid>
+                </Grid>
+              </Border>
+            </Grid>
+
+            <Grid IsVisible="{Binding IsArtifactsTabTeam}" RowDefinitions="Auto,*">
+              <Border Grid.Row="0"
+                      Background="{StaticResource BgSidebar}"
+                      BorderBrush="{StaticResource BorderSubtle}"
+                      BorderThickness="0,0,0,1"
+                      Padding="14,8">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Grid.Column="0"
+                           x:Name="TeamArtifactsUrlInput"
+                           Text="{Binding TeamArtifactsUrlText, Mode=TwoWay}"
+                           PlaceholderText="Paste a teammate's claude.ai artifact URL or browse claude.ai/artifacts..."
+                           FontSize="{StaticResource FontSizeSm}"
+                           Padding="8,5" />
+                  <Button Grid.Column="1"
+                          Classes="btn-secondary compact"
+                          Content="Go"
+                          Click="NavigateTeamArtifactsUrl_Click" />
+                </Grid>
+              </Border>
+
+              <ctrl:InAppWebViewHost Grid.Row="1"
+                                     x:Name="TeamArtifactsWebView"
+                                     IsVisible="{Binding IsTeamWebViewVisible}"
+                                     Background="{StaticResource BgSurface}" />
+            </Grid>
+          </Grid>
         </Grid>
       </Grid>
     </Grid>
@@ -3382,229 +3704,6 @@
       </Border>
     </Border>
 
-    <Border IsVisible="{Binding IsArtifactsModalOpen}"
-            Classes="modal-backdrop"
-            PointerPressed="Backdrop_PointerPressed">
-      <Border Classes="modal-card"
-              Margin="18,16"
-              HorizontalAlignment="Stretch"
-              VerticalAlignment="Stretch"
-              PointerPressed="ModalCard_PointerPressed">
-        <Grid RowDefinitions="Auto,*">
-          <Border Grid.Row="0" Classes="modal-header">
-            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8">
-              <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Text="{Binding ArtifactsModalTitle}"
-                           FontSize="{StaticResource FontSizeMd}"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource TextPrimary}"
-                           TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{Binding ArtifactsModalSummary}"
-                           FontSize="11.5"
-                           Foreground="{StaticResource TextDim}" />
-              </StackPanel>
-
-              <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Classes="btn-secondary compact"
-                        Content="Refresh"
-                        Command="{Binding RefreshArtifactsCommand}" />
-                <Button Classes="btn-secondary compact"
-                        Content="Close"
-                        Command="{Binding CloseArtifactsModalCommand}" />
-              </StackPanel>
-
-              <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                  <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsArtifactsFilterAll}"
-                          Command="{Binding SetArtifactsCategoryFilterCommand}"
-                          CommandParameter="all">
-                    <TextBlock Text="all" />
-                  </Button>
-                  <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsArtifactsFilterDocs}"
-                          Command="{Binding SetArtifactsCategoryFilterCommand}"
-                          CommandParameter="docs">
-                    <TextBlock Text="plans &amp; docs" />
-                  </Button>
-                  <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsArtifactsFilterImages}"
-                          Command="{Binding SetArtifactsCategoryFilterCommand}"
-                          CommandParameter="images">
-                    <TextBlock Text="images" />
-                  </Button>
-                  <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsArtifactsFilterCode}"
-                          Command="{Binding SetArtifactsCategoryFilterCommand}"
-                          CommandParameter="code">
-                    <TextBlock Text="code &amp; data" />
-                  </Button>
-                </StackPanel>
-
-                <TextBox Grid.Column="1"
-                         x:Name="ArtifactsSearchInput"
-                         Text="{Binding ArtifactsSearchText, Mode=TwoWay}"
-                         PlaceholderText="filter artifacts..."
-                         FontSize="{StaticResource FontSizeSm}"
-                         Padding="8,5" />
-              </Grid>
-            </Grid>
-          </Border>
-
-          <Grid Grid.Row="1" ColumnDefinitions="340,*">
-            <Border Grid.Column="0" Classes="prompt-sidebar">
-              <Grid>
-                <TextBlock Text="{Binding ArtifactEmptyStateText}"
-                           IsVisible="{Binding !HasFilteredArtifacts}"
-                           FontSize="{StaticResource FontSizeSm}"
-                           Foreground="{StaticResource TextMuted}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Margin="16"
-                           TextWrapping="Wrap" />
-                <ScrollViewer IsVisible="{Binding HasFilteredArtifacts}"
-                              HorizontalScrollBarVisibility="Disabled"
-                              VerticalScrollBarVisibility="Auto">
-                  <ItemsControl ItemsSource="{Binding FilteredArtifacts}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="m:SessionArtifactItem">
-                        <Button Classes="prompt-source-row"
-                                Classes.selected="{Binding IsSelected}"
-                                Margin="0,1"
-                                Click="ArtifactRow_Click">
-                          <StackPanel Spacing="3">
-                            <Grid ColumnDefinitions="*,Auto">
-                              <TextBlock Grid.Column="0"
-                                         Text="{Binding Title}"
-                                         FontSize="{StaticResource FontSizeSm}"
-                                         FontWeight="Medium"
-                                         Foreground="{StaticResource TextPrimary}"
-                                         TextTrimming="CharacterEllipsis"
-                                         VerticalAlignment="Center" />
-                              <Border Grid.Column="1"
-                                      Classes="tag-pill-accent"
-                                      IsVisible="{Binding IsAccentBadge}"
-                                      Margin="6,0,0,0"
-                                      VerticalAlignment="Center">
-                                <TextBlock Text="{Binding CategoryLabel}"
-                                           FontSize="10"
-                                           Foreground="{StaticResource AccentNeedsYou}" />
-                              </Border>
-                              <Border Grid.Column="1"
-                                      Classes="tag-pill"
-                                      IsVisible="{Binding !IsAccentBadge}"
-                                      Margin="6,0,0,0"
-                                      VerticalAlignment="Center">
-                                <TextBlock Text="{Binding CategoryLabel}"
-                                           FontSize="10"
-                                           Foreground="{StaticResource TextDim}" />
-                              </Border>
-                            </Grid>
-                            <TextBlock Text="{Binding DisplayPath}"
-                                       FontSize="10.5"
-                                       Foreground="{StaticResource TextMuted}"
-                                       TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding MetaSummary}"
-                                       FontSize="10.5"
-                                       Foreground="{StaticResource TextDim}"
-                                       TextTrimming="CharacterEllipsis" />
-                          </StackPanel>
-                        </Button>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </ScrollViewer>
-              </Grid>
-            </Border>
-
-            <Border Grid.Column="1"
-                    Classes="prompt-content-pane"
-                    Background="{StaticResource BgSurface}">
-              <Grid>
-                <TextBlock Text="Select an artifact to preview"
-                           IsVisible="{Binding SelectedArtifact, Converter={x:Static ObjectConverters.IsNull}}"
-                           FontSize="{StaticResource FontSizeSm}"
-                           Foreground="{StaticResource TextMuted}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center" />
-                <ScrollViewer IsVisible="{Binding SelectedArtifact, Converter={x:Static ObjectConverters.IsNotNull}}"
-                              HorizontalScrollBarVisibility="Disabled"
-                              VerticalScrollBarVisibility="Auto">
-                  <StackPanel Spacing="12">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                      <StackPanel Grid.Column="0"
-                                  DataContext="{Binding SelectedArtifact}"
-                                  Spacing="4"
-                                  VerticalAlignment="Center">
-                        <SelectableTextBlock x:DataType="m:SessionArtifactItem"
-                                             Text="{Binding DetailHeader}"
-                                             FontSize="14"
-                                             FontWeight="SemiBold"
-                                             Foreground="{StaticResource TextPrimary}"
-                                             TextWrapping="Wrap" />
-                        <StackPanel x:DataType="m:SessionArtifactItem" Orientation="Horizontal" Spacing="6">
-                          <SelectableTextBlock Text="{Binding FilePath}"
-                                               IsVisible="{Binding HasFilePath}"
-                                               FontFamily="{StaticResource AppMonoFont}"
-                                               FontSize="11.5"
-                                               Foreground="{StaticResource TextMuted}"
-                                               TextWrapping="Wrap"
-                                               VerticalAlignment="Center" />
-                          <SelectableTextBlock Text="{Binding DisplayPath}"
-                                               IsVisible="{Binding !HasFilePath}"
-                                               FontFamily="{StaticResource AppMonoFont}"
-                                               FontSize="11.5"
-                                               Foreground="{StaticResource TextMuted}"
-                                               TextWrapping="Wrap"
-                                               VerticalAlignment="Center" />
-                          <ctrl:CopyIconButton IsVisible="{Binding HasFilePath}"
-                                               CopyText="{Binding FilePath, FallbackValue=''}"
-                                               IsCompact="True"
-                                               CopyTooltip="copy file path"
-                                               VerticalAlignment="Center" />
-                        </StackPanel>
-                        <TextBlock x:DataType="m:SessionArtifactItem"
-                                   Text="{Binding MetaSummary}"
-                                   FontSize="11"
-                                   Foreground="{StaticResource TextDim}" />
-                      </StackPanel>
-
-                      <StackPanel Grid.Column="1"
-                                  Orientation="Horizontal"
-                                  Spacing="6"
-                                  VerticalAlignment="Top">
-                        <Button Classes="btn-secondary compact"
-                                Content="{Binding ArtifactRawToggleLabel}"
-                                IsVisible="{Binding CanToggleSelectedArtifactRaw}"
-                                Command="{Binding ToggleArtifactRawSourceCommand}" />
-                        <ctrl:CopyIconButton IsVisible="{Binding SelectedArtifact.HasTextContent, FallbackValue=False}"
-                                             CopyText="{Binding SelectedArtifact.Content, FallbackValue=''}"
-                                             CopyTooltip="copy content"
-                                             VerticalAlignment="Center" />
-                        <Button Classes="btn-secondary compact"
-                                Content="Reveal"
-                                IsVisible="{Binding SelectedArtifact.CanRevealInFolder, FallbackValue=False}"
-                                Click="RevealArtifactInFolder_Click" />
-                        <Button Classes="btn-secondary compact"
-                                Content="Open"
-                                IsVisible="{Binding SelectedArtifact.CanOpenExternally, FallbackValue=False}"
-                                Click="OpenArtifactExternal_Click" />
-                      </StackPanel>
-                    </Grid>
-
-                    <Border Height="1" Background="{StaticResource BorderSubtle}" />
-
-                    <ctrl:ArtifactPreviewControl Artifact="{Binding SelectedArtifact}"
-                                                 ShowRawSource="{Binding ShowArtifactRawSource}" />
-                  </StackPanel>
-                </ScrollViewer>
-              </Grid>
-            </Border>
-          </Grid>
-        </Grid>
-      </Border>
-    </Border>
-
     <Border IsVisible="{Binding IsRawJsonModalOpen}"
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
@@ -4149,6 +4248,242 @@
                     Command="{Binding CancelDeleteAgentCommand}" />
           </StackPanel>
         </StackPanel>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsDeleteGroupConfirmOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Width="480"
+              Padding="22"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              PointerPressed="ModalCard_PointerPressed">
+        <StackPanel Spacing="14">
+          <TextBlock Text="{Binding DeleteGroupConfirmTitle}"
+                     FontSize="{StaticResource FontSizeMd}"
+                     FontWeight="Medium"
+                     Foreground="{StaticResource TextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="{Binding DeleteGroupConfirmBody}"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Foreground="{StaticResource TextDim}"
+                     TextWrapping="Wrap" />
+          <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
+            <Button Classes="btn-secondary"
+                    Content="{Binding DeleteGroupOnlyLabel}"
+                    Command="{Binding ConfirmDeleteGroupOnlyCommand}" />
+            <Button Classes="btn-danger"
+                    Content="{Binding DeleteGroupAllChatsLabel}"
+                    IsVisible="{Binding PendingDeleteGroupHasChats}"
+                    Command="{Binding ConfirmDeleteGroupAndChatsCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="Cancel"
+                    Command="{Binding CancelDeleteGroupCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsSearchModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Margin="28,22"
+              MaxWidth="1040"
+              MaxHeight="700"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="modal-header">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <TextBox Grid.Column="0"
+                         x:Name="ChatSearchInput"
+                         Text="{Binding SearchQuery, Mode=TwoWay}"
+                         PlaceholderText="Search any chat, message, tool output, shell, notes..."
+                         FontSize="{StaticResource FontSizeBase}"
+                         Padding="10,7" />
+                <Button Grid.Column="1"
+                        Classes="btn-secondary compact"
+                        Content="Close"
+                        Command="{Binding CloseSearchModalCommand}" />
+              </Grid>
+
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsSearchScopeOpen}"
+                          Command="{Binding SetSearchScopeCommand}"
+                          CommandParameter="open">
+                    <TextBlock Text="open chats" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsSearchScopeCurrent}"
+                          Command="{Binding SetSearchScopeCommand}"
+                          CommandParameter="current">
+                    <TextBlock Text="current chat" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsSearchScopeHistory}"
+                          Command="{Binding SetSearchScopeCommand}"
+                          CommandParameter="history">
+                    <TextBlock Text="all history" />
+                  </Button>
+                </StackPanel>
+
+                <TextBlock Grid.Column="1"
+                           Text="{Binding SearchStatusSummary}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextDim}"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <Grid Grid.Row="1" ColumnDefinitions="360,*">
+            <Border Grid.Column="0" Classes="prompt-sidebar">
+              <Grid>
+                <TextBlock Text="{Binding SearchEmptyStateText}"
+                           IsVisible="{Binding !HasSearchResults}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="18"
+                           TextWrapping="Wrap" />
+                <ScrollViewer IsVisible="{Binding HasSearchResults}"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <ItemsControl x:Name="SearchResultsList" ItemsSource="{Binding SearchResults}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="m:ChatSearchResultItem">
+                        <Button Classes="prompt-source-row"
+                                Classes.selected="{Binding IsSelected}"
+                                Margin="0,1"
+                                Click="SearchResultRow_Click"
+                                DoubleTapped="SearchResultRow_DoubleTapped">
+                          <StackPanel Spacing="3">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding HeaderTitle}"
+                                         FontSize="{StaticResource FontSizeSm}"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextTrimming="CharacterEllipsis"
+                                         VerticalAlignment="Center" />
+                              <Border Grid.Column="1"
+                                      Classes="tag-pill-accent"
+                                      IsVisible="{Binding IsAccentBadge}"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SourceLabel}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource AccentNeedsYou}" />
+                              </Border>
+                              <Border Grid.Column="1"
+                                      Classes="tag-pill"
+                                      IsVisible="{Binding !IsAccentBadge}"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SourceLabel}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource TextDim}" />
+                              </Border>
+                            </Grid>
+                            <TextBlock Text="{Binding Snippet}"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource TextDim}"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding MetaLine}"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TextMuted}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+
+            <Border Grid.Column="1"
+                    Classes="prompt-content-pane"
+                    Background="{StaticResource BgSurface}">
+              <Grid>
+                <TextBlock Text="Select a search match to preview"
+                           IsVisible="{Binding SelectedSearchResult, Converter={x:Static ObjectConverters.IsNull}}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+                <Grid IsVisible="{Binding SelectedSearchResult, Converter={x:Static ObjectConverters.IsNotNull}}"
+                      RowDefinitions="Auto,*">
+                  <Border Grid.Row="0"
+                          BorderBrush="{StaticResource BorderSubtle}"
+                          BorderThickness="0,0,0,1"
+                          Padding="0,0,0,12"
+                          Margin="0,0,0,12">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <StackPanel Grid.Column="0"
+                                  DataContext="{Binding SelectedSearchResult}"
+                                  Spacing="3"
+                                  VerticalAlignment="Center">
+                        <SelectableTextBlock x:DataType="m:ChatSearchResultItem"
+                                             Text="{Binding HeaderTitle}"
+                                             FontSize="14"
+                                             FontWeight="SemiBold"
+                                             Foreground="{StaticResource TextPrimary}"
+                                             TextWrapping="Wrap" />
+                        <TextBlock x:DataType="m:ChatSearchResultItem"
+                                   Text="{Binding MetaLine}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextDim}" />
+                      </StackPanel>
+
+                      <StackPanel Grid.Column="1"
+                                  Orientation="Horizontal"
+                                  Spacing="6"
+                                  VerticalAlignment="Center">
+                        <ctrl:CopyIconButton CopyText="{Binding SelectedSearchResult.FullText, FallbackValue=''}"
+                                             CopyTooltip="copy match text"
+                                             VerticalAlignment="Center" />
+                        <Button Classes="btn-primary compact"
+                                Content="{Binding SelectedSearchResult.JumpActionLabel, FallbackValue='Jump to chat'}"
+                                Command="{Binding JumpToSelectedSearchResultCommand}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <ScrollViewer Grid.Row="1"
+                                HorizontalScrollBarVisibility="Disabled"
+                                VerticalScrollBarVisibility="Auto">
+                    <StackPanel DataContext="{Binding SelectedSearchResult}" Spacing="10">
+                      <ctrl:SimpleMarkdownBlock x:DataType="m:ChatSearchResultItem"
+                                                IsVisible="{Binding CanRenderMarkdown}"
+                                                Markdown="{Binding FullText, FallbackValue=''}" />
+                      <SelectableTextBlock x:DataType="m:ChatSearchResultItem"
+                                           IsVisible="{Binding !CanRenderMarkdown}"
+                                           Text="{Binding FullText}"
+                                           FontFamily="{StaticResource AppMonoFont}"
+                                           FontSize="12.5"
+                                           Foreground="{StaticResource TextCode}"
+                                           LineHeight="19"
+                                           TextWrapping="Wrap" />
+                    </StackPanel>
+                  </ScrollViewer>
+                </Grid>
+              </Grid>
+            </Border>
+          </Grid>
+        </Grid>
       </Border>
     </Border>
 

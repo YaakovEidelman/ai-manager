@@ -72,6 +72,7 @@ public sealed class ShortcutsCatalogTests
         Assert.Contains("toggle_notes", itemsByConfigKey.Keys);
         Assert.Contains("open_prompt_inspector", itemsByConfigKey.Keys);
         Assert.Contains("open_artifacts", itemsByConfigKey.Keys);
+        Assert.Contains("open_search", itemsByConfigKey.Keys);
         Assert.Contains("open_raw_json", itemsByConfigKey.Keys);
         Assert.Contains("toggle_remote_control", itemsByConfigKey.Keys);
         Assert.Contains("compact_conversation", itemsByConfigKey.Keys);

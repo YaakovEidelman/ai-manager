@@ -48,6 +48,9 @@ public sealed partial class MainWindow : Window
     private long _lastSwitchTickMs;
     private int _agentSwitchVersion;
     private int _subagentSwitchVersion;
+    private string? _lastRenderedSessionArtifactKey;
+    private bool _teamWebViewInitialized;
+    private bool _suppressTeamUrlEcho;
 
     public MainWindow()
     {
@@ -59,6 +62,9 @@ public sealed partial class MainWindow : Window
         Deactivated += (_, _) => CancelSidebarAgentDrag();
         MessageInput.PropertyChanged += MessageInput_PropertyChanged;
         SideTerminalControl.EnvProvider = () => ViewModel?.GetMergedEnvironmentFor(ViewModel.SelectedAgent);
+        TeamArtifactsWebView.NavigatedUriChanged += OnTeamWebViewNavigatedUriChanged;
+        TeamArtifactsWebView.NavigationStateChanged += OnTeamWebViewNavigationStateChanged;
+        LinkLauncher.InAppLinkHandler = TryOpenLinkInApp;
         DataContextChanged += OnDataContextChanged;
         Opened += OnWindowOpened;
         Closed += OnWindowClosed;
@@ -74,6 +80,7 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.FocusPermissionRequested -= OnFocusPermissionRequested;
             _subscribedViewModel.FocusInputRequested -= OnFocusInputRequested;
             _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _subscribedViewModel.ScrollToConversationItemRequested -= OnScrollToConversationItemRequested;
             _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
             _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
             _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
@@ -96,6 +103,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusPermissionRequested += OnFocusPermissionRequested;
         _subscribedViewModel.FocusInputRequested += OnFocusInputRequested;
         _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+        _subscribedViewModel.ScrollToConversationItemRequested += OnScrollToConversationItemRequested;
         _subscribedViewModel.OpenModelSwitcherRequested += OnOpenModelSwitcherRequested;
         _subscribedViewModel.FocusGroupModalRequested += OnFocusGroupModalRequested;
         _subscribedViewModel.FocusNotesRequested += OnFocusNotesRequested;
@@ -103,6 +111,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.AgentRemoved += OnAgentRemoved;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
+        SyncArtifactsWebViews();
         ApplyUiScale();
         _initialScrollDone = false;
         if (IsLoaded)
@@ -315,6 +324,20 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (e.PropertyName == nameof(MainViewModel.IsSearchModalOpen))
+        {
+            if (ViewModel.IsSearchModalOpen)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    ChatSearchInput.Focus();
+                    ChatSearchInput.SelectAll();
+                }, DispatcherPriority.Background);
+            }
+
+            return;
+        }
+
         if (e.PropertyName == nameof(MainViewModel.IsRawJsonModalOpen))
         {
             if (ViewModel.IsRawJsonModalOpen && ViewModel.SelectedRawJsonEntry is { } selectedEntry)
@@ -322,6 +345,18 @@ public sealed partial class MainWindow : Window
                 Dispatcher.UIThread.Post(() => RawJsonEntryList.ScrollIntoView(selectedEntry), DispatcherPriority.Render);
             }
 
+            return;
+        }
+
+        if (e.PropertyName is nameof(MainViewModel.IsArtifactsModalOpen) or
+            nameof(MainViewModel.IsArtifactsWebViewAllowed) or
+            nameof(MainViewModel.IsSessionWebArtifactVisible) or
+            nameof(MainViewModel.IsTeamWebViewVisible) or
+            nameof(MainViewModel.SelectedArtifact) or
+            nameof(MainViewModel.ShowArtifactRawSource) or
+            nameof(MainViewModel.ArtifactsActiveTab))
+        {
+            SyncArtifactsWebViews();
             return;
         }
 
@@ -484,10 +519,7 @@ public sealed partial class MainWindow : Window
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var focusedBefore = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
         var isTextBoxFocusedBefore = focusedBefore is TextBox;
-        var hasOpenModal = vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
-            vm.IsDeleteAgentConfirmOpen || vm.IsGroupModalOpen || vm.IsShellsModalOpen ||
-            vm.IsPromptModalOpen || vm.IsArtifactsModalOpen || vm.IsRawJsonModalOpen ||
-            vm.IsShortcutsModalOpen || vm.IsPermissionsModalOpen || vm.IsSessionsManagerOpen;
+        var hasOpenModal = vm.HasAnyOverlayModalOpen;
 
         if (focusedBefore is TextBox { Classes: var queuedClasses, DataContext: AiManager.Models.QueuedMessageItem editingQueued } queuedTb &&
             queuedClasses.Contains("queued-edit-input"))
@@ -734,6 +766,42 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsDeleteGroupConfirmOpen)
+        {
+            return;
+        }
+
+        if (vm.IsSearchModalOpen)
+        {
+            if (e.Key == Key.Up)
+            {
+                vm.SelectAdjacentSearchResult(-1);
+                if (vm.SelectedSearchResult is { } selectedMatch)
+                {
+                    (SearchResultsList.ContainerFromItem(selectedMatch) as Control)?.BringIntoView();
+                }
+
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Down)
+            {
+                vm.SelectAdjacentSearchResult(1);
+                if (vm.SelectedSearchResult is { } selectedMatch)
+                {
+                    (SearchResultsList.ContainerFromItem(selectedMatch) as Control)?.BringIntoView();
+                }
+
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter)
+            {
+                _ = vm.JumpToSelectedSearchResultAsync();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (vm.IsRawJsonModalOpen)
         {
             if (!RawJsonSearchInput.IsFocused)
@@ -786,29 +854,39 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (vm.IsArtifactsModalOpen)
+        if (vm.IsArtifactsModalOpen && !hasOpenModal)
         {
-            if (!ArtifactsSearchInput.IsFocused)
+            if (TeamArtifactsUrlInput.IsFocused && e.Key == Key.Enter)
+            {
+                NavigateTeamArtifactsFromInput();
+                e.Handled = true;
+                return;
+            }
+
+            if (vm.IsArtifactsTabSession && !ArtifactsSearchInput.IsFocused && !TeamArtifactsUrlInput.IsFocused)
             {
                 if (e.Key == Key.Up)
                 {
                     vm.SelectAdjacentArtifact(-1);
                     e.Handled = true;
+                    return;
                 }
-                else if (e.Key == Key.Down)
+
+                if (e.Key == Key.Down)
                 {
                     vm.SelectAdjacentArtifact(1);
                     e.Handled = true;
+                    return;
                 }
-                else if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Modal, out var artifactModalAction) &&
-                         artifactModalAction == AppAction.RefreshModal)
+
+                if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Modal, out var artifactModalAction) &&
+                    artifactModalAction == AppAction.RefreshModal)
                 {
                     vm.RefreshArtifacts();
                     e.Handled = true;
+                    return;
                 }
             }
-
-            return;
         }
 
         if (vm.IsPromptModalOpen)
@@ -1043,6 +1121,18 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.IsDeleteGroupConfirmOpen)
+        {
+            vm.CancelDeleteGroup();
+            return true;
+        }
+
+        if (vm.IsSearchModalOpen)
+        {
+            vm.CloseSearchModal();
+            return true;
+        }
+
         if (vm.IsGroupModalOpen)
         {
             vm.CloseGroupModal();
@@ -1058,12 +1148,6 @@ public sealed partial class MainWindow : Window
         if (vm.IsPromptModalOpen)
         {
             vm.ClosePromptModal();
-            return true;
-        }
-
-        if (vm.IsArtifactsModalOpen)
-        {
-            vm.CloseArtifactsModal();
             return true;
         }
 
@@ -1112,6 +1196,12 @@ public sealed partial class MainWindow : Window
             }
 
             vm.CloseSessionsManager();
+            return true;
+        }
+
+        if (vm.IsArtifactsModalOpen)
+        {
+            vm.CloseArtifactsModal();
             return true;
         }
 
@@ -1308,10 +1398,7 @@ public sealed partial class MainWindow : Window
                 return true;
 
             case AppAction.CyclePermissionMode:
-                if (vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
-                    vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsPromptModalOpen ||
-                    vm.IsArtifactsModalOpen || vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen ||
-                    vm.IsPermissionsModalOpen || vm.IsSessionsManagerOpen)
+                if (vm.HasAnyOverlayModalOpen || vm.IsArtifactsModalOpen)
                 {
                     return false;
                 }
@@ -1461,6 +1548,17 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     vm.OpenArtifactsModal();
+                }
+                return true;
+
+            case AppAction.OpenSearch:
+                if (vm.IsSearchModalOpen)
+                {
+                    vm.CloseSearchModal();
+                }
+                else
+                {
+                    vm.OpenSearchModal();
                 }
                 return true;
 
@@ -2055,6 +2153,28 @@ public sealed partial class MainWindow : Window
         ViewModel?.OpenArtifactsModal();
     }
 
+    private void OpenSearch_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.OpenSearchModal();
+    }
+
+    private void SearchResultRow_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.ChatSearchResultItem item } && ViewModel is not null)
+        {
+            ViewModel.SelectSearchResult(item);
+        }
+    }
+
+    private void SearchResultRow_DoubleTapped(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.ChatSearchResultItem item } && ViewModel is not null)
+        {
+            ViewModel.SelectSearchResult(item);
+            _ = ViewModel.JumpToSelectedSearchResultAsync();
+        }
+    }
+
     private void ArtifactRow_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: AiManager.Models.SessionArtifactItem item } && ViewModel is not null)
@@ -2063,42 +2183,184 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OpenArtifactExternal_Click(object? sender, RoutedEventArgs e)
+    private void TeamArtifactsBack_Click(object? sender, RoutedEventArgs e)
     {
-        var item = ViewModel?.SelectedArtifact;
-        if (item is null)
+        TeamArtifactsWebView.GoBack();
+    }
+
+    private void TeamArtifactsForward_Click(object? sender, RoutedEventArgs e)
+    {
+        TeamArtifactsWebView.GoForward();
+    }
+
+    private void TeamArtifactsReload_Click(object? sender, RoutedEventArgs e)
+    {
+        TeamArtifactsWebView.Reload();
+    }
+
+    private void TeamArtifactsHome_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null)
         {
             return;
         }
 
-        var target = item.HasFilePath && item.ExistsOnDisk ? item.FilePath : item.Url;
-        if (string.IsNullOrWhiteSpace(target))
+        ViewModel.TeamArtifactsUrlText = MainViewModel.DefaultClaudeArtifactsUrl;
+        NavigateTeamArtifactsFromInput();
+    }
+
+    private void NavigateTeamArtifactsUrl_Click(object? sender, RoutedEventArgs e)
+    {
+        NavigateTeamArtifactsFromInput();
+    }
+
+    private void NavigateTeamArtifactsFromInput()
+    {
+        if (ViewModel is null)
         {
             return;
         }
 
-        try
+        var raw = ViewModel.TeamArtifactsUrlText.Trim();
+        if (string.IsNullOrWhiteSpace(raw))
         {
-            if (OperatingSystem.IsWindows())
+            raw = MainViewModel.DefaultClaudeArtifactsUrl;
+        }
+
+        if (!raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = $"https://{raw}";
+        }
+
+        if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            _teamWebViewInitialized = true;
+            ViewModel.TeamArtifactsUrlText = uri.AbsoluteUri;
+            TeamArtifactsWebView.NavigateToUri(uri);
+        }
+    }
+
+    private bool TryOpenLinkInApp(string target)
+    {
+        if (ViewModel is null ||
+            !Uri.TryCreate(target, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Host, "claude.ai", StringComparison.OrdinalIgnoreCase) &&
+            !uri.Host.EndsWith(".claude.ai", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!uri.AbsolutePath.Contains("/artifacts", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            ViewModel.TeamArtifactsUrlText = uri.AbsoluteUri;
+            ViewModel.OpenArtifactsModal(initialTab: "team");
+            _teamWebViewInitialized = true;
+            TeamArtifactsWebView.NavigateToUri(uri);
+        });
+        return true;
+    }
+
+    private void SyncArtifactsWebViews()
+    {
+        var vm = ViewModel;
+        if (vm is null)
+        {
+            SessionArtifactWebView.SetWebViewVisibility(false);
+            TeamArtifactsWebView.SetWebViewVisibility(false);
+            return;
+        }
+
+        SessionArtifactWebView.SetWebViewVisibility(vm.IsSessionWebArtifactVisible);
+        TeamArtifactsWebView.SetWebViewVisibility(vm.IsTeamWebViewVisible);
+
+        if (!vm.IsArtifactsModalOpen)
+        {
+            _lastRenderedSessionArtifactKey = null;
+            return;
+        }
+
+        if (vm.IsSessionWebArtifactVisible && vm.SelectedArtifact is { } selected)
+        {
+            var key = $"{selected.Id}|{selected.FilePath}|{selected.Url}|{selected.LastUpdatedUtc?.Ticks ?? 0}";
+            if (!string.Equals(_lastRenderedSessionArtifactKey, key, StringComparison.Ordinal))
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                _lastRenderedSessionArtifactKey = key;
+                if (selected.Kind == ArtifactKind.WebArtifact &&
+                    Uri.TryCreate(selected.Url, UriKind.Absolute, out var webUri))
                 {
-                    FileName = target,
-                    UseShellExecute = true
-                });
-            }
-            else if (OperatingSystem.IsMacOS())
-            {
-                System.Diagnostics.Process.Start("open", target);
-            }
-            else
-            {
-                System.Diagnostics.Process.Start("xdg-open", target);
+                    SessionArtifactWebView.NavigateToUri(webUri);
+                }
+                else if (selected.HasFilePath && selected.ExistsOnDisk)
+                {
+                    SessionArtifactWebView.NavigateToFile(selected.FilePath!);
+                }
+                else if (selected.HasTextContent)
+                {
+                    var isSvg = selected.Title.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ||
+                                (selected.FilePath?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ?? false);
+                    if (isSvg)
+                    {
+                        SessionArtifactWebView.NavigateToSvg(selected.Content, selected.Title);
+                    }
+                    else
+                    {
+                        SessionArtifactWebView.NavigateToHtml(selected.Content);
+                    }
+                }
             }
         }
-        catch
+
+        if (vm.IsTeamWebViewVisible && !_teamWebViewInitialized)
         {
+            NavigateTeamArtifactsFromInput();
         }
+    }
+
+    private void OnTeamWebViewNavigatedUriChanged(Uri? uri)
+    {
+        if (ViewModel is null || uri is null || _suppressTeamUrlEcho)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            _suppressTeamUrlEcho = true;
+            try
+            {
+                ViewModel.TeamArtifactsUrlText = uri.AbsoluteUri;
+            }
+            finally
+            {
+                _suppressTeamUrlEcho = false;
+            }
+        });
+    }
+
+    private void OnTeamWebViewNavigationStateChanged()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            ViewModel.TeamWebCanGoBack = TeamArtifactsWebView.CanGoBack;
+            ViewModel.TeamWebCanGoForward = TeamArtifactsWebView.CanGoForward;
+        });
     }
 
     private void RevealArtifactInFolder_Click(object? sender, RoutedEventArgs e)
@@ -2456,7 +2718,7 @@ public sealed partial class MainWindow : Window
     {
         if (sender is MenuItem { DataContext: AgentGroupViewModel group } && ViewModel is not null)
         {
-            ViewModel.DeleteGroup(group.Name);
+            ViewModel.RequestDeleteGroup(group.Name);
         }
     }
 
@@ -2786,6 +3048,71 @@ public sealed partial class MainWindow : Window
         return fallback;
     }
 
+    private void OnScrollToConversationItemRequested(ConversationItem item, bool isSubagent)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var slot = isSubagent ? _activeSubagentSlot : _activeAgentSlot;
+            if (slot is null)
+            {
+                return;
+            }
+
+            var container = slot.ItemsControl.ContainerFromItem(item) as Control
+                ?? slot.ItemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, item));
+            if (container is not null)
+            {
+                JumpToContainerElement(slot, container, navMessageNumber: null, afterJump: null);
+            }
+        }, DispatcherPriority.Render);
+    }
+
+    private bool JumpToContainerElement(
+        ConversationViewSlot slot,
+        Control container,
+        int? navMessageNumber,
+        Action? afterJump)
+    {
+        var scroll = slot.Scroll;
+        var spacer = slot.BottomSpacer;
+        if (scroll.Content is not Visual contentVisual)
+        {
+            return false;
+        }
+
+        var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
+        if (!pt.HasValue)
+        {
+            return false;
+        }
+
+        var contentHeightWithoutSpacer = Math.Max(0, scroll.Extent.Height - spacer.Height);
+        var (targetY, neededSpacer) = CalculateJumpScrollLayout(
+            pt.Value.Y,
+            scroll.Viewport.Height,
+            contentHeightWithoutSpacer);
+
+        _isJumpingToDot = true;
+        if (navMessageNumber.HasValue && GetOwnerScrollState(slot.Owner) is { } navState)
+        {
+            navState.NavMessageIndex = navMessageNumber.Value - 1;
+        }
+
+        spacer.Height = neededSpacer;
+        scroll.UpdateLayout();
+        scroll.Offset = new Vector(scroll.Offset.X, targetY);
+        GetOwnerScrollState(slot.Owner)?.Capture(targetY, scroll.ScrollBarMaximum.Y, neededSpacer);
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            scroll.Offset = new Vector(scroll.Offset.X, targetY);
+            GetOwnerScrollState(slot.Owner)?.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, spacer.Height);
+            afterJump?.Invoke();
+            _isJumpingToDot = false;
+        }, DispatcherPriority.Render);
+        return true;
+    }
+
     private void JumpToConversationMessage(UserMessageItem message, int dotIndex, int messageNumber, bool isSub)
     {
         if (ViewModel is null)
@@ -2799,39 +3126,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var scroll = slot.Scroll;
-        var itemsControl = slot.ItemsControl;
-        var spacer = slot.BottomSpacer;
+        var container = slot.ItemsControl.ContainerFromItem(message) as Control
+            ?? slot.ItemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, message));
 
-        var container = itemsControl.ContainerFromItem(message)
-            ?? itemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, message));
-
-        if (container is not null && scroll.Content is Visual contentVisual)
-        {
-            var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
-            if (pt.HasValue)
-            {
-                var contentHeightWithoutSpacer = Math.Max(0, scroll.Extent.Height - spacer.Height);
-                var (targetY, neededSpacer) = CalculateJumpScrollLayout(
-                    pt.Value.Y,
-                    scroll.Viewport.Height,
-                    contentHeightWithoutSpacer);
-
-                _isJumpingToDot = true;
-                if (GetOwnerScrollState(slot.Owner) is { } navState)
+        if (container is not null &&
+            JumpToContainerElement(
+                slot,
+                container,
+                messageNumber,
+                () =>
                 {
-                    navState.NavMessageIndex = messageNumber - 1;
-                }
-
-                spacer.Height = neededSpacer;
-                scroll.UpdateLayout();
-                scroll.Offset = new Vector(scroll.Offset.X, targetY);
-                GetOwnerScrollState(slot.Owner)?.Capture(targetY, scroll.ScrollBarMaximum.Y, neededSpacer);
-
-                Dispatcher.UIThread.Post(() =>
-                {
-                    scroll.Offset = new Vector(scroll.Offset.X, targetY);
-                    GetOwnerScrollState(slot.Owner)?.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, spacer.Height);
                     if (isSub)
                     {
                         ViewModel.SelectedSubagent?.SetActiveUserMessage(dotIndex, messageNumber);
@@ -2840,11 +3144,9 @@ public sealed partial class MainWindow : Window
                     {
                         ViewModel.SelectedAgent?.SetActiveUserMessage(dotIndex, messageNumber);
                     }
-
-                    _isJumpingToDot = false;
-                }, DispatcherPriority.Render);
-                return;
-            }
+                }))
+        {
+            return;
         }
 
         if (isSub)
@@ -3679,11 +3981,12 @@ public sealed partial class MainWindow : Window
         ViewModel.ClosePalette();
         ViewModel.CloseShellsModal();
         ViewModel.ClosePromptModal();
-        ViewModel.CloseArtifactsModal();
         ViewModel.CloseRawJsonModal();
         ViewModel.CloseShortcutsModal();
         ViewModel.ClosePermissionsModal();
         ViewModel.CancelDeleteAgent();
+        ViewModel.CancelDeleteGroup();
+        ViewModel.CloseSearchModal();
         ViewModel.CloseGroupModal();
     }
 

@@ -4,6 +4,8 @@ namespace AiManager.Services;
 
 public static class LinkLauncher
 {
+    public static Func<string, bool>? InAppLinkHandler { get; set; }
+
     public static bool TryResolveTarget(string? rawTarget, string? baseDirectory, out string launchTarget)
     {
         launchTarget = string.Empty;
@@ -80,6 +82,11 @@ public static class LinkLauncher
         if (!TryResolveTarget(rawTarget, baseDirectory, out var target))
         {
             return false;
+        }
+
+        if (InAppLinkHandler is { } handler && handler(target))
+        {
+            return true;
         }
 
         try

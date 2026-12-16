@@ -10,6 +10,7 @@ public static partial class SessionArtifactsService
 {
     private const int MaxFilePreviewBytes = 512 * 1024;
     private const int BinaryCheckByteCount = 4096;
+    private const int MaxCapturedWriteChars = 256 * 1024;
 
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase
@@ -54,6 +55,9 @@ public static partial class SessionArtifactsService
     [GeneratedRegex(@"!\[[^\]]*\]\(([^)\r\n]+)\)", RegexOptions.CultureInvariant)]
     private static partial Regex MarkdownImageRegex();
 
+    [GeneratedRegex(@"https?://(?:www\.)?claude\.ai/(?:public/)?artifacts/[a-zA-Z0-9_\-./?=&%#]+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex ClaudeArtifactUrlRegex();
+
     public static List<SessionArtifactItem> CollectArtifacts(
         AgentViewModel agent,
         string? claudeRootOverride = null,
@@ -86,24 +90,71 @@ public static partial class SessionArtifactsService
             ? Path.GetFullPath(claudeRootOverride)
             : PlatformPaths.GetClaudeRootDirectory();
         var plansDir = Path.Combine(claudeRoot, "plans");
+        var teamsDir = Path.Combine(claudeRoot, "teams");
         var projectsDir = !string.IsNullOrWhiteSpace(claudeProjectsDirOverride)
             ? Path.GetFullPath(claudeProjectsDirOverride)
             : PlatformPaths.GetClaudeProjectsDirectory();
 
         var normalizedWorkDir = TryNormalizeDirectory(workingDirectory);
         var seenFilePaths = new HashSet<string>(PathComparer);
+        var seenWebUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var trackedFiles = new Dictionary<string, TrackedFileRecord>(PathComparer);
         var items = new List<(int BucketOrder, int Sequence, SessionArtifactItem Artifact)>();
         var sequence = 0;
 
-        var inlinePlans = CollectTranscriptPlans(
-            normalizedWorkDir,
-            sessionId,
-            plansDir,
-            projectsDir,
-            seenFilePaths,
-            items,
-            ref sequence);
+        var inlinePlans = new List<string>();
+        var seenInlinePlans = new HashSet<string>(StringComparer.Ordinal);
+        var foundSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            var mainTranscriptPath = PlatformPaths.FindTranscriptPath(normalizedWorkDir ?? string.Empty, sessionId, projectsDir);
+            if (!string.IsNullOrWhiteSpace(mainTranscriptPath) && File.Exists(mainTranscriptPath))
+            {
+                ScanTranscriptForPlansAndUrls(
+                    mainTranscriptPath,
+                    sourceOwner: null,
+                    normalizedWorkDir,
+                    plansDir,
+                    foundSlugs,
+                    seenInlinePlans,
+                    inlinePlans,
+                    trackedFiles: null,
+                    seenWebUrls,
+                    items,
+                    ref sequence);
+            }
+
+            CollectUnloadedSubagentTranscripts(
+                mainTranscriptPath,
+                normalizedWorkDir,
+                sessionId,
+                plansDir,
+                projectsDir,
+                foundSlugs,
+                seenInlinePlans,
+                inlinePlans,
+                trackedFiles,
+                seenWebUrls,
+                items,
+                ref sequence);
+
+            CollectTeamArtifacts(
+                teamsDir,
+                normalizedWorkDir,
+                sessionId,
+                plansDir,
+                projectsDir,
+                foundSlugs,
+                seenInlinePlans,
+                inlinePlans,
+                trackedFiles,
+                seenWebUrls,
+                items,
+                ref sequence);
+        }
+
+        AddSlugPlanFiles(foundSlugs, plansDir, normalizedWorkDir, seenFilePaths, items, ref sequence);
 
         var streams = new List<(string? SubagentName, IEnumerable<ConversationItem> Items)>
         {
@@ -125,6 +176,16 @@ public static partial class SessionArtifactsService
                 {
                     foreach (var entry in group.Entries)
                     {
+                        if (!string.IsNullOrWhiteSpace(entry.ResultPreview))
+                        {
+                            CollectClaudeArtifactUrlsFromText(
+                                entry.ResultPreview,
+                                subagentName is not null ? $"{subagentName} · claude artifact" : "claude artifact",
+                                seenWebUrls,
+                                items,
+                                ref sequence);
+                        }
+
                         if (entry.Category != ToolCategory.Edit || string.IsNullOrWhiteSpace(entry.FilePath))
                         {
                             continue;
@@ -138,37 +199,7 @@ public static partial class SessionArtifactsService
 
                         var isWrite = string.Equals(entry.ToolName, "Write", StringComparison.OrdinalIgnoreCase);
                         sequence++;
-                        if (!trackedFiles.TryGetValue(resolved, out var rec))
-                        {
-                            rec = new TrackedFileRecord
-                            {
-                                FullPath = resolved,
-                                WasCreated = isWrite,
-                                SubagentName = subagentName,
-                                WrittenContent = entry.WrittenContent,
-                                Sequence = sequence
-                            };
-                            trackedFiles[resolved] = rec;
-                        }
-                        else
-                        {
-                            if (isWrite)
-                            {
-                                rec.WasCreated = true;
-                            }
-
-                            if (!string.IsNullOrEmpty(entry.WrittenContent))
-                            {
-                                rec.WrittenContent = entry.WrittenContent;
-                            }
-
-                            if (subagentName is not null)
-                            {
-                                rec.SubagentName = subagentName;
-                            }
-
-                            rec.Sequence = sequence;
-                        }
+                        TrackFileRecord(trackedFiles, resolved, isWrite, subagentName, entry.WrittenContent, sequence);
                     }
                 }
             }
@@ -199,12 +230,19 @@ public static partial class SessionArtifactsService
             }
         }
 
-        foreach (var (_, streamItems) in streams)
+        foreach (var (subagentName, streamItems) in streams)
         {
             foreach (var convItem in streamItems)
             {
                 if (convItem is AssistantMessageItem msg && !string.IsNullOrWhiteSpace(msg.Markdown))
                 {
+                    CollectClaudeArtifactUrlsFromText(
+                        msg.Markdown,
+                        subagentName is not null ? $"{subagentName} · claude artifact" : "claude artifact",
+                        seenWebUrls,
+                        items,
+                        ref sequence);
+
                     CollectLinkedFilesFromMarkdown(
                         msg.Markdown,
                         normalizedWorkDir,
@@ -250,29 +288,291 @@ public static partial class SessionArtifactsService
             .ToList();
     }
 
-    private static List<string> CollectTranscriptPlans(
+    private static void TrackFileRecord(
+        Dictionary<string, TrackedFileRecord> trackedFiles,
+        string resolvedPath,
+        bool isWrite,
+        string? ownerLabel,
+        string? writtenContent,
+        int sequence)
+    {
+        if (!trackedFiles.TryGetValue(resolvedPath, out var rec))
+        {
+            trackedFiles[resolvedPath] = new TrackedFileRecord
+            {
+                FullPath = resolvedPath,
+                WasCreated = isWrite,
+                OwnerLabel = ownerLabel,
+                WrittenContent = writtenContent,
+                Sequence = sequence
+            };
+            return;
+        }
+
+        if (isWrite)
+        {
+            rec.WasCreated = true;
+        }
+
+        if (!string.IsNullOrEmpty(writtenContent))
+        {
+            rec.WrittenContent = writtenContent;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ownerLabel))
+        {
+            rec.OwnerLabel = ownerLabel;
+        }
+
+        rec.Sequence = sequence;
+    }
+
+    private static void CollectUnloadedSubagentTranscripts(
+        string? mainTranscriptPath,
         string? normalizedWorkDir,
-        string? sessionId,
+        string sessionId,
         string plansDir,
         string projectsDir,
-        HashSet<string> seenFilePaths,
+        HashSet<string> foundSlugs,
+        HashSet<string> seenInlinePlans,
+        List<string> inlinePlans,
+        Dictionary<string, TrackedFileRecord> trackedFiles,
+        HashSet<string> seenWebUrls,
         List<(int BucketOrder, int Sequence, SessionArtifactItem Artifact)> items,
         ref int sequence)
     {
-        var inlinePlans = new List<string>();
-        if (string.IsNullOrWhiteSpace(sessionId))
+        var sessionDirParent = !string.IsNullOrWhiteSpace(mainTranscriptPath)
+            ? Path.GetDirectoryName(mainTranscriptPath)
+            : (!string.IsNullOrWhiteSpace(normalizedWorkDir) && Directory.Exists(projectsDir)
+                ? Path.Combine(projectsDir, PlatformPaths.EncodeClaudeProjectPath(normalizedWorkDir))
+                : null);
+
+        if (string.IsNullOrWhiteSpace(sessionDirParent))
         {
-            return inlinePlans;
+            return;
         }
 
-        var transcriptPath = PlatformPaths.FindTranscriptPath(normalizedWorkDir ?? string.Empty, sessionId, projectsDir);
-        if (string.IsNullOrWhiteSpace(transcriptPath) || !File.Exists(transcriptPath))
+        var subDir = Path.Combine(sessionDirParent, sessionId, "subagents");
+        if (!Directory.Exists(subDir))
         {
-            return inlinePlans;
+            return;
         }
 
-        var foundSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenInlinePlans = new HashSet<string>(StringComparer.Ordinal);
+        List<string> jsonlFiles;
+        try
+        {
+            jsonlFiles = Directory.EnumerateFiles(subDir, "agent-*.jsonl", SearchOption.TopDirectoryOnly)
+                .OrderBy(f => File.GetLastWriteTimeUtc(f))
+                .ToList();
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (var filePath in jsonlFiles)
+        {
+            var baseName = Path.GetFileNameWithoutExtension(filePath);
+            var metaPath = Path.Combine(subDir, $"{baseName}.meta.json");
+            var ownerLabel = ReadSubagentMetaLabel(metaPath) ?? baseName;
+
+            ScanTranscriptForPlansAndUrls(
+                filePath,
+                ownerLabel,
+                normalizedWorkDir,
+                plansDir,
+                foundSlugs,
+                seenInlinePlans,
+                inlinePlans,
+                trackedFiles,
+                seenWebUrls,
+                items,
+                ref sequence);
+        }
+    }
+
+    private static void CollectTeamArtifacts(
+        string teamsDir,
+        string? normalizedWorkDir,
+        string sessionId,
+        string plansDir,
+        string projectsDir,
+        HashSet<string> foundSlugs,
+        HashSet<string> seenInlinePlans,
+        List<string> inlinePlans,
+        Dictionary<string, TrackedFileRecord> trackedFiles,
+        HashSet<string> seenWebUrls,
+        List<(int BucketOrder, int Sequence, SessionArtifactItem Artifact)> items,
+        ref int sequence)
+    {
+        if (!Directory.Exists(teamsDir))
+        {
+            return;
+        }
+
+        IEnumerable<string> teamFolders;
+        try
+        {
+            teamFolders = Directory.EnumerateDirectories(teamsDir);
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (var teamFolder in teamFolders)
+        {
+            var configPath = Path.Combine(teamFolder, "config.json");
+            if (!File.Exists(configPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(configPath));
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var leadSessionId = GetOptionalString(root, "leadSessionId");
+                var matchesSession = string.Equals(leadSessionId, sessionId, StringComparison.OrdinalIgnoreCase);
+
+                var memberRefs = new List<(string Name, string? Cwd, string? MemberSessionId, string? TranscriptPath)>();
+                if (root.TryGetProperty("members", out var membersEl) && membersEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var m in membersEl.EnumerateArray())
+                    {
+                        if (m.ValueKind != JsonValueKind.Object)
+                        {
+                            continue;
+                        }
+
+                        var memberName = GetOptionalString(m, "name")
+                            ?? GetOptionalString(m, "agentType")
+                            ?? "teammate";
+                        var memberCwd = GetOptionalString(m, "cwd");
+                        var memberSessionId = GetOptionalString(m, "sessionId");
+                        var memberTranscriptPath = GetOptionalString(m, "transcriptPath");
+                        memberRefs.Add((memberName, memberCwd, memberSessionId, memberTranscriptPath));
+
+                        if (!matchesSession && string.Equals(memberSessionId, sessionId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchesSession = true;
+                        }
+                    }
+                }
+
+                if (!matchesSession)
+                {
+                    continue;
+                }
+
+                var inboxesDir = Path.Combine(teamFolder, "inboxes");
+                if (Directory.Exists(inboxesDir))
+                {
+                    foreach (var inboxFile in Directory.EnumerateFiles(inboxesDir, "*.json", SearchOption.TopDirectoryOnly))
+                    {
+                        var senderLabel = $"teammate · {Path.GetFileNameWithoutExtension(inboxFile)}";
+                        try
+                        {
+                            var inboxText = File.ReadAllText(inboxFile);
+                            CollectClaudeArtifactUrlsFromText(
+                                inboxText,
+                                $"{senderLabel} · claude artifact",
+                                seenWebUrls,
+                                items,
+                                ref sequence);
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+
+                foreach (var (memberName, memberCwd, memberSessionId, memberTranscriptPath) in memberRefs)
+                {
+                    var label = $"teammate · {memberName}";
+                    string? transcript = null;
+                    if (!string.IsNullOrWhiteSpace(memberTranscriptPath) && File.Exists(memberTranscriptPath))
+                    {
+                        transcript = memberTranscriptPath;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(memberSessionId) &&
+                             !string.Equals(memberSessionId, sessionId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        transcript = PlatformPaths.FindTranscriptPath(
+                            memberCwd ?? normalizedWorkDir ?? string.Empty,
+                            memberSessionId,
+                            projectsDir);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(transcript) && File.Exists(transcript))
+                    {
+                        ScanTranscriptForPlansAndUrls(
+                            transcript,
+                            label,
+                            memberCwd ?? normalizedWorkDir,
+                            plansDir,
+                            foundSlugs,
+                            seenInlinePlans,
+                            inlinePlans,
+                            trackedFiles,
+                            seenWebUrls,
+                            items,
+                            ref sequence);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static string? ReadSubagentMetaLabel(string metaPath)
+    {
+        if (!File.Exists(metaPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            return GetOptionalString(root, "description")
+                ?? GetOptionalString(root, "agentType");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void ScanTranscriptForPlansAndUrls(
+        string transcriptPath,
+        string? sourceOwner,
+        string? normalizedWorkDir,
+        string plansDir,
+        HashSet<string> foundSlugs,
+        HashSet<string> seenInlinePlans,
+        List<string> inlinePlans,
+        Dictionary<string, TrackedFileRecord>? trackedFiles,
+        HashSet<string> seenWebUrls,
+        List<(int BucketOrder, int Sequence, SessionArtifactItem Artifact)> items,
+        ref int sequence)
+    {
+        var urlSourceLabel = string.IsNullOrWhiteSpace(sourceOwner)
+            ? "claude artifact"
+            : $"{sourceOwner} · claude artifact";
 
         try
         {
@@ -286,9 +586,24 @@ public static partial class SessionArtifactsService
                     continue;
                 }
 
-                if (!line.Contains("\"slug\"", StringComparison.Ordinal) &&
-                    !line.Contains("\"planContent\"", StringComparison.Ordinal) &&
-                    !line.Contains("ExitPlanMode", StringComparison.Ordinal))
+                if (line.Contains("claude.ai/", StringComparison.OrdinalIgnoreCase) &&
+                    line.Contains("/artifacts/", StringComparison.OrdinalIgnoreCase))
+                {
+                    CollectClaudeArtifactUrlsFromText(line, urlSourceLabel, seenWebUrls, items, ref sequence);
+                }
+
+                var hasPlanHint = line.Contains("\"slug\"", StringComparison.Ordinal) ||
+                    line.Contains("\"planContent\"", StringComparison.Ordinal) ||
+                    line.Contains("ExitPlanMode", StringComparison.Ordinal);
+
+                var hasEditHint = trackedFiles is not null &&
+                    line.Contains("\"tool_use\"", StringComparison.Ordinal) &&
+                    (line.Contains("\"Write\"", StringComparison.Ordinal) ||
+                     line.Contains("\"Edit\"", StringComparison.Ordinal) ||
+                     line.Contains("\"MultiEdit\"", StringComparison.Ordinal) ||
+                     line.Contains("\"NotebookEdit\"", StringComparison.Ordinal));
+
+                if (!hasPlanHint && !hasEditHint)
                 {
                     continue;
                 }
@@ -320,7 +635,14 @@ public static partial class SessionArtifactsService
                         }
                     }
 
-                    ExtractExitPlanModeFromElement(root, seenInlinePlans, inlinePlans);
+                    ExtractToolCallsFromTranscriptElement(
+                        root,
+                        sourceOwner,
+                        normalizedWorkDir,
+                        seenInlinePlans,
+                        inlinePlans,
+                        trackedFiles,
+                        ref sequence);
                 }
                 catch
                 {
@@ -330,7 +652,104 @@ public static partial class SessionArtifactsService
         catch
         {
         }
+    }
 
+    private static void ExtractToolCallsFromTranscriptElement(
+        JsonElement root,
+        string? sourceOwner,
+        string? normalizedWorkDir,
+        HashSet<string> seenInlinePlans,
+        List<string> inlinePlans,
+        Dictionary<string, TrackedFileRecord>? trackedFiles,
+        ref int sequence)
+    {
+        if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (!msg.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (!block.TryGetProperty("type", out var typeEl) ||
+                typeEl.ValueKind != JsonValueKind.String ||
+                !string.Equals(typeEl.GetString(), "tool_use", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!block.TryGetProperty("name", out var nameEl) || nameEl.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var toolName = nameEl.GetString() ?? string.Empty;
+            if (!block.TryGetProperty("input", out var inputEl) || inputEl.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (string.Equals(toolName, "ExitPlanMode", StringComparison.OrdinalIgnoreCase))
+            {
+                if (inputEl.TryGetProperty("plan", out var planEl) && planEl.ValueKind == JsonValueKind.String)
+                {
+                    var plan = planEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(plan) && seenInlinePlans.Add(plan))
+                    {
+                        inlinePlans.Add(plan);
+                    }
+                }
+
+                continue;
+            }
+
+            if (trackedFiles is not null &&
+                (string.Equals(toolName, "Write", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(toolName, "Edit", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(toolName, "MultiEdit", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(toolName, "NotebookEdit", StringComparison.OrdinalIgnoreCase)))
+            {
+                var rawPath = GetOptionalString(inputEl, "file_path") ?? GetOptionalString(inputEl, "notebook_path");
+                var resolved = string.IsNullOrWhiteSpace(rawPath) ? null : ResolvePath(rawPath, normalizedWorkDir);
+                if (string.IsNullOrWhiteSpace(resolved))
+                {
+                    continue;
+                }
+
+                var isWrite = string.Equals(toolName, "Write", StringComparison.OrdinalIgnoreCase);
+                string? writtenContent = null;
+                if (isWrite)
+                {
+                    var text = GetOptionalString(inputEl, "content");
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        writtenContent = text.Length > MaxCapturedWriteChars ? text[..MaxCapturedWriteChars] : text;
+                    }
+                }
+
+                sequence++;
+                TrackFileRecord(trackedFiles, resolved, isWrite, sourceOwner, writtenContent, sequence);
+            }
+        }
+    }
+
+    private static void AddSlugPlanFiles(
+        HashSet<string> foundSlugs,
+        string plansDir,
+        string? normalizedWorkDir,
+        HashSet<string> seenFilePaths,
+        List<(int BucketOrder, int Sequence, SessionArtifactItem Artifact)> items,
+        ref int sequence)
+    {
         foreach (var slug in foundSlugs)
         {
             var safeSlug = Path.GetFileName(slug);
@@ -361,57 +780,58 @@ public static partial class SessionArtifactsService
                 fallbackContent: null);
             items.Add((0, sequence, artifact));
         }
-
-        return inlinePlans;
     }
 
-    private static void ExtractExitPlanModeFromElement(
-        JsonElement root,
-        HashSet<string> seenInlinePlans,
-        List<string> inlinePlans)
+    private static void CollectClaudeArtifactUrlsFromText(
+        string text,
+        string sourceLabel,
+        HashSet<string> seenWebUrls,
+        List<(int BucketOrder, int Sequence, SessionArtifactItem Artifact)> items,
+        ref int sequence)
     {
-        if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
+        if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
-        if (!msg.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+        foreach (Match match in ClaudeArtifactUrlRegex().Matches(text))
         {
-            return;
-        }
+            var cleanUrl = match.Value.TrimEnd('.', ',', ';', ':', ')', ']', '"', '\'', '\\');
+            if (cleanUrl.EndsWith("\\\"", StringComparison.Ordinal))
+            {
+                cleanUrl = cleanUrl[..^2];
+            }
 
-        foreach (var block in content.EnumerateArray())
-        {
-            if (block.ValueKind != JsonValueKind.Object)
+            if (!Uri.TryCreate(cleanUrl, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             {
                 continue;
             }
 
-            if (!block.TryGetProperty("type", out var typeEl) ||
-                typeEl.ValueKind != JsonValueKind.String ||
-                !string.Equals(typeEl.GetString(), "tool_use", StringComparison.Ordinal))
+            var normalizedUrl = uri.AbsoluteUri;
+            if (!seenWebUrls.Add(normalizedUrl))
             {
                 continue;
             }
 
-            if (!block.TryGetProperty("name", out var nameEl) ||
-                nameEl.ValueKind != JsonValueKind.String ||
-                !string.Equals(nameEl.GetString(), "ExitPlanMode", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
+            sequence++;
+            var slug = uri.AbsolutePath.Trim('/').Split('/').LastOrDefault();
+            var title = string.IsNullOrWhiteSpace(slug) ? "claude artifact" : slug;
 
-            if (block.TryGetProperty("input", out var inputEl) &&
-                inputEl.ValueKind == JsonValueKind.Object &&
-                inputEl.TryGetProperty("plan", out var planEl) &&
-                planEl.ValueKind == JsonValueKind.String)
+            var artifact = new SessionArtifactItem
             {
-                var plan = planEl.GetString();
-                if (!string.IsNullOrWhiteSpace(plan) && seenInlinePlans.Add(plan))
-                {
-                    inlinePlans.Add(plan);
-                }
-            }
+                Id = $"web:{normalizedUrl}",
+                Title = title,
+                Kind = ArtifactKind.WebArtifact,
+                CategoryLabel = "web artifact",
+                SourceLabel = sourceLabel,
+                FilePath = null,
+                DisplayPath = normalizedUrl,
+                Url = normalizedUrl,
+                ExistsOnDisk = false,
+                IsAccentBadge = true
+            };
+            items.Add((GetBucketOrder(ArtifactKind.WebArtifact), sequence, artifact));
         }
     }
 
@@ -424,8 +844,8 @@ public static partial class SessionArtifactsService
         var actionLabel = rec.WasCreated ? "created" : "edited";
         var sourceLabel = kind == ArtifactKind.Plan
             ? "claude plan"
-            : !string.IsNullOrWhiteSpace(rec.SubagentName)
-                ? $"{rec.SubagentName} · {actionLabel}"
+            : !string.IsNullOrWhiteSpace(rec.OwnerLabel)
+                ? $"{rec.OwnerLabel} · {actionLabel}"
                 : actionLabel;
 
         return BuildDiskFileArtifact(
@@ -453,7 +873,7 @@ public static partial class SessionArtifactsService
 
         var displayPath = FormatDisplayPath(fullPath, normalizedWorkDir, plansDir);
         var categoryLabel = GetCategoryLabel(kind);
-        var isAccent = kind is ArtifactKind.Plan or ArtifactKind.Markdown or ArtifactKind.Image;
+        var isAccent = kind is ArtifactKind.Plan or ArtifactKind.Markdown or ArtifactKind.WebArtifact or ArtifactKind.Image or ArtifactKind.Html;
 
         if (File.Exists(fullPath))
         {
@@ -747,6 +1167,7 @@ public static partial class SessionArtifactsService
     {
         ArtifactKind.Plan => "plan",
         ArtifactKind.Markdown => "markdown",
+        ArtifactKind.WebArtifact => "web artifact",
         ArtifactKind.Image => "image",
         ArtifactKind.Html => "html",
         ArtifactKind.Code => "code",
@@ -758,7 +1179,7 @@ public static partial class SessionArtifactsService
     private static int GetBucketOrder(ArtifactKind kind) => kind switch
     {
         ArtifactKind.Plan => 0,
-        ArtifactKind.Markdown or ArtifactKind.Image or ArtifactKind.Attachment => 1,
+        ArtifactKind.WebArtifact or ArtifactKind.Html or ArtifactKind.Markdown or ArtifactKind.Image => 1,
         _ => 2
     };
 
@@ -873,6 +1294,16 @@ public static partial class SessionArtifactsService
         return null;
     }
 
+    private static string? GetOptionalString(JsonElement obj, string propertyName)
+    {
+        if (obj.TryGetProperty(propertyName, out var el) && el.ValueKind == JsonValueKind.String)
+        {
+            return el.GetString();
+        }
+
+        return null;
+    }
+
     private static string InferImageMediaType(string fullPath) => Path.GetExtension(fullPath).ToLowerInvariant() switch
     {
         ".png" => "image/png",
@@ -907,7 +1338,7 @@ public static partial class SessionArtifactsService
     {
         public required string FullPath { get; init; }
         public bool WasCreated { get; set; }
-        public string? SubagentName { get; set; }
+        public string? OwnerLabel { get; set; }
         public string? WrittenContent { get; set; }
         public int Sequence { get; set; }
     }

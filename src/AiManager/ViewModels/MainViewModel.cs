@@ -457,16 +457,19 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsArtifactsFilterAll))]
     [NotifyPropertyChangedFor(nameof(IsArtifactsFilterDocs))]
+    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterWeb))]
     [NotifyPropertyChangedFor(nameof(IsArtifactsFilterImages))]
     [NotifyPropertyChangedFor(nameof(IsArtifactsFilterCode))]
     private string _artifactsCategoryFilter = "all";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ArtifactRawToggleLabel))]
+    [NotifyPropertyChangedFor(nameof(IsSessionWebArtifactVisible))]
     private bool _showArtifactRawSource;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanToggleSelectedArtifactRaw))]
+    [NotifyPropertyChangedFor(nameof(IsSessionWebArtifactVisible))]
     private SessionArtifactItem? _selectedArtifact;
 
     private AgentViewModel? _artifactsModalAgent;
@@ -474,16 +477,39 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ObservableCollection<SessionArtifactItem> Artifacts { get; } = [];
     public ObservableCollection<SessionArtifactItem> FilteredArtifacts { get; } = [];
+    public const string DefaultClaudeArtifactsUrl = "https://claude.ai/artifacts";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsArtifactsTabSession))]
+    [NotifyPropertyChangedFor(nameof(IsArtifactsTabTeam))]
+    [NotifyPropertyChangedFor(nameof(IsSessionWebArtifactVisible))]
+    [NotifyPropertyChangedFor(nameof(IsTeamWebViewVisible))]
+    private string _artifactsActiveTab = "session";
+
+    [ObservableProperty]
+    private string _teamArtifactsUrlText = DefaultClaudeArtifactsUrl;
+
+    [ObservableProperty]
+    private bool _teamWebCanGoBack;
+
+    [ObservableProperty]
+    private bool _teamWebCanGoForward;
+
     public bool IsArtifactsFilterAll => ArtifactsCategoryFilter == "all";
     public bool IsArtifactsFilterDocs => ArtifactsCategoryFilter == "docs";
+    public bool IsArtifactsFilterWeb => ArtifactsCategoryFilter == "web";
     public bool IsArtifactsFilterImages => ArtifactsCategoryFilter == "images";
     public bool IsArtifactsFilterCode => ArtifactsCategoryFilter == "code";
+    public bool IsArtifactsTabSession => ArtifactsActiveTab == "session";
+    public bool IsArtifactsTabTeam => ArtifactsActiveTab == "team";
     public bool HasFilteredArtifacts => FilteredArtifacts.Count > 0;
     public string ArtifactEmptyStateText => Artifacts.Count == 0
         ? "No artifacts in this session yet"
         : "No artifacts match your filter";
     public string ArtifactRawToggleLabel => ShowArtifactRawSource ? "Rendered" : "Raw";
     public bool CanToggleSelectedArtifactRaw => SelectedArtifact is { CanToggleRawView: true };
+    public bool IsSessionWebArtifactVisible => IsArtifactsWebViewAllowed && IsArtifactsTabSession && SelectedArtifact is { IsWebRenderable: true } && !ShowArtifactRawSource;
+    public bool IsTeamWebViewVisible => IsArtifactsWebViewAllowed && IsArtifactsTabTeam;
 
     partial void OnArtifactsSearchTextChanged(string value)
     {
@@ -679,6 +705,63 @@ public sealed partial class MainViewModel : ObservableObject
     private AgentViewModel? _pendingDeleteAgent;
 
     [ObservableProperty]
+    private bool _isDeleteGroupConfirmOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeleteGroupConfirmTitle))]
+    [NotifyPropertyChangedFor(nameof(DeleteGroupConfirmBody))]
+    private string _pendingDeleteGroupName = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PendingDeleteGroupHasChats))]
+    [NotifyPropertyChangedFor(nameof(DeleteGroupConfirmBody))]
+    [NotifyPropertyChangedFor(nameof(DeleteGroupOnlyLabel))]
+    [NotifyPropertyChangedFor(nameof(DeleteGroupAllChatsLabel))]
+    private int _pendingDeleteGroupChatCount;
+
+    [ObservableProperty]
+    private bool _isSearchModalOpen;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSearchScopeOpen))]
+    [NotifyPropertyChangedFor(nameof(IsSearchScopeCurrent))]
+    [NotifyPropertyChangedFor(nameof(IsSearchScopeHistory))]
+    private string _searchScope = "open";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SearchEmptyStateText))]
+    private bool _isSearchingHistory;
+
+    [ObservableProperty]
+    private string _searchStatusSummary = "Type to search across chats";
+
+    [ObservableProperty]
+    private ChatSearchResultItem? _selectedSearchResult;
+
+    public ObservableCollection<ChatSearchResultItem> SearchResults { get; } = [];
+    private CancellationTokenSource? _searchCts;
+
+    partial void OnSearchQueryChanged(string value)
+    {
+        OnPropertyChanged(nameof(SearchEmptyStateText));
+        if (IsSearchModalOpen)
+        {
+            _ = ExecuteSearchAsync();
+        }
+    }
+
+    partial void OnSearchScopeChanged(string value)
+    {
+        if (IsSearchModalOpen)
+        {
+            _ = ExecuteSearchAsync();
+        }
+    }
+
+    [ObservableProperty]
     private bool _isPaletteOpen;
 
     [ObservableProperty]
@@ -697,9 +780,35 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasCustomGroups => CustomGroups.Count > 0;
     public bool HasAnyAgents => _allAgents.Count > 0;
     public bool HasActiveSelection => SelectedAgent is not null || SelectedSubagent is not null;
+    public bool HasAnyOverlayModalOpen =>
+        IsPaletteOpen || IsNewAgentOpen || IsEditAgentOpen || IsSettingsOpen ||
+        IsDeleteAgentConfirmOpen || IsDeleteGroupConfirmOpen || IsGroupModalOpen ||
+        IsShellsModalOpen || IsPromptModalOpen || IsRawJsonModalOpen ||
+        IsPermissionsModalOpen || IsSessionsManagerOpen || IsSearchModalOpen;
+    public bool IsEmptyWorkspaceVisible => !HasActiveSelection && !IsArtifactsModalOpen;
+    public bool IsChatWorkspaceVisible => HasActiveSelection && !IsArtifactsModalOpen;
+    public bool IsArtifactsWebViewAllowed => IsArtifactsModalOpen && !HasAnyOverlayModalOpen;
     public bool IsViewingSubagent => SelectedSubagent is not null;
     public bool IsViewingParentAgent => SelectedAgent is not null && SelectedSubagent is null;
     public string PendingDeleteAgentName => PendingDeleteAgent?.Name ?? string.Empty;
+    public bool PendingDeleteGroupHasChats => PendingDeleteGroupChatCount > 0;
+    public string DeleteGroupConfirmTitle => $"Delete group \"{PendingDeleteGroupName}\"?";
+    public string DeleteGroupConfirmBody => PendingDeleteGroupHasChats
+        ? $"{PendingDeleteGroupChatCount} {(PendingDeleteGroupChatCount == 1 ? "chat is" : "chats are")} inside this group. Delete only the group to move {(PendingDeleteGroupChatCount == 1 ? "it" : "them")} to Ungrouped, or delete the group and all {(PendingDeleteGroupChatCount == 1 ? "chat" : "chats")} inside it permanently."
+        : "This group has no chats. Delete it?";
+    public string DeleteGroupOnlyLabel => PendingDeleteGroupHasChats ? "Delete group only" : "Delete group";
+    public string DeleteGroupAllChatsLabel => PendingDeleteGroupChatCount == 1
+        ? "Delete group & 1 chat"
+        : $"Delete group & all {PendingDeleteGroupChatCount} chats";
+    public bool HasSearchResults => SearchResults.Count > 0;
+    public bool IsSearchScopeOpen => SearchScope == "open";
+    public bool IsSearchScopeCurrent => SearchScope == "current";
+    public bool IsSearchScopeHistory => SearchScope == "history";
+    public string SearchEmptyStateText => IsSearchingHistory
+        ? "Searching history..."
+        : string.IsNullOrWhiteSpace(SearchQuery)
+            ? "Type words to search messages, tool output, notes, or chat titles"
+            : "No matches found";
     public bool IsDefaultModeClaude => string.IsNullOrWhiteSpace(SettingsPermissionMode);
     public bool IsDefaultModeAuto => string.Equals(SettingsPermissionMode, "auto", StringComparison.OrdinalIgnoreCase);
     public bool IsDefaultModeManual => string.Equals(SettingsPermissionMode, "manual", StringComparison.OrdinalIgnoreCase);
@@ -756,6 +865,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? FocusPermissionRequested;
     public event Action? FocusInputRequested;
     public event Action<bool>? ScrollToBottomRequested;
+    public event Action<ConversationItem, bool>? ScrollToConversationItemRequested;
     public event Action? OpenModelSwitcherRequested;
     public event Action? FocusGroupModalRequested;
     public event Action? FocusNotesRequested;
@@ -854,6 +964,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        IsArtifactsModalOpen = false;
         RefreshProjectSkills(newValue?.WorkingDirectory);
         LoadActiveDraft();
     }
@@ -886,6 +997,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (!_isBatchSelecting)
         {
+            IsArtifactsModalOpen = false;
             LoadActiveDraft();
         }
     }
@@ -933,6 +1045,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SelectAgent(AgentViewModel agent)
     {
+        IsArtifactsModalOpen = false;
         if (ReferenceEquals(SelectedAgent, agent) && SelectedSubagent is null)
         {
             return;
@@ -963,6 +1076,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SelectSubagent(SubagentViewModel subagent)
     {
+        IsArtifactsModalOpen = false;
         if (ReferenceEquals(SelectedSubagent, subagent) && ReferenceEquals(SelectedAgent, subagent.Parent))
         {
             return;
@@ -1043,11 +1157,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         if (!target.HasRunningTasks && target.HasCompletedBackgroundTasks && !target.ShowCompletedTasks)
         {
@@ -1125,11 +1240,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
         PromptModalAgent = target;
@@ -1223,13 +1339,9 @@ public sealed partial class MainViewModel : ObservableObject
         IsPromptModalOpen = false;
     }
 
-    public void OpenArtifactsModal(AgentViewModel? agent = null)
+    public void OpenArtifactsModal(AgentViewModel? agent = null, string initialTab = "session")
     {
         var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
-        if (target is null)
-        {
-            return;
-        }
 
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
@@ -1241,25 +1353,51 @@ public sealed partial class MainViewModel : ObservableObject
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
 
         _artifactsModalAgent = target;
-        ArtifactsModalTitle = $"artifacts · {target.HeaderName}";
         ShowArtifactRawSource = false;
-        _suppressArtifactsFilterRefresh = true;
-        try
+
+        if (target is not null)
         {
-            ArtifactsSearchText = string.Empty;
-            ArtifactsCategoryFilter = "all";
+            ArtifactsModalTitle = $"artifacts · {target.HeaderName}";
+            _suppressArtifactsFilterRefresh = true;
+            try
+            {
+                ArtifactsSearchText = string.Empty;
+                ArtifactsCategoryFilter = "all";
+            }
+            finally
+            {
+                _suppressArtifactsFilterRefresh = false;
+            }
+
+            RefreshArtifacts();
+            ArtifactsActiveTab = string.Equals(initialTab, "team", StringComparison.OrdinalIgnoreCase) ? "team" : "session";
         }
-        finally
+        else
         {
-            _suppressArtifactsFilterRefresh = false;
+            ArtifactsModalTitle = "artifacts";
+            ArtifactsModalSummary = "team & claude.ai";
+            Artifacts.Clear();
+            FilteredArtifacts.Clear();
+            SelectedArtifact = null;
+            OnPropertyChanged(nameof(HasFilteredArtifacts));
+            OnPropertyChanged(nameof(ArtifactEmptyStateText));
+            ArtifactsActiveTab = "team";
         }
 
-        RefreshArtifacts();
         IsArtifactsModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void SetArtifactsTab(string? tab)
+    {
+        var normalized = string.Equals(tab, "team", StringComparison.OrdinalIgnoreCase) ? "team" : "session";
+        ArtifactsActiveTab = normalized;
     }
 
     [RelayCommand]
@@ -1281,8 +1419,9 @@ public sealed partial class MainViewModel : ObservableObject
 
         var planCount = Artifacts.Count(a => a.Kind == ArtifactKind.Plan);
         var docCount = Artifacts.Count(a => a.Kind == ArtifactKind.Markdown);
+        var webCount = Artifacts.Count(a => a.Kind is ArtifactKind.WebArtifact or ArtifactKind.Html);
         var imageCount = Artifacts.Count(a => a.Kind == ArtifactKind.Image);
-        var otherCount = Artifacts.Count - planCount - docCount - imageCount;
+        var otherCount = Artifacts.Count - planCount - docCount - webCount - imageCount;
         var parts = new List<string>
         {
             Artifacts.Count == 1 ? "1 artifact" : $"{Artifacts.Count} artifacts"
@@ -1294,6 +1433,10 @@ public sealed partial class MainViewModel : ObservableObject
         if (docCount > 0)
         {
             parts.Add(docCount == 1 ? "1 doc" : $"{docCount} docs");
+        }
+        if (webCount > 0)
+        {
+            parts.Add(webCount == 1 ? "1 web" : $"{webCount} web");
         }
         if (imageCount > 0)
         {
@@ -1426,9 +1569,10 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         ClosePermissionsModal();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
 
@@ -1486,11 +1630,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         DetachRawJsonSource();
         CancelShortcutCapture();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
 
@@ -2596,11 +2741,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         NewAgentError = null;
         NewAgentName = string.Empty;
@@ -2803,11 +2949,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         _editingAgent = agent;
         EditAgentName = agent.Name;
@@ -2877,11 +3024,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsSessionsManagerOpen = false;
         IsGroupModalOpen = false;
         CancelShortcutCapture();
@@ -3045,11 +3193,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = true;
         await SessionsManager.LoadAsync(GetOpenSessionIds());
@@ -3069,33 +3218,54 @@ public sealed partial class MainViewModel : ObservableObject
             item.UpdateSession(restored);
         }
 
-        var existing = _allAgents.FirstOrDefault(a =>
-            string.Equals(a.SessionId, item.SessionId, StringComparison.Ordinal));
+        var vm = OpenDiscoveredSessionIntoWorkspace(item.Session, item.DisplayTitle, item.Description);
+        SessionsManager.RefreshOpenBadges(GetOpenSessionIds());
+        IsSessionsManagerOpen = false;
+        FocusInputRequested?.Invoke();
+        await Task.CompletedTask;
+    }
 
+    private AgentViewModel OpenDiscoveredSessionIntoWorkspace(
+        DiscoveredSession session,
+        string? displayTitleOverride = null,
+        string? descriptionOverride = null)
+    {
+        var existing = _allAgents.FirstOrDefault(a =>
+            string.Equals(a.SessionId, session.SessionId, StringComparison.Ordinal));
         if (existing is not null)
         {
-            existing.UpdateDetails(item.DisplayTitle, item.Description);
-            SelectedAgent = existing;
-            IsSessionsManagerOpen = false;
-            FocusInputRequested?.Invoke();
-            return;
+            if (!string.IsNullOrWhiteSpace(displayTitleOverride) || descriptionOverride is not null)
+            {
+                existing.UpdateDetails(displayTitleOverride ?? existing.Name, descriptionOverride);
+            }
+
+            SelectAgent(existing);
+            return existing;
         }
 
-        var folder = item.WorkingDirectory;
+        var folder = session.WorkingDirectory;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
         {
             folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         }
 
+        var fallbackTitle = !string.IsNullOrWhiteSpace(session.UserName)
+            ? session.UserName
+            : !string.IsNullOrWhiteSpace(session.CustomTitle)
+                ? session.CustomTitle
+                : !string.IsNullOrWhiteSpace(session.FirstPrompt)
+                    ? session.FirstPrompt
+                    : session.SessionId;
+
         var record = new AgentRecord
         {
             Id = Guid.NewGuid().ToString("N")[..12],
-            Name = item.DisplayTitle,
-            Description = item.Description,
+            Name = string.IsNullOrWhiteSpace(displayTitleOverride) ? fallbackTitle : displayTitleOverride,
+            Description = descriptionOverride ?? session.UserDescription,
             WorkingDirectory = folder,
-            SessionId = item.SessionId,
+            SessionId = session.SessionId,
             Status = AgentStatus.Done,
-            CreatedAtUtc = item.Session.CreatedAtUtc,
+            CreatedAtUtc = session.CreatedAtUtc,
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
@@ -3105,12 +3275,9 @@ public sealed partial class MainViewModel : ObservableObject
         _allAgents.Add(vm);
 
         RefreshGroups();
-        SelectedAgent = vm;
+        SelectAgent(vm);
         SaveAgents();
-        SessionsManager.RefreshOpenBadges(GetOpenSessionIds());
-        IsSessionsManagerOpen = false;
-        FocusInputRequested?.Invoke();
-        await Task.CompletedTask;
+        return vm;
     }
 
     private async Task StopAndRemoveAgentBySessionIdAsync(string sessionId)
@@ -3168,11 +3335,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         PaletteQuery = string.Empty;
         RebuildPaletteItems();
@@ -3183,6 +3351,249 @@ public sealed partial class MainViewModel : ObservableObject
     public void ClosePalette()
     {
         IsPaletteOpen = false;
+    }
+
+    [RelayCommand]
+    public void OpenSearchModal()
+    {
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
+        DetachRawJsonSource();
+        IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsGroupModalOpen = false;
+        IsSessionsManagerOpen = false;
+
+        IsSearchModalOpen = true;
+        if (!string.IsNullOrWhiteSpace(SearchQuery))
+        {
+            _ = ExecuteSearchAsync();
+        }
+        else
+        {
+            SearchResults.Clear();
+            SelectedSearchResult = null;
+            SearchStatusSummary = "Type to search across chats";
+            OnPropertyChanged(nameof(HasSearchResults));
+            OnPropertyChanged(nameof(SearchEmptyStateText));
+        }
+    }
+
+    [RelayCommand]
+    public void CloseSearchModal()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+        IsSearchingHistory = false;
+        IsSearchModalOpen = false;
+    }
+
+    [RelayCommand]
+    public void SetSearchScope(string? scope)
+    {
+        var normalized = scope switch
+        {
+            "current" => "current",
+            "history" => "history",
+            _ => "open"
+        };
+        SearchScope = normalized;
+    }
+
+    public async Task ExecuteSearchAsync()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = new CancellationTokenSource();
+        var ct = _searchCts.Token;
+
+        var query = SearchQuery.Trim();
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            IsSearchingHistory = false;
+            SearchResults.Clear();
+            SelectedSearchResult = null;
+            SearchStatusSummary = "Type to search across chats";
+            OnPropertyChanged(nameof(HasSearchResults));
+            OnPropertyChanged(nameof(SearchEmptyStateText));
+            return;
+        }
+
+        var prevId = SelectedSearchResult?.Id;
+        var restrictAgent = SearchScope == "current" ? SelectedAgent : null;
+        var openMatches = ChatSearchService.SearchOpenAgents(_allAgents, query, restrictAgent);
+        ReplaceSearchResults(openMatches, prevId);
+
+        if (SearchScope != "history")
+        {
+            IsSearchingHistory = false;
+            SearchStatusSummary = FormatSearchSummary(openMatches.Count, includeHistory: false);
+            return;
+        }
+
+        if (query.Length < 2)
+        {
+            IsSearchingHistory = false;
+            SearchStatusSummary = $"{FormatSearchSummary(openMatches.Count, includeHistory: false)} · type 2+ chars for history";
+            return;
+        }
+
+        IsSearchingHistory = true;
+        SearchStatusSummary = $"{FormatSearchSummary(openMatches.Count, includeHistory: false)} · scanning history...";
+
+        try
+        {
+            await Task.Delay(120, ct);
+            var openSessionIds = GetOpenSessionIds();
+            var sessions = await _catalog.ScanAllSessionsAsync(ct);
+            var remaining = Math.Max(0, ChatSearchService.MaxResults - openMatches.Count);
+            var historyMatches = remaining > 0
+                ? await ChatSearchService.SearchHistorySessionsAsync(sessions, openSessionIds, query, remaining, ct)
+                : new List<ChatSearchResultItem>();
+
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var combined = new List<ChatSearchResultItem>(openMatches.Count + historyMatches.Count);
+            combined.AddRange(openMatches);
+            combined.AddRange(historyMatches);
+            ReplaceSearchResults(combined, SelectedSearchResult?.Id ?? prevId);
+            SearchStatusSummary = FormatSearchSummary(combined.Count, includeHistory: true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                IsSearchingHistory = false;
+                OnPropertyChanged(nameof(SearchEmptyStateText));
+            }
+        }
+    }
+
+    private void ReplaceSearchResults(IReadOnlyList<ChatSearchResultItem> items, string? preferredId)
+    {
+        SearchResults.Clear();
+        foreach (var item in items)
+        {
+            SearchResults.Add(item);
+        }
+
+        OnPropertyChanged(nameof(HasSearchResults));
+        OnPropertyChanged(nameof(SearchEmptyStateText));
+
+        var match = !string.IsNullOrEmpty(preferredId)
+            ? SearchResults.FirstOrDefault(r => string.Equals(r.Id, preferredId, StringComparison.Ordinal))
+            : null;
+        var next = match ?? SearchResults.FirstOrDefault();
+        if (next is not null)
+        {
+            SelectSearchResult(next);
+        }
+        else
+        {
+            SelectedSearchResult = null;
+        }
+    }
+
+    private static string FormatSearchSummary(int count, bool includeHistory)
+    {
+        var label = count == 1 ? "1 match" : $"{count} matches";
+        if (count >= ChatSearchService.MaxResults)
+        {
+            label = $"{ChatSearchService.MaxResults}+ matches";
+        }
+
+        return includeHistory ? $"{label} (open & history)" : label;
+    }
+
+    public void SelectSearchResult(ChatSearchResultItem item)
+    {
+        foreach (var existing in SearchResults)
+        {
+            existing.IsSelected = ReferenceEquals(existing, item);
+        }
+
+        SelectedSearchResult = item;
+    }
+
+    public void SelectAdjacentSearchResult(int delta)
+    {
+        if (SearchResults.Count <= 1)
+        {
+            return;
+        }
+
+        var currentIdx = SelectedSearchResult is not null ? SearchResults.IndexOf(SelectedSearchResult) : 0;
+        if (currentIdx < 0)
+        {
+            currentIdx = 0;
+        }
+
+        var nextIdx = (currentIdx + delta + SearchResults.Count) % SearchResults.Count;
+        SelectSearchResult(SearchResults[nextIdx]);
+    }
+
+    [RelayCommand]
+    public async Task JumpToSelectedSearchResultAsync()
+    {
+        var item = SelectedSearchResult;
+        if (item is null)
+        {
+            return;
+        }
+
+        CloseSearchModal();
+
+        if (item.Subagent is not null)
+        {
+            SelectSubagent(item.Subagent);
+            if (item.TargetItem is not null)
+            {
+                ScrollToConversationItemRequested?.Invoke(item.TargetItem, true);
+            }
+
+            return;
+        }
+
+        if (item.Agent is not null)
+        {
+            SelectAgent(item.Agent);
+            if (item.TargetItem is not null)
+            {
+                ScrollToConversationItemRequested?.Invoke(item.TargetItem, false);
+            }
+
+            return;
+        }
+
+        if (item.HistorySession is not null)
+        {
+            if (item.HistorySession.IsArchived)
+            {
+                var restored = _catalog.UnarchiveSession(item.HistorySession);
+                OpenDiscoveredSessionIntoWorkspace(restored);
+            }
+            else
+            {
+                OpenDiscoveredSessionIntoWorkspace(item.HistorySession);
+            }
+
+            FocusInputRequested?.Invoke();
+        }
+
+        await Task.CompletedTask;
     }
 
     public void ExecuteSelectedPaletteItem()
@@ -3562,13 +3973,76 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsGroupModalOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         PendingDeleteAgent = agent;
         IsDeleteAgentConfirmOpen = true;
+    }
+
+    public void RequestDeleteGroup(string groupName)
+    {
+        if (string.IsNullOrWhiteSpace(groupName))
+        {
+            return;
+        }
+
+        CloseOtherModalsForGroup();
+        IsGroupModalOpen = false;
+        PendingDeleteGroupName = groupName;
+        PendingDeleteGroupChatCount = _allAgents.Count(a =>
+            !string.IsNullOrWhiteSpace(a.Record.GroupName) &&
+            string.Equals(a.Record.GroupName, groupName, StringComparison.OrdinalIgnoreCase));
+        IsDeleteGroupConfirmOpen = true;
+    }
+
+    [RelayCommand]
+    public void ConfirmDeleteGroupOnly()
+    {
+        var groupName = PendingDeleteGroupName;
+        PendingDeleteGroupName = string.Empty;
+        PendingDeleteGroupChatCount = 0;
+        IsDeleteGroupConfirmOpen = false;
+        if (!string.IsNullOrWhiteSpace(groupName))
+        {
+            DeleteGroup(groupName);
+        }
+    }
+
+    [RelayCommand]
+    public async Task ConfirmDeleteGroupAndChatsAsync()
+    {
+        var groupName = PendingDeleteGroupName;
+        PendingDeleteGroupName = string.Empty;
+        PendingDeleteGroupChatCount = 0;
+        IsDeleteGroupConfirmOpen = false;
+        if (string.IsNullOrWhiteSpace(groupName))
+        {
+            return;
+        }
+
+        var members = _allAgents
+            .Where(a => !string.IsNullOrWhiteSpace(a.Record.GroupName) &&
+                        string.Equals(a.Record.GroupName, groupName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        foreach (var agent in members)
+        {
+            await PermanentlyDeleteAgentAsync(agent);
+        }
+
+        DeleteGroup(groupName);
+    }
+
+    [RelayCommand]
+    public void CancelDeleteGroup()
+    {
+        PendingDeleteGroupName = string.Empty;
+        PendingDeleteGroupChatCount = 0;
+        IsDeleteGroupConfirmOpen = false;
     }
 
     [RelayCommand]
@@ -3839,12 +4313,37 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsSearchModalOpen = false;
         IsSessionsManagerOpen = false;
+    }
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(IsPaletteOpen) or nameof(IsNewAgentOpen) or nameof(IsEditAgentOpen) or
+            nameof(IsSettingsOpen) or nameof(IsDeleteAgentConfirmOpen) or nameof(IsDeleteGroupConfirmOpen) or
+            nameof(IsGroupModalOpen) or nameof(IsShellsModalOpen) or nameof(IsPromptModalOpen) or
+            nameof(IsRawJsonModalOpen) or nameof(IsPermissionsModalOpen) or nameof(IsSessionsManagerOpen) or
+            nameof(IsSearchModalOpen))
+        {
+            OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
+            OnPropertyChanged(nameof(IsArtifactsWebViewAllowed));
+            OnPropertyChanged(nameof(IsSessionWebArtifactVisible));
+            OnPropertyChanged(nameof(IsTeamWebViewVisible));
+        }
+        else if (e.PropertyName is nameof(HasActiveSelection) or nameof(IsArtifactsModalOpen))
+        {
+            OnPropertyChanged(nameof(IsEmptyWorkspaceVisible));
+            OnPropertyChanged(nameof(IsChatWorkspaceVisible));
+            OnPropertyChanged(nameof(IsArtifactsWebViewAllowed));
+            OnPropertyChanged(nameof(IsSessionWebArtifactVisible));
+            OnPropertyChanged(nameof(IsTeamWebViewVisible));
+        }
     }
 
     private string EnsureGroupExists(string name, bool saveConfig)
@@ -3900,6 +4399,11 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        await PermanentlyDeleteAgentAsync(agent);
+    }
+
+    private async Task PermanentlyDeleteAgentAsync(AgentViewModel agent)
+    {
         await RemoveAgentFromWorkspaceAsync(agent);
         agent.CleanupChildrenOnDelete();
         if (!string.IsNullOrWhiteSpace(agent.SessionId))
@@ -5018,6 +5522,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("New Agent", Keybinds.GetDisplayShortcut(AppAction.NewAgent), "create spawn start", OpenNewAgent),
             new("New Group", Keybinds.GetDisplayShortcut(AppAction.NewGroup), "group folder organize chats create", OpenNewGroupModal),
             new("Manage All Sessions", Keybinds.GetDisplayShortcut(AppAction.OpenSessionsManager), "sessions list archive delete rename browse", () => _ = OpenSessionsManagerAsync()),
+            new("Search Chats & Text", Keybinds.GetDisplayShortcut(AppAction.OpenSearch), "search find grep messages history text notes", OpenSearchModal),
             new("Edit Agent Name & Description", Keybinds.GetDisplayShortcut(AppAction.EditAgentDetails), "rename description details", OpenEditAgent),
             new("Jump to Next Needs You", Keybinds.GetDisplayShortcut(AppAction.JumpNextNeedsYou), "next attention permission", JumpToNextNeedsYou),
             new("Previous Agent", Keybinds.GetDisplayShortcut(AppAction.PreviousAgent), "navigate up", () => SelectAdjacentAgent(-1)),
@@ -5051,7 +5556,8 @@ public sealed partial class MainViewModel : ObservableObject
             new("Keyboard Shortcuts", Keybinds.GetDisplayShortcut(AppAction.OpenShortcuts), "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
             new("Permissions Dashboard", Keybinds.GetDisplayShortcut(AppAction.OpenPermissions), "permissions allow deny conflict blocked rules settings", () => OpenPermissionsDashboard()),
             new("Inspect Agent Prompt & Memory", Keybinds.GetDisplayShortcut(AppAction.OpenPromptInspector), "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
-            new("View Session Artifacts", Keybinds.GetDisplayShortcut(AppAction.OpenArtifacts), "artifacts files plans images markdown preview viewer", () => OpenArtifactsModal()),
+            new("View Session Artifacts", Keybinds.GetDisplayShortcut(AppAction.OpenArtifacts), "artifacts files plans images html web teammates preview viewer", () => OpenArtifactsModal()),
+            new("Browse Team & Claude.ai Artifacts", string.Empty, "team claude.ai artifacts web browser viewer", () => OpenArtifactsModal(initialTab: "team")),
             new("Inspect Raw JSON Responses", Keybinds.GetDisplayShortcut(AppAction.OpenRawJson), "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", Keybinds.GetDisplayShortcut(AppAction.CompactConversation), "compact context tokens free", () => _ = CompactSelectedAsync()),
