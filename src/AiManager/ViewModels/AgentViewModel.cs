@@ -32,6 +32,8 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool? _autoRemoteControlPreference;
     private bool _announceNextRemoteUrl;
     private bool _sendNextQueuedOnTurnEnd;
+    private bool _deferredAutoDequeue;
+    private bool _isReplayingHostBuffer;
     private string? _lastClaudePath;
     private bool _lastDisableHooks = true;
     private string? _lastDefaultPermissionMode;
@@ -98,6 +100,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public ObservableCollection<BlockedPermissionRecord> BlockedPermissions { get; } = [];
     public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
     public string RawJsonCountText => RawJsonEntries.Count.ToString();
+    public string RawJsonButtonLabel => HasRawJsonEntries ? $"raw json ({RawJsonEntries.Count})" : "raw json";
     public bool HasBlockedPermissions => BlockedPermissions.Count > 0;
     public string PermissionsButtonLabel => BlockedPermissions.Count > 0 ? $"permissions ({BlockedPermissions.Count})" : "permissions";
     public event Action<RawJsonEntry>? RawJsonEntryAdded;
@@ -115,6 +118,22 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public bool HasQueuedMessages => QueuedMessages.Count > 0;
     public string QueuedHeaderText => QueuedMessages.Count == 1 ? "1 queued" : $"{QueuedMessages.Count} queued";
+    public string QueuedSubheaderText
+    {
+        get
+        {
+            if (QueuedMessages.Any(q => q.IsEditing))
+            {
+                return Status != AgentStatus.Working
+                    ? "turn finished \u00b7 save to send"
+                    : "paused while editing \u00b7 enter to save \u00b7 esc to cancel";
+            }
+
+            return Status != AgentStatus.Working
+                ? "ready \u00b7 click send now to send"
+                : "sends when current turn finishes";
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ExpandChevron))]
@@ -628,6 +647,7 @@ public sealed partial class AgentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsDone))]
     [NotifyPropertyChangedFor(nameof(IsDoneUnviewed))]
     [NotifyPropertyChangedFor(nameof(IsDoneViewed))]
+    [NotifyPropertyChangedFor(nameof(QueuedSubheaderText))]
     private AgentStatus _status;
 
     [ObservableProperty]
@@ -747,6 +767,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
+        OnPropertyChanged(nameof(RawJsonButtonLabel));
         NotifyTasksChanged();
         ConversationUpdated?.Invoke();
     }
@@ -1231,7 +1252,10 @@ public sealed partial class AgentViewModel : ObservableObject
                 Text = trimmed,
                 SlashDescription = slashDescription,
                 SendNowCallback = SendQueuedNowAsync,
-                RemoveCallback = RemoveQueuedMessage
+                RemoveCallback = RemoveQueuedMessage,
+                BeginEditCallback = BeginEditQueuedMessage,
+                SaveEditCallback = SaveQueuedMessageEditAsync,
+                CancelEditCallback = CancelQueuedMessageEdit
             };
 
             if (sendImmediately)
@@ -1261,6 +1285,9 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
+        ApplyActiveQueuedEditIfValid(item);
+        _deferredAutoDequeue = false;
+
         if (Status == AgentStatus.Working)
         {
             if (idx > 0)
@@ -1286,18 +1313,141 @@ public sealed partial class AgentViewModel : ObservableObject
             item.SlashDescription);
     }
 
+    public void BeginEditQueuedMessage(QueuedMessageItem item)
+    {
+        if (!QueuedMessages.Contains(item))
+        {
+            return;
+        }
+
+        foreach (var existing in QueuedMessages)
+        {
+            if (!ReferenceEquals(existing, item) && existing.IsEditing)
+            {
+                existing.EditText = existing.Text;
+                existing.IsEditing = false;
+            }
+        }
+
+        item.EditText = item.Text;
+        item.IsEditing = true;
+        NotifyQueueChanged();
+    }
+
+    public async Task SaveQueuedMessageEditAsync(QueuedMessageItem item)
+    {
+        if (!QueuedMessages.Contains(item))
+        {
+            return;
+        }
+
+        var trimmed = (item.EditText ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return;
+        }
+
+        if (!string.Equals(trimmed, item.Text, StringComparison.Ordinal))
+        {
+            item.Text = trimmed;
+            item.SlashDescription = null;
+        }
+
+        item.IsEditing = false;
+        NotifyQueueChanged();
+        await TryFlushDeferredQueueAsync();
+    }
+
+    public void CancelQueuedMessageEdit(QueuedMessageItem item)
+    {
+        if (!QueuedMessages.Contains(item))
+        {
+            return;
+        }
+
+        item.EditText = item.Text;
+        item.IsEditing = false;
+        _deferredAutoDequeue = false;
+        NotifyQueueChanged();
+    }
+
+    public bool CancelAnyActiveQueuedEdit()
+    {
+        var editing = QueuedMessages.FirstOrDefault(q => q.IsEditing);
+        if (editing is null)
+        {
+            return false;
+        }
+
+        CancelQueuedMessageEdit(editing);
+        return true;
+    }
+
     public void RemoveQueuedMessage(QueuedMessageItem item)
     {
         if (QueuedMessages.Remove(item))
         {
+            item.IsEditing = false;
+            if (QueuedMessages.Count == 0)
+            {
+                _deferredAutoDequeue = false;
+            }
+
             NotifyQueueChanged();
+            if (_deferredAutoDequeue &&
+                Status != AgentStatus.Working &&
+                QueuedMessages.Count > 0 &&
+                !QueuedMessages[0].IsEditing)
+            {
+                _ = TryFlushDeferredQueueAsync();
+            }
         }
+    }
+
+    private static void ApplyActiveQueuedEditIfValid(QueuedMessageItem item)
+    {
+        if (!item.IsEditing)
+        {
+            return;
+        }
+
+        var trimmed = (item.EditText ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(trimmed) && !string.Equals(trimmed, item.Text, StringComparison.Ordinal))
+        {
+            item.Text = trimmed;
+            item.SlashDescription = null;
+        }
+
+        item.IsEditing = false;
+    }
+
+    private async Task TryFlushDeferredQueueAsync()
+    {
+        if (!_deferredAutoDequeue || Status == AgentStatus.Working || QueuedMessages.Count == 0 || QueuedMessages[0].IsEditing)
+        {
+            return;
+        }
+
+        _deferredAutoDequeue = false;
+        var next = QueuedMessages[0];
+        QueuedMessages.RemoveAt(0);
+        NotifyQueueChanged();
+        await DispatchMessageDirectAsync(
+            next.Text,
+            _lastClaudePath,
+            _lastDisableHooks,
+            _lastDefaultPermissionMode,
+            _lastGlobalEnvironment,
+            _lastEnableChrome,
+            _lastAutoRemoteControl,
+            next.SlashDescription);
     }
 
     private void NotifyQueueChanged()
     {
         OnPropertyChanged(nameof(HasQueuedMessages));
         OnPropertyChanged(nameof(QueuedHeaderText));
+        OnPropertyChanged(nameof(QueuedSubheaderText));
     }
 
     public static bool TryParseBangCommand(string text, out string command)
@@ -1479,6 +1629,7 @@ public sealed partial class AgentViewModel : ObservableObject
         Interlocked.Exchange(ref _rawJsonSequence, 0);
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
+        OnPropertyChanged(nameof(RawJsonButtonLabel));
         Subagents.Clear();
         VisibleSubagents.Clear();
         NotifySubagentsSummaryChanged();
@@ -1887,6 +2038,14 @@ public sealed partial class AgentViewModel : ObservableObject
             _process.Detach();
         }
 
+        var wasViewed = IsViewed;
+        var wasStatus = Status;
+        var recordUpdatedAtUtc = Record.UpdatedAtUtc;
+        var itemCountBeforeReplay = Items.Count;
+        var lastItemBeforeReplay = Items.LastOrDefault();
+        var lastAssistantLengthBeforeReplay = (lastItemBeforeReplay as AssistantMessageItem)?.Markdown.Length ?? 0;
+        var lastLoadedTimestamp = Items.Count > 0 ? Items[^1].Timestamp : (DateTimeOffset?)null;
+
         _stoppingIntentional = false;
         var proc = new ClaudeAgentProcess(hostClient, Id);
         proc.EventReceived += HandleClaudeEvent;
@@ -1895,15 +2054,40 @@ public sealed partial class AgentViewModel : ObservableObject
         _process = proc;
         proc.Attach(payload, replayBufferedLines: false);
 
-        var bufferedUserCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var stdinEv in payload.BufferedStdinEvents)
+        var stdinStartIndex = 0;
+        for (var i = 0; i < payload.BufferedStdinEvents.Count; i++)
         {
+            var stdinEv = payload.BufferedStdinEvents[i];
             if (string.Equals(stdinEv.Kind, "user", StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(stdinEv.UserMessageText))
+                IsClearSlashCommand(stdinEv.UserMessageText ?? string.Empty))
             {
-                var key = stdinEv.UserMessageText.Trim();
-                bufferedUserCounts[key] = bufferedUserCounts.GetValueOrDefault(key) + 1;
+                stdinStartIndex = i + 1;
             }
+        }
+
+        var bufferedUserCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var hasNewUserStdinAfterRecord = false;
+        for (var i = stdinStartIndex; i < payload.BufferedStdinEvents.Count; i++)
+        {
+            var stdinEv = payload.BufferedStdinEvents[i];
+            if (!string.Equals(stdinEv.Kind, "user", StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(stdinEv.UserMessageText))
+            {
+                continue;
+            }
+
+            if (stdinEv.TimestampUtc > recordUpdatedAtUtc.AddSeconds(2))
+            {
+                hasNewUserStdinAfterRecord = true;
+            }
+
+            if (TryParseSlashCommand(stdinEv.UserMessageText, out _, out _))
+            {
+                continue;
+            }
+
+            var key = stdinEv.UserMessageText.Trim();
+            bufferedUserCounts[key] = bufferedUserCounts.GetValueOrDefault(key) + 1;
         }
 
         var existingUserCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1913,23 +2097,29 @@ public sealed partial class AgentViewModel : ObservableObject
             existingUserCounts[key] = existingUserCounts.GetValueOrDefault(key) + 1;
         }
 
-        foreach (var stdinEv in payload.BufferedStdinEvents)
+        var appendedPendingUserMessage = false;
+        for (var i = stdinStartIndex; i < payload.BufferedStdinEvents.Count; i++)
         {
-            if (string.Equals(stdinEv.Kind, "user", StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(stdinEv.UserMessageText))
+            var stdinEv = payload.BufferedStdinEvents[i];
+            if (!string.Equals(stdinEv.Kind, "user", StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(stdinEv.UserMessageText) ||
+                TryParseSlashCommand(stdinEv.UserMessageText, out _, out _))
             {
-                var key = stdinEv.UserMessageText.Trim();
-                var needed = bufferedUserCounts.GetValueOrDefault(key);
-                var have = existingUserCounts.GetValueOrDefault(key);
-                if (have < needed)
+                continue;
+            }
+
+            var key = stdinEv.UserMessageText.Trim();
+            var needed = bufferedUserCounts.GetValueOrDefault(key);
+            var have = existingUserCounts.GetValueOrDefault(key);
+            if (have < needed && (lastLoadedTimestamp is null || stdinEv.TimestampUtc >= lastLoadedTimestamp.Value.AddSeconds(-2)))
+            {
+                Items.Add(new UserMessageItem
                 {
-                    Items.Add(new UserMessageItem
-                    {
-                        Text = stdinEv.UserMessageText,
-                        Timestamp = stdinEv.TimestampUtc
-                    });
-                    existingUserCounts[key] = have + 1;
-                }
+                    Text = stdinEv.UserMessageText,
+                    Timestamp = stdinEv.TimestampUtc
+                });
+                existingUserCounts[key] = have + 1;
+                appendedPendingUserMessage = true;
             }
         }
 
@@ -1940,21 +2130,42 @@ public sealed partial class AgentViewModel : ObservableObject
             StringComparer.Ordinal);
 
         var lastActivityAfterTurnResult = false;
-        foreach (var line in payload.BufferedLines)
+        var endedWithTurnResult = false;
+        _isReplayingHostBuffer = true;
+        try
         {
-            RecordRawJsonLine(line);
-            foreach (var ev in ClaudeProtocol.ParseStreamLine(line))
+            foreach (var line in payload.BufferedLines)
             {
-                ProcessClaudeEvent(ev);
-                if (ev is TurnResultEvent)
+                RecordRawJsonLine(line);
+                foreach (var ev in ClaudeProtocol.ParseStreamLine(line))
                 {
-                    lastActivityAfterTurnResult = false;
-                }
-                else if (ev is AssistantTextEvent or AssistantAttachmentEvent or ToolUseEvent or PermissionControlRequestEvent or AskUserQuestionEvent)
-                {
-                    lastActivityAfterTurnResult = true;
+                    if (ev is PermissionControlRequestEvent permReqEv && resolvedIds.Contains(permReqEv.Prompt.RequestId))
+                    {
+                        continue;
+                    }
+
+                    if (ev is AskUserQuestionEvent questionReqEv && resolvedIds.Contains(questionReqEv.Prompt.RequestId))
+                    {
+                        continue;
+                    }
+
+                    ProcessClaudeEvent(ev);
+                    if (ev is TurnResultEvent)
+                    {
+                        lastActivityAfterTurnResult = false;
+                        endedWithTurnResult = true;
+                    }
+                    else if (ev is AssistantTextEvent or AssistantAttachmentEvent or ToolUseEvent or PermissionControlRequestEvent or AskUserQuestionEvent or CompactingStatusEvent { IsCompacting: true })
+                    {
+                        lastActivityAfterTurnResult = true;
+                        endedWithTurnResult = false;
+                    }
                 }
             }
+        }
+        finally
+        {
+            _isReplayingHostBuffer = false;
         }
 
         foreach (var reqId in resolvedIds)
@@ -1966,9 +2177,34 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             Status = AgentStatus.NeedsYou;
         }
-        else if (payload.IsRunning && (lastActivityAfterTurnResult || payload.BufferedStdinEvents.Count > 0 && Items.LastOrDefault() is UserMessageItem))
+        else if (payload.IsRunning &&
+                 (lastActivityAfterTurnResult ||
+                  (!endedWithTurnResult &&
+                   (appendedPendingUserMessage ||
+                    (payload.BufferedStdinEvents.Count > 0 && Items.LastOrDefault() is UserMessageItem { IsSystemNotice: false })))))
         {
             Status = AgentStatus.Working;
+        }
+        else if (!payload.IsRunning && Status == AgentStatus.Working)
+        {
+            Status = AgentStatus.Done;
+        }
+
+        var hasNewReplayItems = Items.Count != itemCountBeforeReplay ||
+                                !ReferenceEquals(Items.LastOrDefault(), lastItemBeforeReplay) ||
+                                ((Items.LastOrDefault() as AssistantMessageItem)?.Markdown.Length ?? 0) != lastAssistantLengthBeforeReplay;
+
+        if (Status != AgentStatus.Done)
+        {
+            IsViewed = false;
+        }
+        else if (wasViewed && wasStatus == AgentStatus.Done && !hasNewReplayItems && !hasNewUserStdinAfterRecord)
+        {
+            IsViewed = true;
+        }
+        else
+        {
+            IsViewed = IsSelected;
         }
 
         if (!string.IsNullOrWhiteSpace(payload.ClaudeSessionId) && SessionId != payload.ClaudeSessionId)
@@ -1976,8 +2212,16 @@ public sealed partial class AgentViewModel : ObservableObject
             SessionId = payload.ClaudeSessionId;
         }
 
+        var recordChanged = Record.Status != Status || Record.SessionId != SessionId || Record.IsViewed != IsViewed;
         Record.Status = Status;
         Record.SessionId = SessionId;
+        Record.IsViewed = IsViewed;
+        if (recordChanged)
+        {
+            Record.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            _onChanged(this);
+        }
+
         OnPropertyChanged(nameof(IsProcessRunning));
         ConversationUpdated?.Invoke();
     }
@@ -1987,14 +2231,51 @@ public sealed partial class AgentViewModel : ObservableObject
         if (string.Equals(ev.Kind, "user", StringComparison.Ordinal) &&
             !string.IsNullOrWhiteSpace(ev.UserMessageText))
         {
-            var lastUser = Items.LastOrDefault() as UserMessageItem;
-            if (lastUser is null || !string.Equals(lastUser.Text, ev.UserMessageText, StringComparison.Ordinal))
+            if (IsClearSlashCommand(ev.UserMessageText))
             {
-                Items.Add(new UserMessageItem
+                ResetConversationForClear(clearAllBackgroundTasks: false);
+                Status = AgentStatus.Working;
+                IsViewed = false;
+                SyncRecord();
+                ConversationUpdated?.Invoke();
+                return;
+            }
+
+            if (TryParseSlashCommand(ev.UserMessageText, out var slashCmd, out var slashArgs))
+            {
+                var lastSlash = Items.LastOrDefault() as SlashCommandItem;
+                if (lastSlash is null ||
+                    !lastSlash.IsRunning ||
+                    !string.Equals(lastSlash.CommandName, slashCmd, StringComparison.OrdinalIgnoreCase))
                 {
-                    Text = ev.UserMessageText,
-                    Timestamp = ev.TimestampUtc
-                });
+                    var isCompact = string.Equals(slashCmd, "/compact", StringComparison.OrdinalIgnoreCase);
+                    var slashItem = new SlashCommandItem
+                    {
+                        CommandName = slashCmd,
+                        Arguments = slashArgs,
+                        Description = string.Empty,
+                        IsRunning = true,
+                        StatusLabel = isCompact ? "compacting..." : "running...",
+                        Timestamp = ev.TimestampUtc
+                    };
+                    Items.Add(slashItem);
+                    _activeSlashCommandItem = slashItem;
+                    _activeSlashItemIndex = Items.Count - 1;
+                    ActiveSlashCommand = slashCmd;
+                    IsCompacting = isCompact;
+                }
+            }
+            else
+            {
+                var lastUser = Items.LastOrDefault() as UserMessageItem;
+                if (lastUser is null || !string.Equals(lastUser.Text, ev.UserMessageText, StringComparison.Ordinal))
+                {
+                    Items.Add(new UserMessageItem
+                    {
+                        Text = ev.UserMessageText,
+                        Timestamp = ev.TimestampUtc
+                    });
+                }
             }
 
             Status = AgentStatus.Working;
@@ -2559,22 +2840,33 @@ public sealed partial class AgentViewModel : ObservableObject
                     if (shouldDequeue)
                     {
                         var next = QueuedMessages[0];
-                        QueuedMessages.RemoveAt(0);
-                        NotifyQueueChanged();
-                        _ = DispatchMessageDirectAsync(
-                            next.Text,
-                            _lastClaudePath,
-                            _lastDisableHooks,
-                            _lastDefaultPermissionMode,
-                            _lastGlobalEnvironment,
-                            _lastEnableChrome,
-                            _lastAutoRemoteControl,
-                            next.SlashDescription);
+                        if (next.IsEditing && !forceSend)
+                        {
+                            _deferredAutoDequeue = true;
+                            NotifyQueueChanged();
+                        }
+                        else
+                        {
+                            ApplyActiveQueuedEditIfValid(next);
+                            _deferredAutoDequeue = false;
+                            QueuedMessages.RemoveAt(0);
+                            NotifyQueueChanged();
+                            _ = DispatchMessageDirectAsync(
+                                next.Text,
+                                _lastClaudePath,
+                                _lastDisableHooks,
+                                _lastDefaultPermissionMode,
+                                _lastGlobalEnvironment,
+                                _lastEnableChrome,
+                                _lastAutoRemoteControl,
+                                next.SlashDescription);
+                        }
                     }
                 }
                 else
                 {
                     _sendNextQueuedOnTurnEnd = false;
+                    _deferredAutoDequeue = false;
                 }
                 break;
 
@@ -3474,6 +3766,11 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void SyncRecord()
     {
+        if (_isReplayingHostBuffer)
+        {
+            return;
+        }
+
         Record.SessionId = SessionId;
         Record.Status = Status;
         Record.IsViewed = IsViewed;
@@ -3538,6 +3835,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
+        OnPropertyChanged(nameof(RawJsonButtonLabel));
         RawJsonEntryAdded?.Invoke(entry);
 
         if (!string.IsNullOrWhiteSpace(entry.ParentToolUseId))

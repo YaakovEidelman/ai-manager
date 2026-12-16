@@ -944,12 +944,11 @@
                          FontWeight="SemiBold"
                          Foreground="{StaticResource TextDim}"
                          VerticalAlignment="Center" />
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                <Button Classes="sidebar-icon-btn"
-                        Click="SidebarNewAgent_Click"
-                        ToolTip.Tip="new chat (ctrl+n)">
-                  <TextBlock Text="+" FontSize="13.5" FontWeight="SemiBold" />
-                </Button>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button Classes="sidebar-new-group-btn"
+                        Content="+ new group"
+                        Click="NewGroupButton_Click"
+                        ToolTip.Tip="create a new group" />
                 <Button Classes="sidebar-icon-btn"
                         Command="{Binding ToggleSidebarCommand}"
                         ToolTip.Tip="hide sidebar">
@@ -967,7 +966,7 @@
               <StackPanel>
                 <Border Classes="sidebar-group-header"
                         Classes.collapsed="{Binding !IsUngroupedExpanded}">
-                  <Grid ColumnDefinitions="*,Auto">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                     <Button Grid.Column="0"
                             Classes="group-header-btn"
                             Command="{Binding ToggleUngroupedExpandedCommand}">
@@ -999,15 +998,11 @@
                       </Grid>
                     </Button>
                     <Button Grid.Column="1"
-                            Classes="row-menu-btn"
-                            Content="&#8943;"
-                            VerticalAlignment="Center">
-                      <Button.Flyout>
-                        <MenuFlyout Placement="BottomEdgeAlignedRight">
-                          <MenuItem Header="New chat" Click="SidebarNewAgent_Click" />
-                        </MenuFlyout>
-                      </Button.Flyout>
-                    </Button>
+                            Classes="group-add-btn"
+                            Content="+"
+                            ToolTip.Tip="new chat in Ungrouped"
+                            Click="SidebarNewAgent_Click"
+                            VerticalAlignment="Center" />
                   </Grid>
                 </Border>
                 <Border Classes="sidebar-group-body"
@@ -1037,7 +1032,7 @@
                     <StackPanel>
                       <Border Classes="sidebar-group-header"
                               Classes.collapsed="{Binding !IsExpanded}">
-                        <Grid ColumnDefinitions="*,Auto">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                           <Button Grid.Column="0"
                                   Classes="group-header-btn"
                                   Command="{Binding ToggleExpandedCommand}">
@@ -1069,13 +1064,17 @@
                             </Grid>
                           </Button>
                           <Button Grid.Column="1"
+                                  Classes="group-add-btn"
+                                  Content="+"
+                                  ToolTip.Tip="{Binding Name, StringFormat='new chat in {0}'}"
+                                  Click="GroupHeaderNewAgent_Click"
+                                  VerticalAlignment="Center" />
+                          <Button Grid.Column="2"
                                   Classes="row-menu-btn"
                                   Content="&#8943;"
                                   VerticalAlignment="Center">
                             <Button.Flyout>
                               <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                <MenuItem Header="New chat in group" Click="GroupMenuNewAgent_Click" />
-                                <Separator />
                                 <MenuItem Header="Rename group" Click="GroupMenuRename_Click" />
                                 <Separator />
                                 <MenuItem Header="Delete group" Classes="danger" Click="GroupMenuDelete_Click" />
@@ -1099,12 +1098,6 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-
-            <Button Classes="btn-subtle compact"
-                    Margin="12,0,12,0"
-                    HorizontalAlignment="Left"
-                    Content="+ new group"
-                    Click="NewGroupButton_Click" />
           </StackPanel>
           </ScrollViewer>
           <Border Grid.Row="2"
@@ -1289,7 +1282,7 @@
                   <Button x:Name="ChatToolsButton"
                           Classes="header-tools-btn"
                           Classes.has-alert="{Binding HasBlockedPermissions}"
-                          ToolTip.Tip="terminal, notes, prompt, permissions, remote control">
+                          ToolTip.Tip="terminal, notes, prompt, raw json, permissions, remote control">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <TextBlock Text="&#9679;"
                                  FontSize="7.5"
@@ -1314,6 +1307,7 @@
                         <MenuItem Header="{Binding TerminalButtonLabel}" Click="ToggleTerminal_Click" />
                         <MenuItem Header="{Binding NotesButtonLabel}" Click="ToggleNotes_Click" />
                         <MenuItem Header="prompt &amp; memory" Click="OpenPromptInspector_Click" />
+                        <MenuItem Header="{Binding RawJsonButtonLabel}" Click="OpenRawJson_Click" />
                         <MenuItem Header="{Binding PermissionsButtonLabel}" Click="OpenPermissions_Click" />
                         <Separator IsVisible="{Binding !IsBedrock}" />
                         <MenuItem Header="{Binding RemoteControlButtonLabel}"
@@ -1393,44 +1387,6 @@
                             <Border Classes="dot-pill"
                                     Classes.merged="{Binding IsMerged}"
                                     Classes.active="{Binding IsActive}" />
-                          </Button>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                </Border>
-
-                <Border Classes="raw-json-rail"
-                        IsVisible="{Binding HasRawJsonEntries}">
-                  <StackPanel Spacing="6" HorizontalAlignment="Center">
-                    <Button Classes="message-counter-btn"
-                            Click="RawJsonRailHeader_Click"
-                            ToolTip.Tip="inspect raw JSON responses">
-                      <StackPanel Spacing="1" HorizontalAlignment="Center">
-                        <TextBlock Text="{}{}"
-                                   FontSize="9.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextDim}"
-                                   HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding RawJsonCountText}"
-                                   FontSize="8.5"
-                                   Foreground="{StaticResource TextMuted}"
-                                   HorizontalAlignment="Center" />
-                      </StackPanel>
-                    </Button>
-                    <ItemsControl ItemsSource="{Binding RawJsonRailItems}">
-                      <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                          <StackPanel Spacing="3" HorizontalAlignment="Center" />
-                        </ItemsPanelTemplate>
-                      </ItemsControl.ItemsPanel>
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="m:RawJsonRailItem">
-                          <Button Classes="message-dot"
-                                  ToolTip.Tip="{Binding TooltipText}"
-                                  Click="RawJsonRailDot_Click">
-                            <Border Classes="json-dot-pill"
-                                    Classes.llm="{Binding IsLlmOutput}" />
                           </Button>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -1537,6 +1493,11 @@
                              VerticalAlignment="Center"
                              MaxWidth="240"
                              TextTrimming="CharacterEllipsis" />
+                  <Button Classes="header-tools-btn"
+                          Click="OpenRawJson_Click"
+                          ToolTip.Tip="inspect raw JSON responses">
+                    <TextBlock Text="{Binding RawJsonButtonLabel}" FontSize="11.5" />
+                  </Button>
                   <Button Classes="danger-action"
                           IsVisible="{Binding IsWorking}"
                           Command="{Binding StopCommand}">
@@ -1580,44 +1541,6 @@
                             <Border Classes="dot-pill"
                                     Classes.merged="{Binding IsMerged}"
                                     Classes.active="{Binding IsActive}" />
-                          </Button>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                </Border>
-
-                <Border Classes="raw-json-rail"
-                        IsVisible="{Binding HasRawJsonEntries}">
-                  <StackPanel Spacing="6" HorizontalAlignment="Center">
-                    <Button Classes="message-counter-btn"
-                            Click="RawJsonRailHeader_Click"
-                            ToolTip.Tip="inspect raw JSON responses">
-                      <StackPanel Spacing="1" HorizontalAlignment="Center">
-                        <TextBlock Text="{}{}"
-                                   FontSize="9.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextDim}"
-                                   HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding RawJsonCountText}"
-                                   FontSize="8.5"
-                                   Foreground="{StaticResource TextMuted}"
-                                   HorizontalAlignment="Center" />
-                      </StackPanel>
-                    </Button>
-                    <ItemsControl ItemsSource="{Binding RawJsonRailItems}">
-                      <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                          <StackPanel Spacing="3" HorizontalAlignment="Center" />
-                        </ItemsPanelTemplate>
-                      </ItemsControl.ItemsPanel>
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="m:RawJsonRailItem">
-                          <Button Classes="message-dot"
-                                  ToolTip.Tip="{Binding TooltipText}"
-                                  Click="RawJsonRailDot_Click">
-                            <Border Classes="json-dot-pill"
-                                    Classes.llm="{Binding IsLlmOutput}" />
                           </Button>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -1738,7 +1661,7 @@
                                  FontSize="11"
                                  FontWeight="Medium"
                                  Foreground="{StaticResource TextDim}" />
-                      <TextBlock Text="sends when current turn finishes"
+                      <TextBlock Text="{Binding QueuedSubheaderText}"
                                  FontSize="11"
                                  Foreground="{StaticResource TextMuted}" />
                     </StackPanel>
@@ -1750,29 +1673,76 @@
                       </ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="m:QueuedMessageItem">
-                          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding PreviewText}"
+                          <Grid>
+                            <Grid IsVisible="{Binding !IsEditing}"
+                                  ColumnDefinitions="*,Auto,Auto,Auto"
+                                  ColumnSpacing="6">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding PreviewText}"
+                                         FontSize="{StaticResource FontSizeSm}"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextTrimming="CharacterEllipsis"
+                                         VerticalAlignment="Center" />
+                              <Button Grid.Column="1"
+                                      Classes="flat-action"
+                                      Click="QueuedEdit_Click"
+                                      ToolTip.Tip="edit queued message">
+                                <TextBlock Text="edit"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextDim}" />
+                              </Button>
+                              <Button Grid.Column="2"
+                                      Classes="flat-action"
+                                      Command="{Binding SendNowCommand}"
+                                      ToolTip.Tip="interrupt current turn and send now">
+                                <TextBlock Text="send now"
+                                           FontSize="11"
+                                           Foreground="{StaticResource AccentNeedsYou}" />
+                              </Button>
+                              <Button Grid.Column="3"
+                                      Classes="flat-action"
+                                      Command="{Binding RemoveCommand}"
+                                      ToolTip.Tip="remove queued message">
+                                <TextBlock Text="&#215;"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextMuted}" />
+                              </Button>
+                            </Grid>
+                            <Grid IsVisible="{Binding IsEditing}"
+                                  ColumnDefinitions="*,Auto,Auto,Auto"
+                                  ColumnSpacing="6">
+                              <TextBox Grid.Column="0"
+                                       Classes="queued-edit-input"
+                                       Text="{Binding EditText, Mode=TwoWay}"
                                        FontSize="{StaticResource FontSizeSm}"
-                                       Foreground="{StaticResource TextPrimary}"
-                                       TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                            <Button Grid.Column="1"
-                                    Classes="flat-action"
-                                    Command="{Binding SendNowCommand}"
-                                    ToolTip.Tip="interrupt current turn and send now">
-                              <TextBlock Text="send now"
-                                         FontSize="11"
-                                         Foreground="{StaticResource AccentNeedsYou}" />
-                            </Button>
-                            <Button Grid.Column="2"
-                                    Classes="flat-action"
-                                    Command="{Binding RemoveCommand}"
-                                    ToolTip.Tip="remove queued message">
-                              <TextBlock Text="&#215;"
-                                         FontSize="12"
-                                         Foreground="{StaticResource TextMuted}" />
-                            </Button>
+                                       Padding="8,5"
+                                       AcceptsReturn="True"
+                                       TextWrapping="Wrap"
+                                       MaxHeight="120" />
+                              <Button Grid.Column="1"
+                                      Classes="btn-primary compact"
+                                      Content="save"
+                                      IsEnabled="{Binding CanSaveEdit}"
+                                      Command="{Binding SaveEditCommand}"
+                                      VerticalAlignment="Center" />
+                              <Button Grid.Column="2"
+                                      Classes="flat-action"
+                                      Command="{Binding CancelEditCommand}"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="cancel"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextDim}" />
+                              </Button>
+                              <Button Grid.Column="3"
+                                      Classes="flat-action"
+                                      Command="{Binding RemoveCommand}"
+                                      ToolTip.Tip="remove queued message"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="&#215;"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextMuted}" />
+                              </Button>
+                            </Grid>
                           </Grid>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -1786,6 +1756,28 @@
                          FontSize="11"
                          Foreground="{StaticResource AccentNeedsYou}"
                          Margin="4,0,0,0" />
+
+              <Border HorizontalAlignment="Center"
+                      Classes="message-nav-pill"
+                      IsVisible="{Binding HasActiveUserMessages}"
+                      Margin="0,-2,0,-2">
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                  <Button Classes="message-nav-btn"
+                          Click="PreviousUserMessage_Click"
+                          ToolTip.Tip="{Binding PreviousMessageTooltip}">
+                    <TextBlock Text="&#8593;" FontSize="12" FontWeight="SemiBold" />
+                  </Button>
+                  <Border Width="1"
+                          Height="12"
+                          Background="{StaticResource BorderSubtle}"
+                          VerticalAlignment="Center" />
+                  <Button Classes="message-nav-btn"
+                          Click="NextUserMessage_Click"
+                          ToolTip.Tip="{Binding NextMessageTooltip}">
+                    <TextBlock Text="&#8595;" FontSize="12" FontWeight="SemiBold" />
+                  </Button>
+                </StackPanel>
+              </Border>
 
               <Border Classes="composer-box"
                       Classes.shell-mode="{Binding IsShellInputMode}"
@@ -1843,7 +1835,7 @@
               </Border>
               <StackPanel IsVisible="{Binding IsViewingParentAgent}">
                 <TextBlock IsVisible="{Binding SelectedAgent.IsWorking, FallbackValue=False, TargetNullValue=False}"
-                           Text="enter to queue · ctrl+enter to send now"
+                           Text="{Binding ComposerQueueHint}"
                            FontSize="11"
                            Foreground="{StaticResource TextMuted}"
                            Margin="4,-4,0,0" />

@@ -489,6 +489,47 @@ public sealed partial class MainWindow : Window
             vm.IsPromptModalOpen || vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen ||
             vm.IsPermissionsModalOpen || vm.IsSessionsManagerOpen;
 
+        if (focusedBefore is TextBox { Classes: var queuedClasses, DataContext: AiManager.Models.QueuedMessageItem editingQueued } queuedTb &&
+            queuedClasses.Contains("queued-edit-input"))
+        {
+            if (e.Key == Key.Enter)
+            {
+                if (shift)
+                {
+                    InsertNewline(queuedTb);
+                }
+                else if (editingQueued.CanSaveEdit)
+                {
+                    _ = editingQueued.SaveEditCommand.ExecuteAsync(null);
+                }
+
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Escape)
+            {
+                editingQueued.CancelEditCommand.Execute(null);
+                MessageInput.Focus();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (MessageInput.IsFocused &&
+            !hasOpenModal &&
+            !vm.IsSlashPopupOpen &&
+            !vm.IsMentionPopupOpen &&
+            !SideTerminalControl.IsFocused &&
+            vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Composer, out var composerAction))
+        {
+            if (ExecuteComposerAction(vm, composerAction))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Global, out var globalAction))
         {
             if (SideTerminalControl.IsFocused &&
@@ -516,7 +557,7 @@ public sealed partial class MainWindow : Window
                         return;
                     }
                 }
-                else if (TryExecuteGlobalAction(vm, globalAction, hasOpenModal))
+                else if (TryExecuteGlobalAction(vm, globalAction, hasOpenModal, isTextBoxFocusedBefore, e.Key))
                 {
                     e.Handled = true;
                     return;
@@ -683,7 +724,8 @@ public sealed partial class MainWindow : Window
                 vm.SelectAdjacentShellTask(1);
                 e.Handled = true;
             }
-            else if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.R)
+            else if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Modal, out var shellModalAction) &&
+                     shellModalAction == AppAction.RefreshModal)
             {
                 vm.RefreshSelectedShellOutput();
                 e.Handled = true;
@@ -733,7 +775,9 @@ public sealed partial class MainWindow : Window
                 vm.AddCustomAllowRule();
                 e.Handled = true;
             }
-            else if (!PermissionRuleInput.IsFocused && e.KeyModifiers == KeyModifiers.None && e.Key == Key.R)
+            else if (!PermissionRuleInput.IsFocused &&
+                     vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Modal, out var permModalAction) &&
+                     permModalAction == AppAction.RefreshModal)
             {
                 vm.RefreshPermissionsDashboard();
                 e.Handled = true;
@@ -754,7 +798,8 @@ public sealed partial class MainWindow : Window
                 vm.SelectAdjacentPromptSource(1);
                 e.Handled = true;
             }
-            else if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.R)
+            else if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Modal, out var promptModalAction) &&
+                     promptModalAction == AppAction.RefreshModal)
             {
                 vm.RefreshPromptInspector();
                 e.Handled = true;
@@ -839,25 +884,6 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        if (MessageInput.IsFocused && e.Key == Key.Enter)
-        {
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
-            {
-                _ = vm.SendInputNowAsync();
-            }
-            else if (shift)
-            {
-                InsertNewline(MessageInput);
-            }
-            else
-            {
-                _ = vm.SendInputAsync();
-            }
-
-            e.Handled = true;
-            return;
-        }
-
         var focusedElement = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
         var isQuestionCustomFocused = focusedElement is TextBox { Classes: var tbClasses } && tbClasses.Contains("question-custom-input");
         var isAnyTextBoxFocused = focusedElement is TextBox;
@@ -873,51 +899,6 @@ public sealed partial class MainWindow : Window
 
         if (!isAnyTextBoxFocused)
         {
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
-            {
-                if (e.Key == Key.Right)
-                {
-                    if (vm.SelectedSubagent is { HasVisibleChildSubagents: true } activeSub)
-                    {
-                        activeSub.IsChildrenExpanded = true;
-                        e.Handled = true;
-                        return;
-                    }
-
-                    if (vm.SelectedSubagent is null && vm.SelectedAgent is { HasVisibleSubagents: true })
-                    {
-                        vm.SelectedAgent.IsSubagentsExpanded = true;
-                        e.Handled = true;
-                        return;
-                    }
-                }
-
-                if (e.Key == Key.Left)
-                {
-                    if (vm.SelectedSubagent is { } activeSub)
-                    {
-                        if (activeSub.IsChildrenExpanded)
-                        {
-                            activeSub.IsChildrenExpanded = false;
-                        }
-                        else
-                        {
-                            vm.ReturnToParentAgent();
-                        }
-
-                        e.Handled = true;
-                        return;
-                    }
-
-                    if (vm.SelectedAgent is { HasSubagents: true })
-                    {
-                        vm.SelectedAgent.IsSubagentsExpanded = false;
-                        e.Handled = true;
-                        return;
-                    }
-                }
-            }
-
             if (vm.SelectedAgent?.PendingQuestion is { IsResolved: false } pendingQ)
             {
                 if (e.KeyModifiers == KeyModifiers.None)
@@ -1115,6 +1096,11 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.SelectedAgent is not null && vm.SelectedAgent.CancelAnyActiveQueuedEdit())
+        {
+            return true;
+        }
+
         if (SessionNotesInput.IsFocused && vm.SelectedAgent is { IsNotesOpen: true })
         {
             vm.SelectedAgent.IsNotesOpen = false;
@@ -1156,7 +1142,33 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private bool TryExecuteGlobalAction(MainViewModel vm, AppAction action, bool hasOpenModal)
+    private bool ExecuteComposerAction(MainViewModel vm, AppAction action)
+    {
+        switch (action)
+        {
+            case AppAction.SendMessage:
+                _ = vm.SendInputAsync();
+                return true;
+
+            case AppAction.InsertNewLine:
+                InsertNewline(MessageInput);
+                return true;
+
+            case AppAction.SendMessageNow:
+                _ = vm.SendInputNowAsync();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private bool TryExecuteGlobalAction(
+        MainViewModel vm,
+        AppAction action,
+        bool hasOpenModal,
+        bool isTextBoxFocused,
+        Key key)
     {
         switch (action)
         {
@@ -1314,6 +1326,140 @@ public sealed partial class MainWindow : Window
                 {
                     vm.OpenPermissionsDashboard();
                 }
+                return true;
+
+            case AppAction.PreviousUserMessage:
+                if (!hasOpenModal && vm.HasActiveSelection)
+                {
+                    NavigateUserMessage(-1);
+                    return true;
+                }
+                return false;
+
+            case AppAction.NextUserMessage:
+                if (!hasOpenModal && vm.HasActiveSelection)
+                {
+                    NavigateUserMessage(1);
+                    return true;
+                }
+                return false;
+
+            case AppAction.ExpandSubagents:
+                if (hasOpenModal || (isTextBoxFocused && key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End))
+                {
+                    return false;
+                }
+
+                if (vm.SelectedSubagent is { HasVisibleChildSubagents: true } activeExpandSub)
+                {
+                    activeExpandSub.IsChildrenExpanded = true;
+                    return true;
+                }
+
+                if (vm.SelectedSubagent is null && vm.SelectedAgent is { HasVisibleSubagents: true })
+                {
+                    vm.SelectedAgent.IsSubagentsExpanded = true;
+                    return true;
+                }
+                return false;
+
+            case AppAction.CollapseSubagents:
+                if (hasOpenModal || (isTextBoxFocused && key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End))
+                {
+                    return false;
+                }
+
+                if (vm.SelectedSubagent is { } activeCollapseSub)
+                {
+                    if (activeCollapseSub.IsChildrenExpanded)
+                    {
+                        activeCollapseSub.IsChildrenExpanded = false;
+                    }
+                    else
+                    {
+                        vm.ReturnToParentAgent();
+                    }
+                    return true;
+                }
+
+                if (vm.SelectedAgent is { HasSubagents: true })
+                {
+                    vm.SelectedAgent.IsSubagentsExpanded = false;
+                    return true;
+                }
+                return false;
+
+            case AppAction.NewGroup:
+                if (vm.IsGroupModalOpen)
+                {
+                    vm.CloseGroupModal();
+                }
+                else
+                {
+                    vm.OpenNewGroupModal();
+                }
+                return true;
+
+            case AppAction.ToggleNotes:
+                if (!hasOpenModal && vm.SelectedAgent is not null)
+                {
+                    vm.SelectedAgent.ToggleNotes();
+                    if (vm.SelectedAgent.IsNotesOpen)
+                    {
+                        OnFocusNotesRequested();
+                    }
+                    return true;
+                }
+                return false;
+
+            case AppAction.OpenPromptInspector:
+                if (vm.IsPromptModalOpen)
+                {
+                    vm.ClosePromptModal();
+                }
+                else
+                {
+                    vm.OpenPromptInspector();
+                }
+                return true;
+
+            case AppAction.OpenRawJson:
+                if (vm.IsRawJsonModalOpen)
+                {
+                    vm.CloseRawJsonModal();
+                }
+                else
+                {
+                    vm.OpenRawJsonInspector();
+                }
+                return true;
+
+            case AppAction.ToggleRemoteControl:
+                if (!hasOpenModal && vm.SelectedAgent is not null)
+                {
+                    _ = vm.ToggleSelectedRemoteControlAsync(announceUrl: true);
+                    return true;
+                }
+                return false;
+
+            case AppAction.CompactConversation:
+                if (!hasOpenModal && vm.SelectedAgent is not null)
+                {
+                    _ = vm.CompactSelectedAsync();
+                    return true;
+                }
+                return false;
+
+            case AppAction.ForkAgent:
+                if (!hasOpenModal && vm.SelectedAgent is { HasSessionId: true } forkTarget)
+                {
+                    _ = vm.ForkAgentAsync(forkTarget);
+                    return true;
+                }
+                return false;
+
+            case AppAction.ShutdownHostAndQuit:
+                _ = vm.ShutdownHostAndQuitAsync();
                 return true;
 
             default:
@@ -1871,17 +2017,47 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RawJsonRailHeader_Click(object? sender, RoutedEventArgs e)
+    private void OpenRawJson_Click(object? sender, RoutedEventArgs e)
     {
         ViewModel?.OpenRawJsonInspector();
     }
 
-    private void RawJsonRailDot_Click(object? sender, RoutedEventArgs e)
+    private void PreviousUserMessage_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: AiManager.Models.RawJsonRailItem railItem } && ViewModel is not null)
+        NavigateUserMessage(-1);
+    }
+
+    private void NextUserMessage_Click(object? sender, RoutedEventArgs e)
+    {
+        NavigateUserMessage(1);
+    }
+
+    private void QueuedEdit_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: AiManager.Models.QueuedMessageItem item } btn)
         {
-            ViewModel.OpenRawJsonInspector(railItem.Entry);
+            return;
         }
+
+        var itemsHost = btn.GetVisualAncestors().OfType<ItemsControl>().FirstOrDefault();
+        item.BeginEditCommand.Execute(null);
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (itemsHost is null)
+            {
+                return;
+            }
+
+            var editBox = itemsHost.GetVisualDescendants()
+                .OfType<TextBox>()
+                .FirstOrDefault(tb => tb.Classes.Contains("queued-edit-input") && ReferenceEquals(tb.DataContext, item));
+            if (editBox is not null)
+            {
+                editBox.Focus();
+                editBox.CaretIndex = (editBox.Text ?? string.Empty).Length;
+            }
+        }, DispatcherPriority.Background);
     }
 
     private void RemoteControlButton_Click(object? sender, RoutedEventArgs e)
@@ -2120,10 +2296,11 @@ public sealed partial class MainWindow : Window
         ViewModel?.OpenNewGroupModal();
     }
 
-    private void GroupMenuNewAgent_Click(object? sender, RoutedEventArgs e)
+    private void GroupHeaderNewAgent_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem { DataContext: AgentGroupViewModel group } && ViewModel is not null)
+        if (sender is Control { DataContext: AgentGroupViewModel group } && ViewModel is not null)
         {
+            e.Handled = true;
             ViewModel.OpenNewAgentForGroup(group.Name);
             Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
         }
@@ -2512,6 +2689,11 @@ public sealed partial class MainWindow : Window
                     contentHeightWithoutSpacer);
 
                 _isJumpingToDot = true;
+                if (GetOwnerScrollState(slot.Owner) is { } navState)
+                {
+                    navState.NavMessageIndex = messageNumber - 1;
+                }
+
                 spacer.Height = neededSpacer;
                 scroll.UpdateLayout();
                 scroll.Offset = new Vector(scroll.Offset.X, targetY);
@@ -2544,6 +2726,113 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.SelectedAgent?.SetActiveUserMessage(dotIndex, messageNumber);
         }
+    }
+
+    private void NavigateUserMessage(int direction)
+    {
+        if (ViewModel is null || !ViewModel.HasActiveSelection)
+        {
+            return;
+        }
+
+        var isSub = ViewModel.IsViewingSubagent;
+        var slot = isSub ? _activeSubagentSlot : _activeAgentSlot;
+        IReadOnlyList<UserMessageDotViewModel>? dots = isSub
+            ? ViewModel.SelectedSubagent?.UserMessageDots
+            : ViewModel.SelectedAgent?.UserMessageDots;
+        if (slot is null || dots is null || dots.Count == 0)
+        {
+            return;
+        }
+
+        var entries = FlattenDots(dots);
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var targetYs = new List<double>(entries.Count);
+        if (slot.Scroll.Content is Visual contentVisual)
+        {
+            foreach (var (msg, _, _) in entries)
+            {
+                var container = slot.ItemsControl.ContainerFromItem(msg)
+                    ?? slot.ItemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, msg));
+                if (container?.TranslatePoint(new Point(0, 0), contentVisual) is { } pt)
+                {
+                    targetYs.Add(Math.Max(0, pt.Y - 16));
+                }
+            }
+        }
+
+        IReadOnlyList<double> resolvedYs = targetYs.Count == entries.Count ? targetYs : [];
+        var contentHeightWithoutSpacer = Math.Max(0, slot.Scroll.Extent.Height - slot.BottomSpacer.Height);
+        var bottomScrollY = Math.Max(0, contentHeightWithoutSpacer - slot.Scroll.Viewport.Height);
+        var state = GetOwnerScrollState(slot.Owner);
+
+        var target = ConversationScrollState.ResolveUserMessageNavigation(
+            entries.Count,
+            direction,
+            state?.NavMessageIndex,
+            resolvedYs,
+            slot.Scroll.Offset.Y,
+            bottomScrollY,
+            slot.BottomSpacer.Height);
+
+        if (target.ScrollToBottom)
+        {
+            ScrollConversationToBottom(isSub);
+            return;
+        }
+
+        if (target.MessageIndex is int targetIdx && targetIdx >= 0 && targetIdx < entries.Count)
+        {
+            var entry = entries[targetIdx];
+            JumpToConversationMessage(entry.Message, entry.DotIndex, entry.MessageNumber, isSub);
+        }
+    }
+
+    private void ScrollConversationToBottom(bool isSub)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var slot = isSub ? _activeSubagentSlot : _activeAgentSlot;
+        if (slot is null)
+        {
+            return;
+        }
+
+        var scroll = slot.Scroll;
+        var spacer = slot.BottomSpacer;
+        _isJumpingToDot = true;
+        spacer.Height = 0;
+        GetOwnerScrollState(slot.Owner)?.PinToBottom();
+        scroll.UpdateLayout();
+        scroll.ScrollToEnd();
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            scroll.ScrollToEnd();
+            GetOwnerScrollState(slot.Owner)?.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, 0);
+            if (isSub)
+            {
+                if (ViewModel.SelectedSubagent is { UserMessageDots.Count: > 0 } sub)
+                {
+                    var lastDot = sub.UserMessageDots[^1];
+                    sub.SetActiveUserMessage(lastDot.Index, sub.TotalUserMessages);
+                }
+            }
+            else if (ViewModel.SelectedAgent is { UserMessageDots.Count: > 0 } agent)
+            {
+                var lastDot = agent.UserMessageDots[^1];
+                agent.SetActiveUserMessage(lastDot.Index, agent.TotalUserMessages);
+            }
+
+            _isJumpingToDot = false;
+        }, DispatcherPriority.Render);
     }
 
     private static ConversationScrollState? GetOwnerScrollState(object? owner) => owner switch
@@ -3076,6 +3365,10 @@ public sealed partial class MainWindow : Window
         if (e.OffsetDelta.Y != 0 && !_isJumpingToDot && !_scrollQueued)
         {
             slot.UserScrolledManually = true;
+            if (GetOwnerScrollState(slot.Owner) is { } scrollState)
+            {
+                scrollState.NavMessageIndex = null;
+            }
         }
 
         if (!_isJumpingToDot && slot.BottomSpacer.Height > 0)

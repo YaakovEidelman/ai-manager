@@ -683,6 +683,26 @@
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
+  <Style Selector="Button.sidebar-new-group-btn">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="9,4" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.sidebar-new-group-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
   <Style Selector="Border.sidebar-bottom-dock">
     <Setter Property="Background" Value="{StaticResource BgSidebar}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
@@ -1144,6 +1164,38 @@
     <Setter Property="BoxShadow" Value="0 2 10 0 #0F0F172A" />
   </Style>
 
+  <Style Selector="Border.message-nav-pill">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+    <Setter Property="Padding" Value="3,2" />
+    <Setter Property="BoxShadow" Value="0 1 4 0 #0F0F172A" />
+  </Style>
+
+  <Style Selector="Button.message-nav-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Button.message-nav-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.message-nav-btn:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
   <Style Selector="Border.raw-json-rail">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
@@ -1512,6 +1564,28 @@
 
   <Style Selector="Button.group-header-btn:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Button.group-add-btn">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderGroupCard}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="5,0" />
+    <Setter Property="MinWidth" Value="20" />
+    <Setter Property="MinHeight" Value="20" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+
+  <Style Selector="Button.group-add-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
   </Style>
 
   <Style Selector="TextBlock.group-card-title">

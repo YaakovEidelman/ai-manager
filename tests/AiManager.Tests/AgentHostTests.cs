@@ -313,6 +313,176 @@ public sealed class AgentHostTests
         }
     }
 
+    [Fact]
+    public async Task AttachToHostSession_PreservesViewedStateAndSkipsSlashCommandsOnReplay()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"aim-reattach-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var transcriptPath = Path.Combine(tempRoot, "sess-1.jsonl");
+            var t0 = DateTimeOffset.UtcNow.AddMinutes(-5);
+            var t1 = t0.AddSeconds(10);
+            var t2 = t0.AddSeconds(20);
+            var t3 = t0.AddSeconds(30);
+
+            var lines = new[]
+            {
+                JsonSerializer.Serialize(new { type = "user", uuid = "u-2", timestamp = t1, message = new { role = "user", content = "hello" } }),
+                JsonSerializer.Serialize(new { type = "assistant", uuid = "a-2", timestamp = t2, message = new { role = "assistant", content = new[] { new { type = "text", text = "hi there" } } } }),
+                JsonSerializer.Serialize(new { type = "user", uuid = "u-compact", timestamp = t2.AddSeconds(5), message = new { role = "user", content = "<command-name>/compact</command-name>" } }),
+                JsonSerializer.Serialize(new { type = "system", subtype = "compact_boundary", uuid = "cb-1", timestamp = t3 }),
+                JsonSerializer.Serialize(new { type = "user", uuid = "cs-1", isCompactSummary = true, timestamp = t3, message = new { role = "user", content = "This session is being continued from a previous conversation that ran out of context. Summary here." } })
+            };
+            File.WriteAllLines(transcriptPath, lines);
+
+            var record = new AgentRecord
+            {
+                Id = "a-viewed",
+                Name = "viewed",
+                WorkingDirectory = tempRoot,
+                SessionId = "sess-1",
+                Status = AgentStatus.Done,
+                IsViewed = true,
+                UpdatedAtUtc = t3.AddSeconds(5)
+            };
+            var agent = new AgentViewModel(record, _ => { }, _ => { }, a => a());
+            agent.LoadTranscriptFromPath(transcriptPath);
+            agent.IsSelected = false;
+
+            var turnResultLine = JsonSerializer.Serialize(new
+            {
+                type = "result",
+                subtype = "success",
+                is_error = false,
+                session_id = "sess-1",
+                terminal_reason = "end_turn"
+            });
+
+            var payload = new HostAttachPayload
+            {
+                AgentId = "a-viewed",
+                ClaudeSessionId = "sess-1",
+                IsRunning = true,
+                BufferedLines = [lines[0], lines[1], lines[3], lines[4], turnResultLine],
+                BufferedStdinEvents =
+                [
+                    new HostBufferedStdinEvent { Kind = "user", UserMessageText = "old pre-clear", TimestampUtc = t0 },
+                    new HostBufferedStdinEvent { Kind = "user", UserMessageText = "/clear", TimestampUtc = t0.AddSeconds(5) },
+                    new HostBufferedStdinEvent { Kind = "user", UserMessageText = "hello", TimestampUtc = t1 },
+                    new HostBufferedStdinEvent { Kind = "user", UserMessageText = "/compact", TimestampUtc = t2.AddSeconds(5) }
+                ]
+            };
+
+            await using var hostClient = new AgentHostClient();
+            agent.AttachToHostSession(hostClient, payload);
+
+            Assert.Equal(AgentStatus.Done, agent.Status);
+            Assert.True(agent.IsViewed);
+            Assert.True(agent.Record.IsViewed);
+            Assert.DoesNotContain(agent.Items.OfType<UserMessageItem>(), m => m.Text.Contains("/compact", StringComparison.Ordinal));
+            Assert.DoesNotContain(agent.Items.OfType<UserMessageItem>(), m => m.Text.Contains("old pre-clear", StringComparison.Ordinal));
+            Assert.IsType<CompactSummaryItem>(agent.Items[^1]);
+
+            var unfinishedRecord = new AgentRecord
+            {
+                Id = "a-was-working",
+                Name = "working-before",
+                WorkingDirectory = tempRoot,
+                SessionId = "sess-1",
+                Status = AgentStatus.Working,
+                IsViewed = false,
+                UpdatedAtUtc = t1
+            };
+            var unfinishedAgent = new AgentViewModel(unfinishedRecord, _ => { }, _ => { }, a => a());
+            unfinishedAgent.LoadTranscriptFromPath(transcriptPath);
+            unfinishedAgent.IsSelected = false;
+
+            unfinishedAgent.AttachToHostSession(hostClient, payload);
+            Assert.Equal(AgentStatus.Done, unfinishedAgent.Status);
+            Assert.False(unfinishedAgent.IsViewed);
+
+            var inflightRecord = new AgentRecord
+            {
+                Id = "a-inflight",
+                Name = "inflight",
+                WorkingDirectory = tempRoot,
+                SessionId = "sess-1",
+                Status = AgentStatus.Done,
+                IsViewed = true,
+                UpdatedAtUtc = t3.AddSeconds(5)
+            };
+            var inflightAgent = new AgentViewModel(inflightRecord, _ => { }, _ => { }, a => a());
+            inflightAgent.LoadTranscriptFromPath(transcriptPath);
+            inflightAgent.IsSelected = false;
+
+            var tNew = t3.AddSeconds(10);
+            var inflightPayload = new HostAttachPayload
+            {
+                AgentId = "a-inflight",
+                ClaudeSessionId = "sess-1",
+                IsRunning = true,
+                BufferedLines = [lines[0], lines[1]],
+                BufferedStdinEvents =
+                [
+                    new HostBufferedStdinEvent { Kind = "user", UserMessageText = "hello", TimestampUtc = t1 },
+                    new HostBufferedStdinEvent { Kind = "user", UserMessageText = "brand new prompt", TimestampUtc = tNew }
+                ]
+            };
+
+            inflightAgent.AttachToHostSession(hostClient, inflightPayload);
+            Assert.Equal(AgentStatus.Working, inflightAgent.Status);
+            Assert.False(inflightAgent.IsViewed);
+            var lastUser = Assert.IsType<UserMessageItem>(inflightAgent.Items[^1]);
+            Assert.Equal("brand new prompt", lastUser.Text);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ApplyRemoteStdinEvent_HandlesSlashCommandsAndClearCleanly()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a-rem", Name = "remote", WorkingDirectory = "/tmp" },
+            _ => { },
+            _ => { },
+            a => a());
+
+        agent.ApplyRemoteStdinEvent(new HostBufferedStdinEvent
+        {
+            Kind = "user",
+            UserMessageText = "first message",
+            TimestampUtc = DateTimeOffset.UtcNow
+        });
+        Assert.IsType<UserMessageItem>(agent.Items[^1]);
+        Assert.Equal(AgentStatus.Working, agent.Status);
+
+        agent.ApplyRemoteStdinEvent(new HostBufferedStdinEvent
+        {
+            Kind = "user",
+            UserMessageText = "/compact focus on code",
+            TimestampUtc = DateTimeOffset.UtcNow
+        });
+        var slashItem = Assert.IsType<SlashCommandItem>(agent.Items[^1]);
+        Assert.Equal("/compact", slashItem.CommandName);
+        Assert.Equal("focus on code", slashItem.Arguments);
+        Assert.DoesNotContain(agent.Items.OfType<UserMessageItem>(), m => m.Text.Contains("/compact", StringComparison.Ordinal));
+
+        agent.ApplyRemoteStdinEvent(new HostBufferedStdinEvent
+        {
+            Kind = "user",
+            UserMessageText = "/clear",
+            TimestampUtc = DateTimeOffset.UtcNow
+        });
+        Assert.Empty(agent.Items);
+    }
+
     private static async Task WaitForLineAsync(
         SemaphoreSlim signal,
         ConcurrentQueue<string> queue,

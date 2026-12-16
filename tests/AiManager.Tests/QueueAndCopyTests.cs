@@ -73,6 +73,108 @@ public sealed class QueueAndCopyTests
     }
 
     [Fact]
+    public async Task AgentViewModel_EditQueuedMessageWhileWorking_UpdatesTextAndClearsSlashDescription()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a1", Name = "worker", WorkingDirectory = "/tmp" },
+            _ => { },
+            _ => { },
+            action => action());
+
+        agent.Status = AgentStatus.Working;
+
+        await agent.SendMessageAsync("/review original args", "/nonexistent/claude", slashDescription: "review PR");
+        var queued = Assert.Single(agent.QueuedMessages);
+        Assert.Equal("review PR", queued.SlashDescription);
+
+        queued.BeginEditCommand.Execute(null);
+        Assert.True(queued.IsEditing);
+        Assert.Equal("/review original args", queued.EditText);
+        Assert.Contains("paused while editing", agent.QueuedSubheaderText);
+
+        queued.EditText = "   ";
+        Assert.False(queued.CanSaveEdit);
+        await queued.SaveEditCommand.ExecuteAsync(null);
+        Assert.True(queued.IsEditing);
+        Assert.Equal("/review original args", queued.Text);
+
+        queued.EditText = "updated follow up message";
+        Assert.True(queued.CanSaveEdit);
+        await queued.SaveEditCommand.ExecuteAsync(null);
+
+        Assert.False(queued.IsEditing);
+        Assert.Equal("updated follow up message", queued.Text);
+        Assert.Equal("updated follow up message", queued.PreviewText);
+        Assert.Null(queued.SlashDescription);
+
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "success", "end_turn", null));
+        await Task.Delay(50);
+
+        Assert.Empty(agent.QueuedMessages);
+        Assert.Contains(agent.Items.OfType<UserMessageItem>(), m => m.Text == "updated follow up message");
+    }
+
+    [Fact]
+    public async Task AgentViewModel_TurnFinishesWhileEditingFront_PausesDequeueUntilSavedOrCanceled()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a1", Name = "worker", WorkingDirectory = "/tmp" },
+            _ => { },
+            _ => { },
+            action => action());
+
+        agent.Status = AgentStatus.Working;
+
+        await agent.SendMessageAsync("first queued", "/nonexistent/claude");
+        await agent.SendMessageAsync("second queued", "/nonexistent/claude");
+
+        var first = agent.QueuedMessages[0];
+        var second = agent.QueuedMessages[1];
+
+        second.BeginEditCommand.Execute(null);
+        Assert.True(second.IsEditing);
+
+        first.BeginEditCommand.Execute(null);
+        Assert.False(second.IsEditing);
+        Assert.True(first.IsEditing);
+
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "success", "end_turn", null));
+        await Task.Delay(50);
+
+        Assert.Equal(2, agent.QueuedMessages.Count);
+        Assert.Equal("turn finished \u00b7 save to send", agent.QueuedSubheaderText);
+        Assert.Empty(agent.Items);
+
+        first.EditText = "first edited after turn end";
+        await first.SaveEditCommand.ExecuteAsync(null);
+        await Task.Delay(50);
+
+        Assert.Single(agent.QueuedMessages);
+        Assert.Equal("second queued", agent.QueuedMessages[0].Text);
+        Assert.Contains(agent.Items.OfType<UserMessageItem>(), m => m.Text == "first edited after turn end");
+
+        agent.Status = AgentStatus.Working;
+        second.BeginEditCommand.Execute(null);
+        second.EditText = "abandoned edit";
+
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "success", "end_turn", null));
+        await Task.Delay(50);
+
+        Assert.Single(agent.QueuedMessages);
+        Assert.True(second.IsEditing);
+
+        second.CancelEditCommand.Execute(null);
+        await Task.Delay(50);
+
+        Assert.Single(agent.QueuedMessages);
+        Assert.False(second.IsEditing);
+        Assert.Equal("second queued", second.Text);
+        Assert.Equal("second queued", second.EditText);
+        Assert.Equal("ready \u00b7 click send now to send", agent.QueuedSubheaderText);
+        Assert.DoesNotContain(agent.Items.OfType<UserMessageItem>(), m => m.Text == "second queued");
+    }
+
+    [Fact]
     public void CommandDetector_AndInlineParser_RecognizeExpandedCommandsAndBoldCode()
     {
         Assert.True(CommandDetector.LooksLikeCommand("wt.exe -d ."));

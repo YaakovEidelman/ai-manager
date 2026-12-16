@@ -237,4 +237,69 @@ public sealed class ChatSwitchingAndScrollTests
             }
         }
     }
+
+    [Fact]
+    public void UserMessageNavigation_StepsBetweenSentMessagesAndScrollsToBottomFromLast()
+    {
+        double[] targets = [0, 420, 900];
+
+        var fromBottomUp = ConversationScrollState.ResolveUserMessageNavigation(
+            3, -1, null, targets, scrollOffsetY: 1300, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(2, false), fromBottomUp);
+
+        var stepUp1 = ConversationScrollState.ResolveUserMessageNavigation(
+            3, -1, 2, targets, scrollOffsetY: 900, bottomScrollY: 1300, spacerHeight: 300);
+        Assert.Equal(new UserMessageNavTarget(1, false), stepUp1);
+
+        var stepUp2 = ConversationScrollState.ResolveUserMessageNavigation(
+            3, -1, 1, targets, scrollOffsetY: 420, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(0, false), stepUp2);
+
+        var clampTop = ConversationScrollState.ResolveUserMessageNavigation(
+            3, -1, 0, targets, scrollOffsetY: 0, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(0, false), clampTop);
+
+        var stepDown1 = ConversationScrollState.ResolveUserMessageNavigation(
+            3, 1, 0, targets, scrollOffsetY: 0, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(1, false), stepDown1);
+
+        var stepDown2 = ConversationScrollState.ResolveUserMessageNavigation(
+            3, 1, 1, targets, scrollOffsetY: 420, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(2, false), stepDown2);
+
+        var downFromLastToBottom = ConversationScrollState.ResolveUserMessageNavigation(
+            3, 1, 2, targets, scrollOffsetY: 900, bottomScrollY: 1300, spacerHeight: 300);
+        Assert.Equal(new UserMessageNavTarget(null, true), downFromLastToBottom);
+
+        var alreadyAlignedAtTopOfLast = ConversationScrollState.ResolveUserMessageNavigation(
+            3, -1, null, [0, 420, 990], scrollOffsetY: 990, bottomScrollY: 990, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(1, false), alreadyAlignedAtTopOfLast);
+
+        var midResponseUp = ConversationScrollState.ResolveUserMessageNavigation(
+            3, -1, null, targets, scrollOffsetY: 650, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(1, false), midResponseUp);
+
+        var midResponseDown = ConversationScrollState.ResolveUserMessageNavigation(
+            3, 1, null, targets, scrollOffsetY: 650, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(2, false), midResponseDown);
+
+        var belowLastDown = ConversationScrollState.ResolveUserMessageNavigation(
+            3, 1, null, targets, scrollOffsetY: 960, bottomScrollY: 1300, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(null, true), belowLastDown);
+
+        var emptyUp = ConversationScrollState.ResolveUserMessageNavigation(
+            0, -1, null, [], scrollOffsetY: 0, bottomScrollY: 0, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(null, false), emptyUp);
+
+        var emptyDown = ConversationScrollState.ResolveUserMessageNavigation(
+            0, 1, null, [], scrollOffsetY: 0, bottomScrollY: 0, spacerHeight: 0);
+        Assert.Equal(new UserMessageNavTarget(null, true), emptyDown);
+
+        var state = new ConversationScrollState { NavMessageIndex = 2 };
+        state.PinToBottom();
+        Assert.Null(state.NavMessageIndex);
+        state.NavMessageIndex = 1;
+        state.Reset();
+        Assert.Null(state.NavMessageIndex);
+    }
 }

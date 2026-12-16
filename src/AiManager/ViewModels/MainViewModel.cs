@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using AiManager.Host;
 using AiManager.Models;
@@ -102,12 +103,14 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
     [NotifyPropertyChangedFor(nameof(IsViewingParentAgent))]
     [NotifyPropertyChangedFor(nameof(IsViewingSubagent))]
+    [NotifyPropertyChangedFor(nameof(HasActiveUserMessages))]
     private AgentViewModel? _selectedAgent;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
     [NotifyPropertyChangedFor(nameof(IsViewingParentAgent))]
     [NotifyPropertyChangedFor(nameof(IsViewingSubagent))]
+    [NotifyPropertyChangedFor(nameof(HasActiveUserMessages))]
     private SubagentViewModel? _selectedSubagent;
 
     [ObservableProperty]
@@ -630,6 +633,28 @@ public sealed partial class MainViewModel : ObservableObject
     public string EmptyHintCommands => FormatHint(AppAction.CommandPalette, "commands");
     public string SidebarSessionsShortcut => Keybinds.GetDisplayShortcut(AppAction.OpenSessionsManager);
     public string SidebarSettingsShortcut => Keybinds.GetDisplayShortcut(AppAction.OpenSettings);
+    public bool HasActiveUserMessages => IsViewingSubagent
+        ? SelectedSubagent?.HasUserMessageDots ?? false
+        : SelectedAgent?.HasUserMessageDots ?? false;
+    public string PreviousMessageTooltip => FormatTooltipWithShortcut("previous message", AppAction.PreviousUserMessage);
+    public string NextMessageTooltip => FormatTooltipWithShortcut("next message / bottom", AppAction.NextUserMessage);
+    public string ComposerQueueHint
+    {
+        get
+        {
+            var sendKey = Keybinds.GetDisplayShortcut(AppAction.SendMessage);
+            var sendNowKey = Keybinds.GetDisplayShortcut(AppAction.SendMessageNow);
+            var sendPart = string.IsNullOrWhiteSpace(sendKey) ? "unassigned to queue" : $"{sendKey.ToLowerInvariant()} to queue";
+            var nowPart = string.IsNullOrWhiteSpace(sendNowKey) ? "unassigned to send now" : $"{sendNowKey.ToLowerInvariant()} to send now";
+            return $"{sendPart} \u00b7 {nowPart}";
+        }
+    }
+
+    private string FormatTooltipWithShortcut(string label, AppAction action)
+    {
+        var shortcut = Keybinds.GetDisplayShortcut(action);
+        return string.IsNullOrWhiteSpace(shortcut) ? label : $"{label} ({shortcut})";
+    }
 
     public event Action? FocusPermissionRequested;
     public event Action? FocusInputRequested;
@@ -712,6 +737,7 @@ public sealed partial class MainViewModel : ObservableObject
             oldValue.IsSelected = false;
             oldValue.ConversationUpdated -= HandleActiveConversationUpdated;
             oldValue.CompactRequested -= HandleCompactRequested;
+            oldValue.PropertyChanged -= OnSelectedConversationPropertyChanged;
         }
 
         if (newValue is not null)
@@ -719,6 +745,7 @@ public sealed partial class MainViewModel : ObservableObject
             newValue.IsSelected = SelectedSubagent is null;
             newValue.ConversationUpdated += HandleActiveConversationUpdated;
             newValue.CompactRequested += HandleCompactRequested;
+            newValue.PropertyChanged += OnSelectedConversationPropertyChanged;
             if (!_isBatchSelecting && SelectedSubagent is null)
             {
                 newValue.MarkViewed();
@@ -740,6 +767,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             oldValue.IsSelected = false;
             oldValue.ConversationUpdated -= HandleActiveSubagentConversationUpdated;
+            oldValue.PropertyChanged -= OnSelectedConversationPropertyChanged;
         }
 
         if (newValue is not null)
@@ -747,6 +775,7 @@ public sealed partial class MainViewModel : ObservableObject
             newValue.EnsureTranscriptLoaded();
             newValue.IsSelected = true;
             newValue.ConversationUpdated += HandleActiveSubagentConversationUpdated;
+            newValue.PropertyChanged += OnSelectedConversationPropertyChanged;
             if (SelectedAgent is not null)
             {
                 SelectedAgent.IsSelected = false;
@@ -1613,6 +1642,9 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(EmptyHintCommands));
         OnPropertyChanged(nameof(SidebarSessionsShortcut));
         OnPropertyChanged(nameof(SidebarSettingsShortcut));
+        OnPropertyChanged(nameof(PreviousMessageTooltip));
+        OnPropertyChanged(nameof(NextMessageTooltip));
+        OnPropertyChanged(nameof(ComposerQueueHint));
         RefreshShortcutsCatalog();
     }
 
@@ -4309,6 +4341,14 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    private void OnSelectedConversationPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AgentViewModel.HasUserMessageDots))
+        {
+            OnPropertyChanged(nameof(HasActiveUserMessages));
+        }
+    }
+
     private void MergeSlashCommands(List<SlashCommandInfo> commands)
     {
         var byName = new Dictionary<string, SlashCommandInfo>(StringComparer.OrdinalIgnoreCase);
@@ -4658,7 +4698,7 @@ public sealed partial class MainViewModel : ObservableObject
         var all = new List<CommandPaletteItem>
         {
             new("New Agent", Keybinds.GetDisplayShortcut(AppAction.NewAgent), "create spawn start", OpenNewAgent),
-            new("New Group", string.Empty, "group folder organize chats create", OpenNewGroupModal),
+            new("New Group", Keybinds.GetDisplayShortcut(AppAction.NewGroup), "group folder organize chats create", OpenNewGroupModal),
             new("Manage All Sessions", Keybinds.GetDisplayShortcut(AppAction.OpenSessionsManager), "sessions list archive delete rename browse", () => _ = OpenSessionsManagerAsync()),
             new("Edit Agent Name & Description", Keybinds.GetDisplayShortcut(AppAction.EditAgentDetails), "rename description details", OpenEditAgent),
             new("Jump to Next Needs You", Keybinds.GetDisplayShortcut(AppAction.JumpNextNeedsYou), "next attention permission", JumpToNextNeedsYou),
@@ -4677,8 +4717,8 @@ public sealed partial class MainViewModel : ObservableObject
             new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
             new("Switch Model", Keybinds.GetDisplayShortcut(AppAction.SwitchModel), "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
-            new("Toggle Remote Control", string.Empty, "remote control mobile browser phone bridge", () => _ = ToggleSelectedRemoteControlAsync(announceUrl: true)),
-            new("Toggle Session Notes", string.Empty, "notes memo scratchpad write", () =>
+            new("Toggle Remote Control", Keybinds.GetDisplayShortcut(AppAction.ToggleRemoteControl), "remote control mobile browser phone bridge", () => _ = ToggleSelectedRemoteControlAsync(announceUrl: true)),
+            new("Toggle Session Notes", Keybinds.GetDisplayShortcut(AppAction.ToggleNotes), "notes memo scratchpad write", () =>
             {
                 if (SelectedAgent is not null)
                 {
@@ -4692,13 +4732,13 @@ public sealed partial class MainViewModel : ObservableObject
             new("Toggle Left Sidebar", Keybinds.GetDisplayShortcut(AppAction.ToggleSidebar), "sidebar panel hide show collapse expand left", ToggleSidebar),
             new("Keyboard Shortcuts", Keybinds.GetDisplayShortcut(AppAction.OpenShortcuts), "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
             new("Permissions Dashboard", Keybinds.GetDisplayShortcut(AppAction.OpenPermissions), "permissions allow deny conflict blocked rules settings", () => OpenPermissionsDashboard()),
-            new("Inspect Agent Prompt & Memory", string.Empty, "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
-            new("Inspect Raw JSON Responses", string.Empty, "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
+            new("Inspect Agent Prompt & Memory", Keybinds.GetDisplayShortcut(AppAction.OpenPromptInspector), "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
+            new("Inspect Raw JSON Responses", Keybinds.GetDisplayShortcut(AppAction.OpenRawJson), "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
-            new("Compact Conversation Context", string.Empty, "compact context tokens free", () => _ = CompactSelectedAsync()),
-            new("Fork Selected Agent", string.Empty, "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
+            new("Compact Conversation Context", Keybinds.GetDisplayShortcut(AppAction.CompactConversation), "compact context tokens free", () => _ = CompactSelectedAsync()),
+            new("Fork Selected Agent", Keybinds.GetDisplayShortcut(AppAction.ForkAgent), "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync()),
-            new("Stop Background Host & Quit", string.Empty, "stop kill shutdown host daemon quit exit all", () => _ = ShutdownHostAndQuitAsync())
+            new("Stop Background Host & Quit", Keybinds.GetDisplayShortcut(AppAction.ShutdownHostAndQuit), "stop kill shutdown host daemon quit exit all", () => _ = ShutdownHostAndQuitAsync())
         };
 
         foreach (var agent in GetFlatAgents())

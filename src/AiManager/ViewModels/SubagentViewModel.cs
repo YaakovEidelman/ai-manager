@@ -58,6 +58,7 @@ public sealed partial class SubagentViewModel : ObservableObject
     public ObservableCollection<RawJsonRailItem> RawJsonRailItems { get; } = [];
     public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
     public string RawJsonCountText => RawJsonEntries.Count.ToString();
+    public string RawJsonButtonLabel => HasRawJsonEntries ? $"raw json ({RawJsonEntries.Count})" : "raw json";
     public event Action<RawJsonEntry>? RawJsonEntryAdded;
 
     [ObservableProperty]
@@ -412,6 +413,7 @@ public sealed partial class SubagentViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
+        OnPropertyChanged(nameof(RawJsonButtonLabel));
         if (!string.IsNullOrWhiteSpace(InitialPrompt) &&
             !Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), InitialPrompt, StringComparison.Ordinal)))
         {
@@ -574,6 +576,7 @@ public sealed partial class SubagentViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
+        OnPropertyChanged(nameof(RawJsonButtonLabel));
         RawJsonEntryAdded?.Invoke(entry);
     }
 }

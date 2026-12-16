@@ -5,7 +5,9 @@ namespace AiManager.Services;
 public enum KeybindScope
 {
     Global,
-    PermissionPrompt
+    PermissionPrompt,
+    Composer,
+    Modal
 }
 
 public enum AppAction
@@ -34,7 +36,23 @@ public enum AppAction
     SwitchModel,
     ToggleSidebar,
     OpenShortcuts,
-    OpenPermissions
+    OpenPermissions,
+    PreviousUserMessage,
+    NextUserMessage,
+    ExpandSubagents,
+    CollapseSubagents,
+    NewGroup,
+    ShutdownHostAndQuit,
+    ToggleNotes,
+    OpenPromptInspector,
+    OpenRawJson,
+    ToggleRemoteControl,
+    CompactConversation,
+    ForkAgent,
+    SendMessage,
+    InsertNewLine,
+    SendMessageNow,
+    RefreshModal
 }
 
 public readonly record struct KeyChord(Key Key, KeyModifiers Modifiers)
@@ -323,7 +341,7 @@ public sealed class KeybindRegistry
 {
     public static readonly IReadOnlyList<KeybindDefinition> Definitions =
     [
-        new(AppAction.NewAgent, "new_agent", KeybindScope.Global, "Ctrl+N"),
+        new(AppAction.NewAgent, "new_agent", KeybindScope.Global, "Ctrl+Shift+N"),
         new(AppAction.CommandPalette, "command_palette", KeybindScope.Global, "Ctrl+K"),
         new(AppAction.JumpNextNeedsYou, "jump_next_needs_you", KeybindScope.Global, string.Empty),
         new(AppAction.PreviousAgent, "previous_agent", KeybindScope.Global, "Ctrl+,"),
@@ -347,7 +365,23 @@ public sealed class KeybindRegistry
         new(AppAction.SwitchModel, "switch_model", KeybindScope.Global, string.Empty),
         new(AppAction.ToggleSidebar, "toggle_sidebar", KeybindScope.Global, string.Empty),
         new(AppAction.OpenShortcuts, "open_shortcuts", KeybindScope.Global, string.Empty),
-        new(AppAction.OpenPermissions, "open_permissions", KeybindScope.Global, string.Empty)
+        new(AppAction.OpenPermissions, "open_permissions", KeybindScope.Global, string.Empty),
+        new(AppAction.PreviousUserMessage, "previous_message", KeybindScope.Global, "Ctrl+P"),
+        new(AppAction.NextUserMessage, "next_message", KeybindScope.Global, "Ctrl+N"),
+        new(AppAction.ExpandSubagents, "expand_subagents", KeybindScope.Global, "Ctrl+Right"),
+        new(AppAction.CollapseSubagents, "collapse_subagents", KeybindScope.Global, "Ctrl+Left"),
+        new(AppAction.NewGroup, "new_group", KeybindScope.Global, string.Empty),
+        new(AppAction.ShutdownHostAndQuit, "shutdown_host_and_quit", KeybindScope.Global, string.Empty),
+        new(AppAction.ToggleNotes, "toggle_notes", KeybindScope.Global, string.Empty),
+        new(AppAction.OpenPromptInspector, "open_prompt_inspector", KeybindScope.Global, string.Empty),
+        new(AppAction.OpenRawJson, "open_raw_json", KeybindScope.Global, string.Empty),
+        new(AppAction.ToggleRemoteControl, "toggle_remote_control", KeybindScope.Global, string.Empty),
+        new(AppAction.CompactConversation, "compact_conversation", KeybindScope.Global, string.Empty),
+        new(AppAction.ForkAgent, "fork_agent", KeybindScope.Global, string.Empty),
+        new(AppAction.SendMessage, "send_message", KeybindScope.Composer, "Enter"),
+        new(AppAction.InsertNewLine, "insert_newline", KeybindScope.Composer, "Shift+Enter"),
+        new(AppAction.SendMessageNow, "send_message_now", KeybindScope.Composer, "Ctrl+Enter"),
+        new(AppAction.RefreshModal, "refresh_modal", KeybindScope.Modal, "R")
     ];
 
     public static Key NormalizeKey(Key key) => key == Key.Divide ? Key.OemQuestion : key;

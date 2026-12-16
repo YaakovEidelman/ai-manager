@@ -1,5 +1,7 @@
 namespace AiManager.Models;
 
+public readonly record struct UserMessageNavTarget(int? MessageIndex, bool ScrollToBottom);
+
 public sealed class ConversationScrollState
 {
     public const double BottomSnapTolerance = 40.0;
@@ -8,6 +10,7 @@ public sealed class ConversationScrollState
     public double OffsetY { get; private set; }
     public bool IsPinnedToBottom { get; private set; } = true;
     public double BottomSpacerHeight { get; private set; }
+    public int? NavMessageIndex { get; set; }
 
     public void Capture(double offsetY, double maxScrollY, double bottomSpacerHeight)
     {
@@ -27,6 +30,7 @@ public sealed class ConversationScrollState
         HasSavedPosition = true;
         IsPinnedToBottom = true;
         BottomSpacerHeight = 0;
+        NavMessageIndex = null;
     }
 
     public void Reset()
@@ -35,6 +39,7 @@ public sealed class ConversationScrollState
         OffsetY = 0;
         IsPinnedToBottom = true;
         BottomSpacerHeight = 0;
+        NavMessageIndex = null;
     }
 
     public double ResolveRestoreOffset(double maxScrollY)
@@ -46,5 +51,81 @@ public sealed class ConversationScrollState
         }
 
         return Math.Clamp(OffsetY, 0, clampedMax);
+    }
+
+    public static UserMessageNavTarget ResolveUserMessageNavigation(
+        int messageCount,
+        int direction,
+        int? currentNavIndex,
+        IReadOnlyList<double> messageTargetYs,
+        double scrollOffsetY,
+        double bottomScrollY,
+        double spacerHeight,
+        double snapTolerance = 24.0)
+    {
+        if (messageCount <= 0)
+        {
+            return direction > 0 ? new(null, true) : new(null, false);
+        }
+
+        if (currentNavIndex is int idx && idx >= 0 && idx < messageCount)
+        {
+            if (direction < 0)
+            {
+                return new(Math.Max(0, idx - 1), false);
+            }
+
+            return idx < messageCount - 1
+                ? new(idx + 1, false)
+                : new(null, true);
+        }
+
+        var atBottom = spacerHeight <= 0.5 && scrollOffsetY >= bottomScrollY - snapTolerance;
+        if (direction < 0)
+        {
+            if (atBottom)
+            {
+                var last = messageCount - 1;
+                if (messageTargetYs.Count == messageCount &&
+                    Math.Abs(messageTargetYs[last] - scrollOffsetY) <= snapTolerance &&
+                    last > 0)
+                {
+                    return new(last - 1, false);
+                }
+
+                return new(last, false);
+            }
+
+            if (messageTargetYs.Count == messageCount)
+            {
+                for (var i = messageCount - 1; i >= 0; i--)
+                {
+                    if (messageTargetYs[i] < scrollOffsetY - snapTolerance)
+                    {
+                        return new(i, false);
+                    }
+                }
+            }
+
+            return new(0, false);
+        }
+
+        if (atBottom)
+        {
+            return new(null, true);
+        }
+
+        if (messageTargetYs.Count == messageCount)
+        {
+            for (var i = 0; i < messageCount; i++)
+            {
+                if (messageTargetYs[i] > scrollOffsetY + snapTolerance)
+                {
+                    return new(i, false);
+                }
+            }
+        }
+
+        return new(null, true);
     }
 }

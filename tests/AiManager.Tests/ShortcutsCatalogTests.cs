@@ -45,20 +45,36 @@ public sealed class ShortcutsCatalogTests
             .ToDictionary(i => i.ConfigKey!, StringComparer.Ordinal);
 
         Assert.Equal("Ctrl+K", itemsByConfigKey["command_palette"].Keys);
-        Assert.Equal("Ctrl+N", itemsByConfigKey["new_agent"].Keys);
+        Assert.Equal("Ctrl+Shift+N", itemsByConfigKey["new_agent"].Keys);
+        Assert.Equal("Ctrl+P", itemsByConfigKey["previous_message"].Keys);
+        Assert.Equal("Ctrl+N", itemsByConfigKey["next_message"].Keys);
         Assert.Equal("Ctrl+O", itemsByConfigKey["open_sessions"].Keys);
         Assert.Equal("Ctrl+,", itemsByConfigKey["previous_agent"].Keys);
         Assert.Equal("Ctrl+.", itemsByConfigKey["next_agent"].Keys);
+        Assert.Equal("Ctrl+Right", itemsByConfigKey["expand_subagents"].Keys);
+        Assert.Equal("Ctrl+Left", itemsByConfigKey["collapse_subagents"].Keys);
         Assert.Equal("Shift+Tab", itemsByConfigKey["cycle_permission_mode"].Keys);
         Assert.Equal("Ctrl+`", itemsByConfigKey["toggle_terminal"].Keys);
         Assert.Equal("Esc", itemsByConfigKey["interrupt_or_cancel"].Keys);
         Assert.Equal("/", itemsByConfigKey["focus_input"].Keys);
+        Assert.Equal("Enter", itemsByConfigKey["send_message"].Keys);
+        Assert.Equal("Shift+Enter", itemsByConfigKey["insert_newline"].Keys);
+        Assert.Equal("Ctrl+Enter", itemsByConfigKey["send_message_now"].Keys);
+        Assert.Equal("r", itemsByConfigKey["refresh_modal"].Keys);
         Assert.Equal("unassigned", itemsByConfigKey["jump_next_needs_you"].DisplayKeys);
         Assert.False(itemsByConfigKey["jump_next_needs_you"].HasKeys);
         Assert.Equal("unassigned", itemsByConfigKey["open_settings"].DisplayKeys);
         Assert.Contains("switch_model", itemsByConfigKey.Keys);
         Assert.Contains("toggle_sidebar", itemsByConfigKey.Keys);
         Assert.Contains("open_shortcuts", itemsByConfigKey.Keys);
+        Assert.Contains("new_group", itemsByConfigKey.Keys);
+        Assert.Contains("shutdown_host_and_quit", itemsByConfigKey.Keys);
+        Assert.Contains("toggle_notes", itemsByConfigKey.Keys);
+        Assert.Contains("open_prompt_inspector", itemsByConfigKey.Keys);
+        Assert.Contains("open_raw_json", itemsByConfigKey.Keys);
+        Assert.Contains("toggle_remote_control", itemsByConfigKey.Keys);
+        Assert.Contains("compact_conversation", itemsByConfigKey.Keys);
+        Assert.Contains("fork_agent", itemsByConfigKey.Keys);
     }
 
     [Fact]
@@ -232,6 +248,17 @@ public sealed class ShortcutsCatalogTests
             reloaded.ResetAllShortcuts();
             Assert.Equal("Ctrl+,", reloaded.Keybinds.GetDisplayShortcut(AppAction.PreviousAgent));
             Assert.False(reloaded.HasAnyCustomShortcuts);
+
+            reloaded.OpenShortcutsModal();
+            var sendMsgItem = reloaded.ShortcutGroups.SelectMany(g => g.Items).Single(i => i.ConfigKey == "send_message");
+            reloaded.BeginShortcutCapture(sendMsgItem);
+            Assert.True(reloaded.AssignCapturedShortcut(Key.Return, KeyModifiers.Control));
+            Assert.Equal("Ctrl+Enter", reloaded.Keybinds.GetDisplayShortcut(AppAction.SendMessage));
+            Assert.Equal(string.Empty, reloaded.Keybinds.GetDisplayShortcut(AppAction.SendMessageNow));
+            Assert.Equal("Ctrl+K", reloaded.Keybinds.GetDisplayShortcut(AppAction.CommandPalette));
+
+            reloaded.ResetAllShortcuts();
+            Assert.Equal("enter to queue \u00b7 ctrl+enter to send now", reloaded.ComposerQueueHint);
             await reloaded.ShutdownAllAsync();
             await vm.ShutdownAllAsync();
         }
