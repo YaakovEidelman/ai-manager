@@ -314,7 +314,48 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _editAgentIsRunning;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsShortcutsModalOpen))]
     private bool _isSettingsOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsGeneralSection))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsAppearanceSection))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsEnvironmentSection))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsShortcutsSection))]
+    [NotifyPropertyChangedFor(nameof(IsShortcutsModalOpen))]
+    [NotifyPropertyChangedFor(nameof(SettingsSectionTitle))]
+    [NotifyPropertyChangedFor(nameof(SettingsSectionSubtitle))]
+    private string _activeSettingsSection = "general";
+
+    public bool IsSettingsGeneralSection => ActiveSettingsSection == "general";
+    public bool IsSettingsAppearanceSection => ActiveSettingsSection == "appearance";
+    public bool IsSettingsEnvironmentSection => ActiveSettingsSection == "environment";
+    public bool IsSettingsShortcutsSection => ActiveSettingsSection == "shortcuts";
+    public bool IsShortcutsModalOpen => IsSettingsOpen && IsSettingsShortcutsSection;
+
+    partial void OnIsSettingsOpenChanged(bool value)
+    {
+        if (!value)
+        {
+            CancelShortcutCapture();
+        }
+    }
+
+    public string SettingsSectionTitle => ActiveSettingsSection switch
+    {
+        "appearance" => "Appearance",
+        "environment" => "Environment & Host",
+        "shortcuts" => "Keyboard Shortcuts",
+        _ => "General"
+    };
+
+    public string SettingsSectionSubtitle => ActiveSettingsSection switch
+    {
+        "appearance" => "Display scaling and window legibility across monitors",
+        "environment" => "Default variables, AWS Bedrock credentials, and background server",
+        "shortcuts" => "Click any shortcut to reassign, backspace to clear, or esc to cancel",
+        _ => "Default session permissions, browser tools, and remote control"
+    };
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDefaultModeClaude))]
@@ -400,6 +441,65 @@ public sealed partial class MainViewModel : ObservableObject
     public string PromptModalTitle => PromptModalAgent is not null
         ? $"agent prompt & memory · {PromptModalAgent.HeaderName}"
         : "agent prompt & memory";
+
+    [ObservableProperty]
+    private bool _isArtifactsModalOpen;
+
+    [ObservableProperty]
+    private string _artifactsModalTitle = "artifacts";
+
+    [ObservableProperty]
+    private string _artifactsModalSummary = string.Empty;
+
+    [ObservableProperty]
+    private string _artifactsSearchText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterAll))]
+    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterDocs))]
+    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterImages))]
+    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterCode))]
+    private string _artifactsCategoryFilter = "all";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ArtifactRawToggleLabel))]
+    private bool _showArtifactRawSource;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanToggleSelectedArtifactRaw))]
+    private SessionArtifactItem? _selectedArtifact;
+
+    private AgentViewModel? _artifactsModalAgent;
+    private bool _suppressArtifactsFilterRefresh;
+
+    public ObservableCollection<SessionArtifactItem> Artifacts { get; } = [];
+    public ObservableCollection<SessionArtifactItem> FilteredArtifacts { get; } = [];
+    public bool IsArtifactsFilterAll => ArtifactsCategoryFilter == "all";
+    public bool IsArtifactsFilterDocs => ArtifactsCategoryFilter == "docs";
+    public bool IsArtifactsFilterImages => ArtifactsCategoryFilter == "images";
+    public bool IsArtifactsFilterCode => ArtifactsCategoryFilter == "code";
+    public bool HasFilteredArtifacts => FilteredArtifacts.Count > 0;
+    public string ArtifactEmptyStateText => Artifacts.Count == 0
+        ? "No artifacts in this session yet"
+        : "No artifacts match your filter";
+    public string ArtifactRawToggleLabel => ShowArtifactRawSource ? "Rendered" : "Raw";
+    public bool CanToggleSelectedArtifactRaw => SelectedArtifact is { CanToggleRawView: true };
+
+    partial void OnArtifactsSearchTextChanged(string value)
+    {
+        if (!_suppressArtifactsFilterRefresh)
+        {
+            ApplyArtifactsFilter();
+        }
+    }
+
+    partial void OnArtifactsCategoryFilterChanged(string value)
+    {
+        if (!_suppressArtifactsFilterRefresh)
+        {
+            ApplyArtifactsFilter();
+        }
+    }
 
     [ObservableProperty]
     private bool _isRawJsonModalOpen;
@@ -504,9 +604,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isSidebarOpen = true;
-
-    [ObservableProperty]
-    private bool _isShortcutsModalOpen;
 
     [ObservableProperty]
     private string _shortcutsSearchText = string.Empty;
@@ -946,8 +1043,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
-        IsShortcutsModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
@@ -1028,8 +1125,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsEditAgentOpen = false;
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
-        IsShortcutsModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
@@ -1126,6 +1223,194 @@ public sealed partial class MainViewModel : ObservableObject
         IsPromptModalOpen = false;
     }
 
+    public void OpenArtifactsModal(AgentViewModel? agent = null)
+    {
+        var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        IsPromptModalOpen = false;
+        IsRawJsonModalOpen = false;
+        ClosePermissionsModal();
+        DetachRawJsonSource();
+        IsDeleteAgentConfirmOpen = false;
+        IsGroupModalOpen = false;
+        IsSessionsManagerOpen = false;
+
+        _artifactsModalAgent = target;
+        ArtifactsModalTitle = $"artifacts · {target.HeaderName}";
+        ShowArtifactRawSource = false;
+        _suppressArtifactsFilterRefresh = true;
+        try
+        {
+            ArtifactsSearchText = string.Empty;
+            ArtifactsCategoryFilter = "all";
+        }
+        finally
+        {
+            _suppressArtifactsFilterRefresh = false;
+        }
+
+        RefreshArtifacts();
+        IsArtifactsModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void RefreshArtifacts()
+    {
+        var target = _artifactsModalAgent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        var prevId = SelectedArtifact?.Id;
+        var collected = SessionArtifactsService.CollectArtifacts(target);
+        Artifacts.Clear();
+        foreach (var item in collected)
+        {
+            Artifacts.Add(item);
+        }
+
+        var planCount = Artifacts.Count(a => a.Kind == ArtifactKind.Plan);
+        var docCount = Artifacts.Count(a => a.Kind == ArtifactKind.Markdown);
+        var imageCount = Artifacts.Count(a => a.Kind == ArtifactKind.Image);
+        var otherCount = Artifacts.Count - planCount - docCount - imageCount;
+        var parts = new List<string>
+        {
+            Artifacts.Count == 1 ? "1 artifact" : $"{Artifacts.Count} artifacts"
+        };
+        if (planCount > 0)
+        {
+            parts.Add(planCount == 1 ? "1 plan" : $"{planCount} plans");
+        }
+        if (docCount > 0)
+        {
+            parts.Add(docCount == 1 ? "1 doc" : $"{docCount} docs");
+        }
+        if (imageCount > 0)
+        {
+            parts.Add(imageCount == 1 ? "1 image" : $"{imageCount} images");
+        }
+        if (otherCount > 0)
+        {
+            parts.Add(otherCount == 1 ? "1 file" : $"{otherCount} files");
+        }
+
+        ArtifactsModalSummary = string.Join(" · ", parts);
+        ApplyArtifactsFilter(prevId);
+    }
+
+    public void ApplyArtifactsFilter(string? preferredId = null)
+    {
+        var targetId = preferredId ?? SelectedArtifact?.Id;
+        var filter = ArtifactsCategoryFilter;
+        var query = ArtifactsSearchText.Trim();
+
+        FilteredArtifacts.Clear();
+        foreach (var item in Artifacts)
+        {
+            if (filter != "all" && !string.Equals(item.FilterGroup, filter, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(query) &&
+                !item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !item.DisplayPath.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !item.CategoryLabel.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !item.SourceLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            FilteredArtifacts.Add(item);
+        }
+
+        OnPropertyChanged(nameof(HasFilteredArtifacts));
+        OnPropertyChanged(nameof(ArtifactEmptyStateText));
+
+        SessionArtifactItem? match = null;
+        if (!string.IsNullOrEmpty(targetId))
+        {
+            match = FilteredArtifacts.FirstOrDefault(a => string.Equals(a.Id, targetId, StringComparison.Ordinal));
+        }
+
+        var nextSelection = match ?? FilteredArtifacts.FirstOrDefault();
+        if (nextSelection is not null)
+        {
+            SelectArtifact(nextSelection);
+        }
+        else
+        {
+            foreach (var item in Artifacts)
+            {
+                item.IsSelected = false;
+            }
+
+            SelectedArtifact = null;
+        }
+    }
+
+    public void SelectArtifact(SessionArtifactItem item)
+    {
+        foreach (var existing in Artifacts)
+        {
+            existing.IsSelected = ReferenceEquals(existing, item);
+        }
+
+        SelectedArtifact = item;
+        if (!item.CanToggleRawView && ShowArtifactRawSource)
+        {
+            ShowArtifactRawSource = false;
+        }
+    }
+
+    public void SelectAdjacentArtifact(int delta)
+    {
+        if (FilteredArtifacts.Count <= 1)
+        {
+            return;
+        }
+
+        var currentIdx = SelectedArtifact is not null ? FilteredArtifacts.IndexOf(SelectedArtifact) : 0;
+        if (currentIdx < 0)
+        {
+            currentIdx = 0;
+        }
+
+        var nextIdx = (currentIdx + delta + FilteredArtifacts.Count) % FilteredArtifacts.Count;
+        SelectArtifact(FilteredArtifacts[nextIdx]);
+    }
+
+    [RelayCommand]
+    public void SetArtifactsCategoryFilter(string? filter)
+    {
+        ArtifactsCategoryFilter = string.IsNullOrWhiteSpace(filter) ? "all" : filter;
+    }
+
+    [RelayCommand]
+    public void ToggleArtifactRawSource()
+    {
+        if (SelectedArtifact is { CanToggleRawView: true })
+        {
+            ShowArtifactRawSource = !ShowArtifactRawSource;
+        }
+    }
+
+    [RelayCommand]
+    public void CloseArtifactsModal()
+    {
+        IsArtifactsModalOpen = false;
+    }
+
     public void OpenRawJsonInspector(RawJsonEntry? initialEntry = null)
     {
         var sub = IsViewingSubagent ? SelectedSubagent : null;
@@ -1141,7 +1426,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
-        IsShortcutsModalOpen = false;
+        IsArtifactsModalOpen = false;
         ClosePermissionsModal();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -1177,37 +1462,19 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void OpenShortcutsModal()
     {
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsGroupModalOpen = false;
-        IsSessionsManagerOpen = false;
-        CancelShortcutCapture();
         ShortcutsStatusMessage = string.Empty;
         if (!string.IsNullOrEmpty(ShortcutsSearchText))
         {
             ShortcutsSearchText = string.Empty;
         }
-        else
-        {
-            RefreshShortcutsCatalog();
-        }
 
-        IsShortcutsModalOpen = true;
+        OpenSettingsAt("shortcuts");
     }
 
     [RelayCommand]
     public void CloseShortcutsModal()
     {
-        CancelShortcutCapture();
-        IsShortcutsModalOpen = false;
+        CloseSettings();
     }
 
     public void OpenPermissionsDashboard(AgentViewModel? agent = null)
@@ -1219,9 +1486,9 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         DetachRawJsonSource();
-        IsShortcutsModalOpen = false;
         CancelShortcutCapture();
         IsDeleteAgentConfirmOpen = false;
         IsGroupModalOpen = false;
@@ -2329,6 +2596,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
@@ -2535,6 +2803,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
@@ -2599,21 +2868,23 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void OpenSettings()
+    public void OpenSettings() => OpenSettingsAt("general");
+
+    public void OpenSettingsAt(string section)
     {
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
         IsDeleteAgentConfirmOpen = false;
         IsSessionsManagerOpen = false;
         IsGroupModalOpen = false;
-        IsShortcutsModalOpen = false;
-        ClosePermissionsModal();
+        CancelShortcutCapture();
         SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
         SettingsBedrockEnvText = EnvVarParser.Format(_config.BedrockEnvironment);
@@ -2625,12 +2896,45 @@ public sealed partial class MainViewModel : ObservableObject
             _ => string.Empty
         };
         SettingsUiScale = FormatScaleSetting(ConfiguredUiScale);
+        var normalizedSection = section?.Trim().ToLowerInvariant() switch
+        {
+            "appearance" => "appearance",
+            "environment" => "environment",
+            "shortcuts" => "shortcuts",
+            _ => "general"
+        };
+        ActiveSettingsSection = normalizedSection;
+        if (normalizedSection == "shortcuts")
+        {
+            RefreshShortcutsCatalog();
+        }
+
         IsSettingsOpen = true;
+    }
+
+    [RelayCommand]
+    public void SelectSettingsSection(string section)
+    {
+        CancelShortcutCapture();
+        var normalized = section?.Trim().ToLowerInvariant() switch
+        {
+            "appearance" => "appearance",
+            "environment" => "environment",
+            "shortcuts" => "shortcuts",
+            _ => "general"
+        };
+        ActiveSettingsSection = normalized;
+        if (normalized == "shortcuts")
+        {
+            ShortcutsStatusMessage = string.Empty;
+            RefreshShortcutsCatalog();
+        }
     }
 
     [RelayCommand]
     public void CloseSettings()
     {
+        CancelShortcutCapture();
         IsSettingsOpen = false;
     }
 
@@ -2701,6 +3005,7 @@ public sealed partial class MainViewModel : ObservableObject
         _store.SaveConfig(_config);
         RefreshAllAgentsStartupInfo();
         RebuildSlashCommands();
+        CancelShortcutCapture();
         IsSettingsOpen = false;
     }
 
@@ -2740,6 +3045,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
@@ -2862,6 +3168,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
@@ -3255,6 +3562,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
@@ -3531,6 +3839,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSettingsOpen = false;
         IsShellsModalOpen = false;
         IsPromptModalOpen = false;
+        IsArtifactsModalOpen = false;
         IsRawJsonModalOpen = false;
         ClosePermissionsModal();
         DetachRawJsonSource();
@@ -3631,6 +3940,15 @@ public sealed partial class MainViewModel : ObservableObject
             PromptModalAgent = null;
             SelectedPromptSource = null;
             PromptSources.Clear();
+        }
+
+        if (ReferenceEquals(_artifactsModalAgent, agent))
+        {
+            IsArtifactsModalOpen = false;
+            _artifactsModalAgent = null;
+            SelectedArtifact = null;
+            Artifacts.Clear();
+            FilteredArtifacts.Clear();
         }
 
         if (ReferenceEquals(_rawJsonSourceAgent, agent) ||
@@ -4733,6 +5051,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Keyboard Shortcuts", Keybinds.GetDisplayShortcut(AppAction.OpenShortcuts), "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
             new("Permissions Dashboard", Keybinds.GetDisplayShortcut(AppAction.OpenPermissions), "permissions allow deny conflict blocked rules settings", () => OpenPermissionsDashboard()),
             new("Inspect Agent Prompt & Memory", Keybinds.GetDisplayShortcut(AppAction.OpenPromptInspector), "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
+            new("View Session Artifacts", Keybinds.GetDisplayShortcut(AppAction.OpenArtifacts), "artifacts files plans images markdown preview viewer", () => OpenArtifactsModal()),
             new("Inspect Raw JSON Responses", Keybinds.GetDisplayShortcut(AppAction.OpenRawJson), "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", Keybinds.GetDisplayShortcut(AppAction.CompactConversation), "compact context tokens free", () => _ = CompactSelectedAsync()),

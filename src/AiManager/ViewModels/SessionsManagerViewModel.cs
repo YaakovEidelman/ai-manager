@@ -68,8 +68,8 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
     public bool HasCheckedSessions => CheckedCount > 0;
     public bool AreAllFilteredChecked => FilteredSessions.Count > 0 && CheckedCount == FilteredSessions.Count;
     public string CheckedSummary => CheckedCount == 1 ? "1 selected" : $"{CheckedCount} selected";
-    public string SelectAllLabel => AreAllFilteredChecked ? "[ctrl+a] none" : "[ctrl+a] all";
-    public string DeleteActionLabel => CheckedCount > 0 ? $"[del] delete ({CheckedCount})" : "[del] delete";
+    public string SelectAllLabel => AreAllFilteredChecked ? "Deselect all" : "Select all";
+    public string DeleteActionLabel => CheckedCount > 0 ? $"Delete ({CheckedCount})" : "Delete";
 
     public string ArchiveActionLabel
     {
@@ -78,10 +78,10 @@ public sealed partial class SessionsManagerViewModel : ObservableObject
             if (CheckedCount > 0)
             {
                 var allArchived = FilteredSessions.Where(s => s.IsChecked).All(s => s.IsArchived);
-                return allArchived ? $"[a] unarchive ({CheckedCount})" : $"[a] archive ({CheckedCount})";
+                return allArchived ? $"Unarchive ({CheckedCount})" : $"Archive ({CheckedCount})";
             }
 
-            return SelectedSession?.IsArchived == true ? "[a] unarchive" : "[a] archive";
+            return SelectedSession?.IsArchived == true ? "Unarchive" : "Archive";
         }
     }
 

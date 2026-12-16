@@ -43,6 +43,7 @@ public static class ShortcutsCatalogService
                     FromAction(registry, "Chat & Tools", AppAction.NextUserMessage, "Next Sent Message / Bottom", "Jump down to the next message you sent, or to the bottom of the last response."),
                     FromAction(registry, "Chat & Tools", AppAction.ToggleNotes, "Toggle Session Notes", "Show or hide the notes drawer for the active agent."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenPromptInspector, "Prompt & Memory Inspector", "Inspect the system prompt and memory hierarchy for the active agent."),
+                    FromAction(registry, "Chat & Tools", AppAction.OpenArtifacts, "Session Artifacts", "Open or close the artifacts viewer for the active session."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenRawJson, "Raw JSON Inspector", "Open or close the raw JSON stream inspector."),
                     FromAction(registry, "Chat & Tools", AppAction.ToggleRemoteControl, "Toggle Remote Control", "Connect or manage Claude Remote Control for the selected session."),
                     FromAction(registry, "Chat & Tools", AppAction.CompactConversation, "Compact Conversation Context", "Compact conversation history to free up context tokens."),
@@ -74,7 +75,7 @@ public static class ShortcutsCatalogService
                     FromAction(registry, "Prompts & Modals", AppAction.DenyPermission, "Deny Permission", "Reject the pending tool permission request."),
                     BuiltIn("Prompts & Modals", "Select Question Option", "Press a number key to choose an option in an interactive question prompt.", "1-9"),
                     BuiltIn("Prompts & Modals", "Switch Shell or Monitor Tab", "Move between background shell tasks or multi-step question pages.", "Left / Right"),
-                    FromAction(registry, "Prompts & Modals", AppAction.RefreshModal, "Refresh Modal View", "Reload output in the shells modal, permissions dashboard, or prompt inspector."),
+                    FromAction(registry, "Prompts & Modals", AppAction.RefreshModal, "Refresh Modal View", "Reload output in the shells modal, permissions dashboard, prompt inspector, or artifacts viewer."),
                     BuiltIn("Prompts & Modals", "Move Through Inspector Lists", "Navigate entries in command palette, sessions, raw JSON, or prompt inspector.", "Up / Down")
                 ])
         };

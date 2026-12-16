@@ -71,6 +71,7 @@ public sealed class ShortcutsCatalogTests
         Assert.Contains("shutdown_host_and_quit", itemsByConfigKey.Keys);
         Assert.Contains("toggle_notes", itemsByConfigKey.Keys);
         Assert.Contains("open_prompt_inspector", itemsByConfigKey.Keys);
+        Assert.Contains("open_artifacts", itemsByConfigKey.Keys);
         Assert.Contains("open_raw_json", itemsByConfigKey.Keys);
         Assert.Contains("toggle_remote_control", itemsByConfigKey.Keys);
         Assert.Contains("compact_conversation", itemsByConfigKey.Keys);
@@ -165,8 +166,26 @@ public sealed class ShortcutsCatalogTests
 
             var vm = new MainViewModel(store, catalog);
             Assert.False(vm.IsShortcutsModalOpen);
+            Assert.False(vm.IsSettingsOpen);
+
+            vm.OpenSettings();
+            Assert.True(vm.IsSettingsOpen);
+            Assert.True(vm.IsSettingsGeneralSection);
+            Assert.False(vm.IsShortcutsModalOpen);
+
+            vm.SelectSettingsSection("appearance");
+            Assert.True(vm.IsSettingsAppearanceSection);
+            vm.SelectSettingsSection("environment");
+            Assert.True(vm.IsSettingsEnvironmentSection);
+            vm.SelectSettingsSection("shortcuts");
+            Assert.True(vm.IsSettingsShortcutsSection);
+            Assert.True(vm.IsShortcutsModalOpen);
+            Assert.Equal(4, vm.ShortcutGroups.Count);
+            vm.CloseSettings();
+            Assert.False(vm.IsSettingsOpen);
 
             vm.OpenShortcutsModal();
+            Assert.True(vm.IsSettingsOpen);
             Assert.True(vm.IsShortcutsModalOpen);
             Assert.Equal(4, vm.ShortcutGroups.Count);
             Assert.Equal(string.Empty, vm.ShortcutsSearchText);
@@ -178,6 +197,7 @@ public sealed class ShortcutsCatalogTests
 
             vm.CloseShortcutsModal();
             Assert.False(vm.IsShortcutsModalOpen);
+            Assert.False(vm.IsSettingsOpen);
             await vm.ShutdownAllAsync();
         }
         finally

@@ -1157,6 +1157,10 @@ public static class ClaudeProtocol
     {
         var category = ClassifyTool(toolName);
         var target = ExtractToolTarget(toolName, category, input);
+        var rawFilePath = input.ValueKind == JsonValueKind.Object
+            ? (GetString(input, "file_path") ?? GetString(input, "notebook_path"))
+            : null;
+        string? writtenContent = null;
         string? subagentPrompt = null;
         string? subagentType = null;
         var added = 0;
@@ -1174,6 +1178,13 @@ public static class ClaudeProtocol
             {
                 var content = GetString(input, "content") ?? string.Empty;
                 added = CountLines(content);
+                if (!string.IsNullOrEmpty(content))
+                {
+                    const int maxCapturedChars = 256 * 1024;
+                    writtenContent = content.Length > maxCapturedChars
+                        ? content[..maxCapturedChars]
+                        : content;
+                }
             }
             else
             {
@@ -1190,6 +1201,8 @@ public static class ClaudeProtocol
             ToolName = toolName,
             Category = category,
             Target = target,
+            FilePath = rawFilePath,
+            WrittenContent = writtenContent,
             SubagentPrompt = subagentPrompt,
             SubagentType = subagentType,
             AddedLines = added,

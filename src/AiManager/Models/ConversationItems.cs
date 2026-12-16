@@ -184,6 +184,8 @@ public sealed partial class ToolCallEntry : ObservableObject
     public required string ToolName { get; init; }
     public ToolCategory Category { get; init; }
     public string Target { get; init; } = string.Empty;
+    public string? FilePath { get; init; }
+    public string? WrittenContent { get; init; }
     public string? SubagentPrompt { get; init; }
     public string? SubagentType { get; init; }
     public int AddedLines { get; init; }

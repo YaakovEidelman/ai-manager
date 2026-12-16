@@ -471,7 +471,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (vm.IsShortcutsModalOpen && vm.IsCapturingShortcut)
+        if (vm.IsSettingsOpen && vm.IsCapturingShortcut)
         {
             if (vm.AssignCapturedShortcut(e.Key, e.KeyModifiers))
             {
@@ -486,8 +486,8 @@ public sealed partial class MainWindow : Window
         var isTextBoxFocusedBefore = focusedBefore is TextBox;
         var hasOpenModal = vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
             vm.IsDeleteAgentConfirmOpen || vm.IsGroupModalOpen || vm.IsShellsModalOpen ||
-            vm.IsPromptModalOpen || vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen ||
-            vm.IsPermissionsModalOpen || vm.IsSessionsManagerOpen;
+            vm.IsPromptModalOpen || vm.IsArtifactsModalOpen || vm.IsRawJsonModalOpen ||
+            vm.IsShortcutsModalOpen || vm.IsPermissionsModalOpen || vm.IsSessionsManagerOpen;
 
         if (focusedBefore is TextBox { Classes: var queuedClasses, DataContext: AiManager.Models.QueuedMessageItem editingQueued } queuedTb &&
             queuedClasses.Contains("queued-edit-input"))
@@ -786,6 +786,31 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.IsArtifactsModalOpen)
+        {
+            if (!ArtifactsSearchInput.IsFocused)
+            {
+                if (e.Key == Key.Up)
+                {
+                    vm.SelectAdjacentArtifact(-1);
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Down)
+                {
+                    vm.SelectAdjacentArtifact(1);
+                    e.Handled = true;
+                }
+                else if (vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Modal, out var artifactModalAction) &&
+                         artifactModalAction == AppAction.RefreshModal)
+                {
+                    vm.RefreshArtifacts();
+                    e.Handled = true;
+                }
+            }
+
+            return;
+        }
+
         if (vm.IsPromptModalOpen)
         {
             if (e.Key == Key.Up)
@@ -1036,6 +1061,12 @@ public sealed partial class MainWindow : Window
             return true;
         }
 
+        if (vm.IsArtifactsModalOpen)
+        {
+            vm.CloseArtifactsModal();
+            return true;
+        }
+
         if (vm.IsRawJsonModalOpen)
         {
             vm.CloseRawJsonModal();
@@ -1273,15 +1304,14 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     vm.OpenSettings();
-                    Dispatcher.UIThread.Post(() => SettingsGlobalEnvInput.Focus(), DispatcherPriority.Background);
                 }
                 return true;
 
             case AppAction.CyclePermissionMode:
                 if (vm.IsPaletteOpen || vm.IsNewAgentOpen || vm.IsEditAgentOpen || vm.IsSettingsOpen ||
                     vm.IsDeleteAgentConfirmOpen || vm.IsShellsModalOpen || vm.IsPromptModalOpen ||
-                    vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen || vm.IsPermissionsModalOpen ||
-                    vm.IsSessionsManagerOpen)
+                    vm.IsArtifactsModalOpen || vm.IsRawJsonModalOpen || vm.IsShortcutsModalOpen ||
+                    vm.IsPermissionsModalOpen || vm.IsSessionsManagerOpen)
                 {
                     return false;
                 }
@@ -1420,6 +1450,17 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     vm.OpenPromptInspector();
+                }
+                return true;
+
+            case AppAction.OpenArtifacts:
+                if (vm.IsArtifactsModalOpen)
+                {
+                    vm.CloseArtifactsModal();
+                }
+                else
+                {
+                    vm.OpenArtifactsModal();
                 }
                 return true;
 
@@ -2007,6 +2048,94 @@ public sealed partial class MainWindow : Window
     private void OpenPromptInspector_Click(object? sender, RoutedEventArgs e)
     {
         ViewModel?.OpenPromptInspector();
+    }
+
+    private void OpenArtifacts_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.OpenArtifactsModal();
+    }
+
+    private void ArtifactRow_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AiManager.Models.SessionArtifactItem item } && ViewModel is not null)
+        {
+            ViewModel.SelectArtifact(item);
+        }
+    }
+
+    private void OpenArtifactExternal_Click(object? sender, RoutedEventArgs e)
+    {
+        var item = ViewModel?.SelectedArtifact;
+        if (item is null)
+        {
+            return;
+        }
+
+        var target = item.HasFilePath && item.ExistsOnDisk ? item.FilePath : item.Url;
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return;
+        }
+
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = target,
+                    UseShellExecute = true
+                });
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                System.Diagnostics.Process.Start("open", target);
+            }
+            else
+            {
+                System.Diagnostics.Process.Start("xdg-open", target);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void RevealArtifactInFolder_Click(object? sender, RoutedEventArgs e)
+    {
+        var path = ViewModel?.SelectedArtifact?.FilePath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{path}\"",
+                    UseShellExecute = true
+                });
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                System.Diagnostics.Process.Start("open", new[] { "-R", path });
+            }
+            else
+            {
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    System.Diagnostics.Process.Start("xdg-open", dir);
+                }
+            }
+        }
+        catch
+        {
+        }
     }
 
     private void PromptSourceRow_Click(object? sender, RoutedEventArgs e)
@@ -3550,6 +3679,7 @@ public sealed partial class MainWindow : Window
         ViewModel.ClosePalette();
         ViewModel.CloseShellsModal();
         ViewModel.ClosePromptModal();
+        ViewModel.CloseArtifactsModal();
         ViewModel.CloseRawJsonModal();
         ViewModel.CloseShortcutsModal();
         ViewModel.ClosePermissionsModal();
@@ -3563,15 +3693,6 @@ public sealed partial class MainWindow : Window
         {
             _ = ViewModel.OpenSessionsManagerAsync();
             Dispatcher.UIThread.Post(() => SessionsSearchInput.Focus(), DispatcherPriority.Background);
-        }
-    }
-
-    private void SidebarShortcuts_Click(object? sender, RoutedEventArgs e)
-    {
-        if (ViewModel is not null)
-        {
-            ViewModel.OpenShortcutsModal();
-            Dispatcher.UIThread.Post(() => ShortcutsSearchInput.Focus(), DispatcherPriority.Background);
         }
     }
 
@@ -3665,11 +3786,7 @@ public sealed partial class MainWindow : Window
 
     private void SidebarSettings_Click(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel is not null)
-        {
-            ViewModel.OpenSettings();
-            Dispatcher.UIThread.Post(() => SettingsGlobalEnvInput.Focus(), DispatcherPriority.Background);
-        }
+        ViewModel?.OpenSettings();
     }
 
     private void RefreshSessions_Click(object? sender, RoutedEventArgs e)

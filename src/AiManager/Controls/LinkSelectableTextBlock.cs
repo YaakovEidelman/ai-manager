@@ -16,6 +16,7 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     private static readonly Cursor IBeamCursor = new(StandardCursorType.Ibeam);
+    private static readonly FontFamily MonoFont = new("avares://ai-manager/Assets/Fonts#JetBrains Mono");
 
     private readonly List<(int Start, int Length, string Target)> _links = [];
     private string? _pressedLinkTarget;
@@ -70,6 +71,7 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
             {
                 InlineSegmentKind.Code => new Run(segment.Text)
                 {
+                    FontFamily = MonoFont,
                     Foreground = codeFgBrush,
                     Background = codeBgBrush
                 },
