@@ -1305,7 +1305,7 @@
                         <MenuItem Header="{Binding TerminalButtonLabel}" Click="ToggleTerminal_Click" />
                         <MenuItem Header="{Binding NotesButtonLabel}" Click="ToggleNotes_Click" />
                         <MenuItem Header="prompt &amp; memory" Click="OpenPromptInspector_Click" />
-                        <MenuItem Header="artifacts" Click="OpenArtifacts_Click" />
+                        <MenuItem Header="artifacts (browser) &#8599;" Click="OpenArtifacts_Click" />
                         <MenuItem Header="{Binding RawJsonButtonLabel}" Click="OpenRawJson_Click" />
                         <MenuItem Header="{Binding PermissionsButtonLabel}" Click="OpenPermissions_Click" />
                         <Separator IsVisible="{Binding !IsBedrock}" />

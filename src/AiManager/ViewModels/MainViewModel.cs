@@ -5245,7 +5245,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Keyboard Shortcuts", Keybinds.GetDisplayShortcut(AppAction.OpenShortcuts), "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
             new("Permissions Dashboard", Keybinds.GetDisplayShortcut(AppAction.OpenPermissions), "permissions allow deny conflict blocked rules settings", () => OpenPermissionsDashboard()),
             new("Inspect Agent Prompt & Memory", Keybinds.GetDisplayShortcut(AppAction.OpenPromptInspector), "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
-            new("Artifacts", Keybinds.GetDisplayShortcut(AppAction.OpenArtifacts), "artifacts claude.ai browser", OpenArtifactsInBrowser),
+            new("Open Artifacts in Browser \u2197", Keybinds.GetDisplayShortcut(AppAction.OpenArtifacts), "artifacts claude.ai browser", OpenArtifactsInBrowser),
             new("Inspect Raw JSON Responses", Keybinds.GetDisplayShortcut(AppAction.OpenRawJson), "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", Keybinds.GetDisplayShortcut(AppAction.CompactConversation), "compact context tokens free", () => _ = CompactSelectedAsync()),
