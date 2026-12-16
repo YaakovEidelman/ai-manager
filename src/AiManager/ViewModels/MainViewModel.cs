@@ -442,90 +442,8 @@ public sealed partial class MainViewModel : ObservableObject
         ? $"agent prompt & memory · {PromptModalAgent.HeaderName}"
         : "agent prompt & memory";
 
-    [ObservableProperty]
-    private bool _isArtifactsModalOpen;
-
-    [ObservableProperty]
-    private string _artifactsModalTitle = "artifacts";
-
-    [ObservableProperty]
-    private string _artifactsModalSummary = string.Empty;
-
-    [ObservableProperty]
-    private string _artifactsSearchText = string.Empty;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterAll))]
-    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterDocs))]
-    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterWeb))]
-    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterImages))]
-    [NotifyPropertyChangedFor(nameof(IsArtifactsFilterCode))]
-    private string _artifactsCategoryFilter = "all";
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ArtifactRawToggleLabel))]
-    [NotifyPropertyChangedFor(nameof(IsSessionWebArtifactVisible))]
-    private bool _showArtifactRawSource;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanToggleSelectedArtifactRaw))]
-    [NotifyPropertyChangedFor(nameof(IsSessionWebArtifactVisible))]
-    private SessionArtifactItem? _selectedArtifact;
-
-    private AgentViewModel? _artifactsModalAgent;
-    private bool _suppressArtifactsFilterRefresh;
-
-    public ObservableCollection<SessionArtifactItem> Artifacts { get; } = [];
-    public ObservableCollection<SessionArtifactItem> FilteredArtifacts { get; } = [];
     public const string DefaultClaudeArtifactsUrl = "https://claude.ai/artifacts";
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsArtifactsTabSession))]
-    [NotifyPropertyChangedFor(nameof(IsArtifactsTabTeam))]
-    [NotifyPropertyChangedFor(nameof(IsSessionWebArtifactVisible))]
-    [NotifyPropertyChangedFor(nameof(IsTeamWebViewVisible))]
-    private string _artifactsActiveTab = "session";
-
-    [ObservableProperty]
-    private string _teamArtifactsUrlText = DefaultClaudeArtifactsUrl;
-
-    [ObservableProperty]
-    private bool _teamWebCanGoBack;
-
-    [ObservableProperty]
-    private bool _teamWebCanGoForward;
-
-    public bool IsArtifactsFilterAll => ArtifactsCategoryFilter == "all";
-    public bool IsArtifactsFilterDocs => ArtifactsCategoryFilter == "docs";
-    public bool IsArtifactsFilterWeb => ArtifactsCategoryFilter == "web";
-    public bool IsArtifactsFilterImages => ArtifactsCategoryFilter == "images";
-    public bool IsArtifactsFilterCode => ArtifactsCategoryFilter == "code";
-    public bool IsArtifactsTabSession => ArtifactsActiveTab == "session";
-    public bool IsArtifactsTabTeam => ArtifactsActiveTab == "team";
-    public bool HasFilteredArtifacts => FilteredArtifacts.Count > 0;
-    public string ArtifactEmptyStateText => Artifacts.Count == 0
-        ? "No artifacts in this session yet"
-        : "No artifacts match your filter";
-    public string ArtifactRawToggleLabel => ShowArtifactRawSource ? "Rendered" : "Raw";
-    public bool CanToggleSelectedArtifactRaw => SelectedArtifact is { CanToggleRawView: true };
-    public bool IsSessionWebArtifactVisible => IsArtifactsWebViewAllowed && IsArtifactsTabSession && SelectedArtifact is { IsWebRenderable: true } && !ShowArtifactRawSource;
-    public bool IsTeamWebViewVisible => IsArtifactsWebViewAllowed && IsArtifactsTabTeam;
-
-    partial void OnArtifactsSearchTextChanged(string value)
-    {
-        if (!_suppressArtifactsFilterRefresh)
-        {
-            ApplyArtifactsFilter();
-        }
-    }
-
-    partial void OnArtifactsCategoryFilterChanged(string value)
-    {
-        if (!_suppressArtifactsFilterRefresh)
-        {
-            ApplyArtifactsFilter();
-        }
-    }
+    public Func<string, bool> ExternalUrlLauncher { get; set; } = url => LinkLauncher.Open(url);
 
     [ObservableProperty]
     private bool _isRawJsonModalOpen;
@@ -785,9 +703,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsDeleteAgentConfirmOpen || IsDeleteGroupConfirmOpen || IsGroupModalOpen ||
         IsShellsModalOpen || IsPromptModalOpen || IsRawJsonModalOpen ||
         IsPermissionsModalOpen || IsSessionsManagerOpen || IsSearchModalOpen;
-    public bool IsEmptyWorkspaceVisible => !HasActiveSelection && !IsArtifactsModalOpen;
-    public bool IsChatWorkspaceVisible => HasActiveSelection && !IsArtifactsModalOpen;
-    public bool IsArtifactsWebViewAllowed => IsArtifactsModalOpen && !HasAnyOverlayModalOpen;
+    public bool IsEmptyWorkspaceVisible => !HasActiveSelection;
+    public bool IsChatWorkspaceVisible => HasActiveSelection;
     public bool IsViewingSubagent => SelectedSubagent is not null;
     public bool IsViewingParentAgent => SelectedAgent is not null && SelectedSubagent is null;
     public string PendingDeleteAgentName => PendingDeleteAgent?.Name ?? string.Empty;
@@ -964,7 +881,6 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        IsArtifactsModalOpen = false;
         RefreshProjectSkills(newValue?.WorkingDirectory);
         LoadActiveDraft();
     }
@@ -997,7 +913,6 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (!_isBatchSelecting)
         {
-            IsArtifactsModalOpen = false;
             LoadActiveDraft();
         }
     }
@@ -1045,7 +960,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SelectAgent(AgentViewModel agent)
     {
-        IsArtifactsModalOpen = false;
         if (ReferenceEquals(SelectedAgent, agent) && SelectedSubagent is null)
         {
             return;
@@ -1076,7 +990,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SelectSubagent(SubagentViewModel subagent)
     {
-        IsArtifactsModalOpen = false;
         if (ReferenceEquals(SelectedSubagent, subagent) && ReferenceEquals(SelectedAgent, subagent.Parent))
         {
             return;
@@ -1339,219 +1252,10 @@ public sealed partial class MainViewModel : ObservableObject
         IsPromptModalOpen = false;
     }
 
-    public void OpenArtifactsModal(AgentViewModel? agent = null, string initialTab = "session")
-    {
-        var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
-
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
-        IsSessionsManagerOpen = false;
-
-        _artifactsModalAgent = target;
-        ShowArtifactRawSource = false;
-
-        if (target is not null)
-        {
-            ArtifactsModalTitle = $"artifacts · {target.HeaderName}";
-            _suppressArtifactsFilterRefresh = true;
-            try
-            {
-                ArtifactsSearchText = string.Empty;
-                ArtifactsCategoryFilter = "all";
-            }
-            finally
-            {
-                _suppressArtifactsFilterRefresh = false;
-            }
-
-            RefreshArtifacts();
-            ArtifactsActiveTab = string.Equals(initialTab, "team", StringComparison.OrdinalIgnoreCase) ? "team" : "session";
-        }
-        else
-        {
-            ArtifactsModalTitle = "artifacts";
-            ArtifactsModalSummary = "team & claude.ai";
-            Artifacts.Clear();
-            FilteredArtifacts.Clear();
-            SelectedArtifact = null;
-            OnPropertyChanged(nameof(HasFilteredArtifacts));
-            OnPropertyChanged(nameof(ArtifactEmptyStateText));
-            ArtifactsActiveTab = "team";
-        }
-
-        IsArtifactsModalOpen = true;
-    }
-
     [RelayCommand]
-    public void SetArtifactsTab(string? tab)
+    public void OpenArtifactsInBrowser()
     {
-        var normalized = string.Equals(tab, "team", StringComparison.OrdinalIgnoreCase) ? "team" : "session";
-        ArtifactsActiveTab = normalized;
-    }
-
-    [RelayCommand]
-    public void RefreshArtifacts()
-    {
-        var target = _artifactsModalAgent ?? SelectedSubagent?.Parent ?? SelectedAgent;
-        if (target is null)
-        {
-            return;
-        }
-
-        var prevId = SelectedArtifact?.Id;
-        var collected = SessionArtifactsService.CollectArtifacts(target);
-        Artifacts.Clear();
-        foreach (var item in collected)
-        {
-            Artifacts.Add(item);
-        }
-
-        var planCount = Artifacts.Count(a => a.Kind == ArtifactKind.Plan);
-        var docCount = Artifacts.Count(a => a.Kind == ArtifactKind.Markdown);
-        var webCount = Artifacts.Count(a => a.Kind is ArtifactKind.WebArtifact or ArtifactKind.Html);
-        var imageCount = Artifacts.Count(a => a.Kind == ArtifactKind.Image);
-        var otherCount = Artifacts.Count - planCount - docCount - webCount - imageCount;
-        var parts = new List<string>
-        {
-            Artifacts.Count == 1 ? "1 artifact" : $"{Artifacts.Count} artifacts"
-        };
-        if (planCount > 0)
-        {
-            parts.Add(planCount == 1 ? "1 plan" : $"{planCount} plans");
-        }
-        if (docCount > 0)
-        {
-            parts.Add(docCount == 1 ? "1 doc" : $"{docCount} docs");
-        }
-        if (webCount > 0)
-        {
-            parts.Add(webCount == 1 ? "1 web" : $"{webCount} web");
-        }
-        if (imageCount > 0)
-        {
-            parts.Add(imageCount == 1 ? "1 image" : $"{imageCount} images");
-        }
-        if (otherCount > 0)
-        {
-            parts.Add(otherCount == 1 ? "1 file" : $"{otherCount} files");
-        }
-
-        ArtifactsModalSummary = string.Join(" · ", parts);
-        ApplyArtifactsFilter(prevId);
-    }
-
-    public void ApplyArtifactsFilter(string? preferredId = null)
-    {
-        var targetId = preferredId ?? SelectedArtifact?.Id;
-        var filter = ArtifactsCategoryFilter;
-        var query = ArtifactsSearchText.Trim();
-
-        FilteredArtifacts.Clear();
-        foreach (var item in Artifacts)
-        {
-            if (filter != "all" && !string.Equals(item.FilterGroup, filter, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (!string.IsNullOrEmpty(query) &&
-                !item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                !item.DisplayPath.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                !item.CategoryLabel.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                !item.SourceLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            FilteredArtifacts.Add(item);
-        }
-
-        OnPropertyChanged(nameof(HasFilteredArtifacts));
-        OnPropertyChanged(nameof(ArtifactEmptyStateText));
-
-        SessionArtifactItem? match = null;
-        if (!string.IsNullOrEmpty(targetId))
-        {
-            match = FilteredArtifacts.FirstOrDefault(a => string.Equals(a.Id, targetId, StringComparison.Ordinal));
-        }
-
-        var nextSelection = match ?? FilteredArtifacts.FirstOrDefault();
-        if (nextSelection is not null)
-        {
-            SelectArtifact(nextSelection);
-        }
-        else
-        {
-            foreach (var item in Artifacts)
-            {
-                item.IsSelected = false;
-            }
-
-            SelectedArtifact = null;
-        }
-    }
-
-    public void SelectArtifact(SessionArtifactItem item)
-    {
-        foreach (var existing in Artifacts)
-        {
-            existing.IsSelected = ReferenceEquals(existing, item);
-        }
-
-        SelectedArtifact = item;
-        if (!item.CanToggleRawView && ShowArtifactRawSource)
-        {
-            ShowArtifactRawSource = false;
-        }
-    }
-
-    public void SelectAdjacentArtifact(int delta)
-    {
-        if (FilteredArtifacts.Count <= 1)
-        {
-            return;
-        }
-
-        var currentIdx = SelectedArtifact is not null ? FilteredArtifacts.IndexOf(SelectedArtifact) : 0;
-        if (currentIdx < 0)
-        {
-            currentIdx = 0;
-        }
-
-        var nextIdx = (currentIdx + delta + FilteredArtifacts.Count) % FilteredArtifacts.Count;
-        SelectArtifact(FilteredArtifacts[nextIdx]);
-    }
-
-    [RelayCommand]
-    public void SetArtifactsCategoryFilter(string? filter)
-    {
-        ArtifactsCategoryFilter = string.IsNullOrWhiteSpace(filter) ? "all" : filter;
-    }
-
-    [RelayCommand]
-    public void ToggleArtifactRawSource()
-    {
-        if (SelectedArtifact is { CanToggleRawView: true })
-        {
-            ShowArtifactRawSource = !ShowArtifactRawSource;
-        }
-    }
-
-    [RelayCommand]
-    public void CloseArtifactsModal()
-    {
-        IsArtifactsModalOpen = false;
+        ExternalUrlLauncher(DefaultClaudeArtifactsUrl);
     }
 
     public void OpenRawJsonInspector(RawJsonEntry? initialEntry = null)
@@ -4332,17 +4036,11 @@ public sealed partial class MainViewModel : ObservableObject
             nameof(IsSearchModalOpen))
         {
             OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
-            OnPropertyChanged(nameof(IsArtifactsWebViewAllowed));
-            OnPropertyChanged(nameof(IsSessionWebArtifactVisible));
-            OnPropertyChanged(nameof(IsTeamWebViewVisible));
         }
-        else if (e.PropertyName is nameof(HasActiveSelection) or nameof(IsArtifactsModalOpen))
+        else if (e.PropertyName == nameof(HasActiveSelection))
         {
             OnPropertyChanged(nameof(IsEmptyWorkspaceVisible));
             OnPropertyChanged(nameof(IsChatWorkspaceVisible));
-            OnPropertyChanged(nameof(IsArtifactsWebViewAllowed));
-            OnPropertyChanged(nameof(IsSessionWebArtifactVisible));
-            OnPropertyChanged(nameof(IsTeamWebViewVisible));
         }
     }
 
@@ -4444,15 +4142,6 @@ public sealed partial class MainViewModel : ObservableObject
             PromptModalAgent = null;
             SelectedPromptSource = null;
             PromptSources.Clear();
-        }
-
-        if (ReferenceEquals(_artifactsModalAgent, agent))
-        {
-            IsArtifactsModalOpen = false;
-            _artifactsModalAgent = null;
-            SelectedArtifact = null;
-            Artifacts.Clear();
-            FilteredArtifacts.Clear();
         }
 
         if (ReferenceEquals(_rawJsonSourceAgent, agent) ||
@@ -5556,8 +5245,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Keyboard Shortcuts", Keybinds.GetDisplayShortcut(AppAction.OpenShortcuts), "shortcuts keybindings keys hotkeys help reference", OpenShortcutsModal),
             new("Permissions Dashboard", Keybinds.GetDisplayShortcut(AppAction.OpenPermissions), "permissions allow deny conflict blocked rules settings", () => OpenPermissionsDashboard()),
             new("Inspect Agent Prompt & Memory", Keybinds.GetDisplayShortcut(AppAction.OpenPromptInspector), "prompt claude.md rules memory system instructions", () => OpenPromptInspector()),
-            new("View Session Artifacts", Keybinds.GetDisplayShortcut(AppAction.OpenArtifacts), "artifacts files plans images html web teammates preview viewer", () => OpenArtifactsModal()),
-            new("Browse Team & Claude.ai Artifacts", string.Empty, "team claude.ai artifacts web browser viewer", () => OpenArtifactsModal(initialTab: "team")),
+            new("Artifacts", Keybinds.GetDisplayShortcut(AppAction.OpenArtifacts), "artifacts claude.ai browser", OpenArtifactsInBrowser),
             new("Inspect Raw JSON Responses", Keybinds.GetDisplayShortcut(AppAction.OpenRawJson), "raw json stream response payload debug inspector", () => OpenRawJsonInspector()),
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", Keybinds.GetDisplayShortcut(AppAction.CompactConversation), "compact context tokens free", () => _ = CompactSelectedAsync()),

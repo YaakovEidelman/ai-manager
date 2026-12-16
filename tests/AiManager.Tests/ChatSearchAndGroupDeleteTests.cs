@@ -207,7 +207,7 @@ public sealed class ChatSearchAndGroupDeleteTests
     }
 
     [Fact]
-    public async Task SearchModal_JumpsToMatchedAgentAndItemAndHidesArtifactsWebView()
+    public async Task SearchModal_JumpsToMatchedAgentAndItem()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-vm-search-{Guid.NewGuid():N}");
         var claudeRoot = Path.Combine(root, "claude");
@@ -241,12 +241,8 @@ public sealed class ChatSearchAndGroupDeleteTests
             list.AddRange([targetAgent, otherAgent]);
             vm.SelectAgent(otherAgent);
 
-            vm.OpenArtifactsModal(otherAgent, initialTab: "team");
-            Assert.True(vm.IsArtifactsWebViewAllowed);
-
             vm.OpenSearchModal();
             Assert.True(vm.IsSearchModalOpen);
-            Assert.False(vm.IsArtifactsWebViewAllowed);
 
             ConversationItem? scrolledItem = null;
             bool scrolledIsSub = true;
@@ -265,7 +261,6 @@ public sealed class ChatSearchAndGroupDeleteTests
             await vm.JumpToSelectedSearchResultAsync();
 
             Assert.False(vm.IsSearchModalOpen);
-            Assert.False(vm.IsArtifactsModalOpen);
             Assert.Same(targetAgent, vm.SelectedAgent);
             Assert.Same(targetMessage, scrolledItem);
             Assert.False(scrolledIsSub);
