@@ -2337,6 +2337,28 @@ public sealed partial class MainViewModel : ObservableObject
         FocusTerminalRequested?.Invoke();
     }
 
+    public bool EditQueuedMessage(QueuedMessageItem item)
+    {
+        var agent = SelectedAgent;
+        if (agent is null || !agent.QueuedMessages.Contains(item))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(InputText))
+        {
+            var text = item.Text;
+            agent.CancelAnyActiveQueuedEdit();
+            agent.RemoveQueuedMessage(item);
+            InputText = text;
+            FocusInputRequested?.Invoke();
+            return true;
+        }
+
+        agent.BeginEditQueuedMessage(item);
+        return false;
+    }
+
     [RelayCommand]
     public Task SendInputAsync() => SendInputInternalAsync(false);
 

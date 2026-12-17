@@ -2298,13 +2298,16 @@ public sealed partial class MainWindow : Window
 
     private void QueuedEdit_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: AiManager.Models.QueuedMessageItem item } btn)
+        if (sender is not Button { DataContext: AiManager.Models.QueuedMessageItem item } btn || ViewModel is null)
         {
             return;
         }
 
         var itemsHost = btn.GetVisualAncestors().OfType<ItemsControl>().FirstOrDefault();
-        item.BeginEditCommand.Execute(null);
+        if (ViewModel.EditQueuedMessage(item))
+        {
+            return;
+        }
 
         Dispatcher.UIThread.Post(() =>
         {

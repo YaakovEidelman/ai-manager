@@ -204,4 +204,77 @@ public sealed class QueueAndCopyTests
         Assert.Equal(0, btn.MinHeight);
         Assert.Equal("copy message", btn.CopyTooltip);
     }
+
+    [Fact]
+    public async Task MainViewModel_EditQueuedMessage_PullsIntoEmptyComposerOrStartsInlineEditAndRemoveDeletes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-queued-edit-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var archiveDir = Path.Combine(root, "archive");
+        var metaPath = Path.Combine(root, "meta.json");
+        var cachePath = Path.Combine(root, "cache.json");
+        var workDir = Path.Combine(root, "work");
+
+        Directory.CreateDirectory(claudeRoot);
+        Directory.CreateDirectory(workDir);
+
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                Path.Combine(root, "models.json"));
+
+            var catalog = new ClaudeSessionCatalog(claudeRoot, archiveDir, metaPath, cachePath);
+            var vm = new MainViewModel(store, catalog);
+
+            vm.OpenNewAgent();
+            vm.NewAgentFolder = workDir;
+            vm.NewAgentName = "queue-worker";
+            await vm.CreateAgentAsync();
+
+            var agent = Assert.Single(vm.DoneAgents);
+            vm.SelectAgent(agent);
+
+            agent.Status = AgentStatus.Working;
+            await agent.SendMessageAsync("queued back to composer", "/nonexistent/claude");
+            await agent.SendMessageAsync("second inline item", "/nonexistent/claude");
+            await agent.SendMessageAsync("third deleted item", "/nonexistent/claude");
+
+            var focusCount = 0;
+            vm.FocusInputRequested += () => focusCount++;
+
+            vm.InputText = "   ";
+            var first = agent.QueuedMessages[0];
+            var moved = vm.EditQueuedMessage(first);
+
+            Assert.True(moved);
+            Assert.Equal("queued back to composer", vm.InputText);
+            Assert.Equal("queued back to composer", agent.DraftInput);
+            Assert.Equal(2, agent.QueuedMessages.Count);
+            Assert.DoesNotContain(first, agent.QueuedMessages);
+            Assert.Equal(1, focusCount);
+
+            var second = agent.QueuedMessages[0];
+            var movedWhileTyping = vm.EditQueuedMessage(second);
+
+            Assert.False(movedWhileTyping);
+            Assert.Equal("queued back to composer", vm.InputText);
+            Assert.True(second.IsEditing);
+            Assert.Equal("second inline item", second.EditText);
+
+            var third = agent.QueuedMessages[1];
+            third.RemoveCommand.Execute(null);
+            Assert.Single(agent.QueuedMessages);
+            Assert.DoesNotContain(third, agent.QueuedMessages);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
 }

@@ -1717,6 +1717,78 @@
     <Setter Property="Padding" Value="12,8" />
   </Style>
 
+  <Style Selector="Button.queued-icon-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="5,4" />
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn:disabled">
+    <Setter Property="Opacity" Value="0.35" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.send">
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.send:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.send:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.danger">
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.danger:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource DiffRemoveBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource DiffRemoveBg}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.danger:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource DiffRemoveText}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.save">
+    <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.save:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource RemoteOnBorder}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn.save:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
+  </Style>
+
+  <Style Selector="Button.queued-icon-btn PathIcon">
+    <Setter Property="Width" Value="13" />
+    <Setter Property="Height" Value="13" />
+  </Style>
+
   <Style Selector="Button.subagent-drawer-toggle">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
