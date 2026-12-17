@@ -16,7 +16,8 @@ public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolU
 public sealed record LocalShellCommandEvent(string Uuid, string Command, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record LocalShellOutputEvent(string Uuid, string Output, bool IsError, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record SkillPromptEvent(string Uuid, string SkillName, string Content, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
-public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record AssistantTextDeltaEvent(string DeltaText, int ContentBlockIndex, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record AssistantTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp, int ContentBlockIndex = -1) : ClaudeEvent;
 public sealed record AssistantAttachmentEvent(
     string Uuid,
     string Kind,
@@ -256,6 +257,27 @@ public static class ClaudeProtocol
         return JsonSerializer.Serialize(payload);
     }
 
+    public static bool IsStreamEventLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line) || !line.Contains("\"stream_event\"", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("type", out var t) &&
+                   t.ValueKind == JsonValueKind.String &&
+                   string.Equals(t.GetString(), "stream_event", StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static IReadOnlyList<ClaudeEvent> ParseStreamLine(string line)
     {
         if (string.IsNullOrWhiteSpace(line))
@@ -298,6 +320,9 @@ public static class ClaudeProtocol
                     break;
                 case "assistant":
                     ParseAssistantMessage(root, events);
+                    break;
+                case "stream_event":
+                    ParseStreamEvent(root, events);
                     break;
                 case "user":
                     ParseUserMessage(root, events);
@@ -878,6 +903,46 @@ public static class ClaudeProtocol
         return 200_000;
     }
 
+    private static void ParseStreamEvent(JsonElement root, List<ClaudeEvent> events)
+    {
+        if (!root.TryGetProperty("event", out var evEl) || evEl.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var evType = GetString(evEl, "type");
+        var parentToolUseId = GetString(root, "parent_tool_use_id");
+        var timestamp = GetTimestamp(root);
+        var blockIndex = GetInt(evEl, "index", 0);
+
+        if (string.Equals(evType, "content_block_delta", StringComparison.Ordinal))
+        {
+            if (evEl.TryGetProperty("delta", out var deltaEl) &&
+                deltaEl.ValueKind == JsonValueKind.Object &&
+                string.Equals(GetString(deltaEl, "type"), "text_delta", StringComparison.Ordinal))
+            {
+                var text = GetString(deltaEl, "text");
+                if (!string.IsNullOrEmpty(text))
+                {
+                    events.Add(new AssistantTextDeltaEvent(text, blockIndex, parentToolUseId, timestamp));
+                }
+            }
+        }
+        else if (string.Equals(evType, "content_block_start", StringComparison.Ordinal))
+        {
+            if (evEl.TryGetProperty("content_block", out var cbEl) &&
+                cbEl.ValueKind == JsonValueKind.Object &&
+                string.Equals(GetString(cbEl, "type"), "text", StringComparison.Ordinal))
+            {
+                var text = GetString(cbEl, "text");
+                if (!string.IsNullOrEmpty(text))
+                {
+                    events.Add(new AssistantTextDeltaEvent(text, blockIndex, parentToolUseId, timestamp));
+                }
+            }
+        }
+    }
+
     private static void ParseAssistantMessage(JsonElement root, List<ClaudeEvent> events)
     {
         if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
@@ -981,7 +1046,7 @@ public static class ClaudeProtocol
                 var text = GetString(block, "text");
                 if (!string.IsNullOrWhiteSpace(text))
                 {
-                    events.Add(new AssistantTextEvent($"{uuid}:text:{index}", text, parentToolUseId, timestamp));
+                    events.Add(new AssistantTextEvent($"{uuid}:text:{index}", text, parentToolUseId, timestamp, index));
                 }
             }
             else if (blockType == "tool_use")

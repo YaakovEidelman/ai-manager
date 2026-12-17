@@ -165,6 +165,13 @@ public sealed partial class AssistantMessageItem : ConversationItem
 {
     [ObservableProperty]
     private string _markdown = string.Empty;
+
+    [ObservableProperty]
+    private bool _isLiveReveal;
+
+    public bool IsStreaming { get; set; }
+    public int RevealedLength { get; set; }
+    public DateTimeOffset LastUpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public enum ToolCategory

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text;
 using AiManager.Models;
 
 namespace AiManager.Services;
@@ -8,16 +9,66 @@ public sealed class ConversationBuilder
     private readonly bool _acceptSubagentEvents;
     private readonly HashSet<string> _seenUuids = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ToolCallEntry> _toolEntriesById = new(StringComparer.Ordinal);
+    private AssistantMessageItem? _streamingItem;
+    private string _streamingBaseMarkdown = string.Empty;
+    private readonly List<(int BlockIndex, StringBuilder Buffer)> _streamingBlocks = [];
 
     public ConversationBuilder(bool acceptSubagentEvents = false)
     {
         _acceptSubagentEvents = acceptSubagentEvents;
     }
 
+    public bool EnableLiveReveal { get; set; }
+
     public void Reset()
     {
         _seenUuids.Clear();
         _toolEntriesById.Clear();
+        FinalizeStreaming();
+    }
+
+    public void FinalizeStreaming()
+    {
+        if (_streamingItem is not null)
+        {
+            _streamingItem.IsStreaming = false;
+            _streamingItem = null;
+        }
+
+        _streamingBaseMarkdown = string.Empty;
+        _streamingBlocks.Clear();
+    }
+
+    private string ComposeStreamingMarkdown()
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(_streamingBaseMarkdown))
+        {
+            sb.Append(_streamingBaseMarkdown);
+        }
+
+        foreach (var (_, blockBuffer) in _streamingBlocks)
+        {
+            if (blockBuffer.Length == 0)
+            {
+                continue;
+            }
+
+            var blockText = blockBuffer.ToString();
+            if (string.IsNullOrWhiteSpace(blockText))
+            {
+                continue;
+            }
+
+            if (sb.Length > 0)
+            {
+                sb.Append("\n\n");
+            }
+
+            sb.Append(blockText);
+        }
+
+        return sb.ToString();
     }
 
     public void Apply(ObservableCollection<ConversationItem> items, ClaudeEvent ev)
@@ -25,6 +76,7 @@ public sealed class ConversationBuilder
         switch (ev)
         {
             case UserTextEvent userEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(userEv.Uuid))
                 {
                     return;
@@ -46,6 +98,7 @@ public sealed class ConversationBuilder
                 break;
 
             case SkillPromptEvent skillEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(skillEv.Uuid))
                 {
                     return;
@@ -65,6 +118,86 @@ public sealed class ConversationBuilder
                 });
                 break;
 
+            case AssistantTextDeltaEvent deltaEv:
+                if (!_acceptSubagentEvents && deltaEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                if (string.IsNullOrEmpty(deltaEv.DeltaText))
+                {
+                    return;
+                }
+
+                if (_streamingItem is not null && (items.Count == 0 || !ReferenceEquals(items[^1], _streamingItem)))
+                {
+                    FinalizeStreaming();
+                }
+
+                var deltaBlockPos = -1;
+                for (var i = 0; i < _streamingBlocks.Count; i++)
+                {
+                    if (_streamingBlocks[i].BlockIndex == deltaEv.ContentBlockIndex)
+                    {
+                        deltaBlockPos = i;
+                        break;
+                    }
+                }
+
+                if (deltaBlockPos < 0 && string.IsNullOrWhiteSpace(deltaEv.DeltaText))
+                {
+                    return;
+                }
+
+                if (_streamingItem is null)
+                {
+                    if (items.Count > 0 && items[^1] is AssistantMessageItem lastAssistant)
+                    {
+                        _streamingItem = lastAssistant;
+                        _streamingBaseMarkdown = lastAssistant.Markdown;
+                        if (EnableLiveReveal)
+                        {
+                            _streamingItem.LastUpdatedUtc = DateTimeOffset.UtcNow;
+                            _streamingItem.IsLiveReveal = true;
+                        }
+                    }
+                    else
+                    {
+                        _streamingItem = new AssistantMessageItem
+                        {
+                            Markdown = string.Empty,
+                            ParentToolUseId = deltaEv.ParentToolUseId,
+                            Timestamp = deltaEv.Timestamp,
+                            IsLiveReveal = EnableLiveReveal,
+                            RevealedLength = 0,
+                            LastUpdatedUtc = DateTimeOffset.UtcNow
+                        };
+                        items.Add(_streamingItem);
+                        _streamingBaseMarkdown = string.Empty;
+                    }
+
+                    _streamingItem.IsStreaming = true;
+                }
+
+                if (deltaBlockPos < 0)
+                {
+                    var buffer = new StringBuilder();
+                    buffer.Append(deltaEv.DeltaText);
+                    _streamingBlocks.Add((deltaEv.ContentBlockIndex, buffer));
+                }
+                else
+                {
+                    _streamingBlocks[deltaBlockPos].Buffer.Append(deltaEv.DeltaText);
+                }
+
+                _streamingItem.LastUpdatedUtc = DateTimeOffset.UtcNow;
+                _streamingItem.Markdown = ComposeStreamingMarkdown();
+                if (!EnableLiveReveal)
+                {
+                    _streamingItem.RevealedLength = _streamingItem.Markdown.Length;
+                }
+                break;
+
             case AssistantTextEvent textEv:
                 if (!_seenUuids.Add(textEv.Uuid))
                 {
@@ -76,11 +209,62 @@ public sealed class ConversationBuilder
                     return;
                 }
 
-                if (items.Count > 0 && items[^1] is AssistantMessageItem lastAssistant)
+                if (_streamingItem is not null && items.Count > 0 && ReferenceEquals(items[^1], _streamingItem))
                 {
-                    lastAssistant.Markdown = string.IsNullOrWhiteSpace(lastAssistant.Markdown)
+                    var matchPos = -1;
+                    for (var i = 0; i < _streamingBlocks.Count; i++)
+                    {
+                        if (_streamingBlocks[i].BlockIndex == textEv.ContentBlockIndex)
+                        {
+                            matchPos = i;
+                            break;
+                        }
+                    }
+
+                    if (matchPos < 0 && textEv.ContentBlockIndex < 0 && _streamingBlocks.Count > 0)
+                    {
+                        matchPos = 0;
+                    }
+
+                    if (matchPos >= 0)
+                    {
+                        _streamingBlocks.RemoveAt(matchPos);
+                        _streamingBaseMarkdown = string.IsNullOrWhiteSpace(_streamingBaseMarkdown)
+                            ? textEv.Text
+                            : $"{_streamingBaseMarkdown}\n\n{textEv.Text}";
+                        _streamingItem.LastUpdatedUtc = DateTimeOffset.UtcNow;
+                        _streamingItem.Markdown = ComposeStreamingMarkdown();
+                        if (!EnableLiveReveal)
+                        {
+                            _streamingItem.RevealedLength = _streamingItem.Markdown.Length;
+                        }
+
+                        if (_streamingBlocks.Count == 0)
+                        {
+                            FinalizeStreaming();
+                        }
+
+                        break;
+                    }
+
+                    FinalizeStreaming();
+                }
+
+                if (items.Count > 0 && items[^1] is AssistantMessageItem lastExistingAssistant)
+                {
+                    if (EnableLiveReveal)
+                    {
+                        lastExistingAssistant.LastUpdatedUtc = DateTimeOffset.UtcNow;
+                        lastExistingAssistant.IsLiveReveal = true;
+                    }
+
+                    lastExistingAssistant.Markdown = string.IsNullOrWhiteSpace(lastExistingAssistant.Markdown)
                         ? textEv.Text
-                        : $"{lastAssistant.Markdown}\n\n{textEv.Text}";
+                        : $"{lastExistingAssistant.Markdown}\n\n{textEv.Text}";
+                    if (!EnableLiveReveal)
+                    {
+                        lastExistingAssistant.RevealedLength = lastExistingAssistant.Markdown.Length;
+                    }
                 }
                 else
                 {
@@ -88,12 +272,16 @@ public sealed class ConversationBuilder
                     {
                         Markdown = textEv.Text,
                         ParentToolUseId = textEv.ParentToolUseId,
-                        Timestamp = textEv.Timestamp
+                        Timestamp = textEv.Timestamp,
+                        IsLiveReveal = EnableLiveReveal,
+                        RevealedLength = EnableLiveReveal ? 0 : textEv.Text.Length,
+                        LastUpdatedUtc = DateTimeOffset.UtcNow
                     });
                 }
                 break;
 
             case AssistantAttachmentEvent attEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(attEv.Uuid))
                 {
                     return;
@@ -119,6 +307,7 @@ public sealed class ConversationBuilder
                 break;
 
             case ToolUseEvent toolEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(toolEv.Uuid))
                 {
                     return;
@@ -153,14 +342,17 @@ public sealed class ConversationBuilder
                 break;
 
             case PermissionControlRequestEvent permEv:
+                FinalizeStreaming();
                 items.Add(permEv.Prompt);
                 break;
 
             case AskUserQuestionEvent questionEv:
+                FinalizeStreaming();
                 items.Add(questionEv.Prompt);
                 break;
 
             case LocalShellCommandEvent bashCmdEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(bashCmdEv.Uuid))
                 {
                     return;
@@ -183,6 +375,7 @@ public sealed class ConversationBuilder
                 break;
 
             case LocalShellOutputEvent bashOutEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(bashOutEv.Uuid))
                 {
                     return;
@@ -219,6 +412,7 @@ public sealed class ConversationBuilder
                 break;
 
             case CompactBoundaryEvent compactEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(compactEv.Uuid))
                 {
                     return;
@@ -241,6 +435,7 @@ public sealed class ConversationBuilder
                 break;
 
             case CompactSummaryEvent summaryEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(summaryEv.Uuid))
                 {
                     return;
@@ -269,6 +464,7 @@ public sealed class ConversationBuilder
                 break;
 
             case SlashCommandOutputEvent slashOutEv:
+                FinalizeStreaming();
                 if (!_seenUuids.Add(slashOutEv.Uuid))
                 {
                     return;
@@ -309,6 +505,10 @@ public sealed class ConversationBuilder
                         Timestamp = slashOutEv.Timestamp
                     });
                 }
+                break;
+
+            case TurnResultEvent:
+                FinalizeStreaming();
                 break;
         }
     }

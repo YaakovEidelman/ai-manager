@@ -1,3 +1,4 @@
+using AiManager.Models;
 using AiManager.Services;
 using AiManager.ViewModels;
 using Avalonia;
@@ -8,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace AiManager.Controls;
@@ -17,10 +19,19 @@ public sealed class SimpleMarkdownBlock : StackPanel
     public static readonly StyledProperty<string> MarkdownProperty =
         AvaloniaProperty.Register<SimpleMarkdownBlock, string>(nameof(Markdown), string.Empty);
 
+    public static readonly StyledProperty<bool> SmoothRevealProperty =
+        AvaloniaProperty.Register<SimpleMarkdownBlock, bool>(nameof(SmoothReveal), false);
+
+    private static readonly TimeSpan LiveRevealStaleThreshold = TimeSpan.FromSeconds(3);
     private static readonly Dictionary<Avalonia.Styling.ThemeVariant, MarkdownPalette> PaletteCache = [];
     private readonly List<Bitmap> _ownedBitmaps = [];
+    private IReadOnlyList<MarkdownBlock>? _lastRenderedBlocks;
     private string? _lastRenderedMarkdown;
     private bool _hasUnresolvedLocalImages;
+    private DispatcherTimer? _revealTimer;
+    private int _displayedLength;
+    private bool _initializedRevealForItem;
+    private bool _isAttachedToVisualTree;
 
     public SimpleMarkdownBlock()
     {
@@ -34,29 +45,50 @@ public sealed class SimpleMarkdownBlock : StackPanel
         set => SetValue(MarkdownProperty, value);
     }
 
+    public bool SmoothReveal
+    {
+        get => GetValue(SmoothRevealProperty);
+        set => SetValue(SmoothRevealProperty, value);
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        StopRevealTimer();
+        _initializedRevealForItem = false;
+        _displayedLength = 0;
+        SyncMarkdownPresentation();
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == MarkdownProperty)
+        if (change.Property == MarkdownProperty || change.Property == SmoothRevealProperty)
         {
-            RenderMarkdown();
+            SyncMarkdownPresentation();
         }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        _isAttachedToVisualTree = true;
         if (_lastRenderedMarkdown is null || _hasUnresolvedLocalImages)
         {
             _lastRenderedMarkdown = null;
-            RenderMarkdown();
+            _lastRenderedBlocks = null;
         }
+
+        SyncMarkdownPresentation();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        _isAttachedToVisualTree = false;
+        StopRevealTimer();
         _lastRenderedMarkdown = null;
+        _lastRenderedBlocks = null;
         ClearBitmaps();
     }
 
@@ -70,28 +102,228 @@ public sealed class SimpleMarkdownBlock : StackPanel
         _ownedBitmaps.Clear();
     }
 
-    private void RenderMarkdown()
+    private void SyncMarkdownPresentation()
     {
-        var text = Markdown;
+        var target = Markdown ?? string.Empty;
+        if (!SmoothReveal)
+        {
+            StopRevealTimer();
+            _displayedLength = target.Length;
+            RenderMarkdownText(target);
+            return;
+        }
+
+        var item = DataContext as AssistantMessageItem;
+        if (!_initializedRevealForItem)
+        {
+            _initializedRevealForItem = true;
+            if (item is not null &&
+                !item.IsStreaming &&
+                (item.RevealedLength >= target.Length || DateTimeOffset.UtcNow - item.LastUpdatedUtc > LiveRevealStaleThreshold))
+            {
+                _displayedLength = target.Length;
+                item.RevealedLength = target.Length;
+                item.IsLiveReveal = false;
+                StopRevealTimer();
+                RenderMarkdownText(target);
+                return;
+            }
+
+            _displayedLength = item is not null ? Math.Clamp(item.RevealedLength, 0, target.Length) : 0;
+        }
+
+        if (target.Length < _displayedLength)
+        {
+            _displayedLength = target.Length;
+            if (item is not null)
+            {
+                item.RevealedLength = _displayedLength;
+            }
+
+            RenderMarkdownText(target);
+            return;
+        }
+
+        if (_displayedLength < target.Length)
+        {
+            if (_displayedLength > 0 && _lastRenderedMarkdown is null)
+            {
+                RenderMarkdownText(target[.._displayedLength]);
+            }
+
+            if (_isAttachedToVisualTree)
+            {
+                StartRevealTimer();
+            }
+
+            return;
+        }
+
+        StopRevealTimer();
+        RenderMarkdownText(target);
+        if (item is not null)
+        {
+            item.RevealedLength = target.Length;
+            if (!item.IsStreaming)
+            {
+                item.IsLiveReveal = false;
+            }
+        }
+    }
+
+    private void StartRevealTimer()
+    {
+        if (_revealTimer is null)
+        {
+            _revealTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(25)
+            };
+            _revealTimer.Tick += OnRevealTimerTick;
+        }
+
+        if (!_revealTimer.IsEnabled)
+        {
+            _revealTimer.Start();
+        }
+    }
+
+    private void StopRevealTimer()
+    {
+        if (_revealTimer is { IsEnabled: true })
+        {
+            _revealTimer.Stop();
+        }
+    }
+
+    private void OnRevealTimerTick(object? sender, EventArgs e)
+    {
+        if (!SmoothReveal || !_isAttachedToVisualTree)
+        {
+            StopRevealTimer();
+            return;
+        }
+
+        var target = Markdown ?? string.Empty;
+        var item = DataContext as AssistantMessageItem;
+        if (_displayedLength >= target.Length)
+        {
+            StopRevealTimer();
+            RenderMarkdownText(target);
+            if (item is not null)
+            {
+                item.RevealedLength = target.Length;
+                if (!item.IsStreaming)
+                {
+                    item.IsLiveReveal = false;
+                }
+            }
+
+            return;
+        }
+
+        _displayedLength = SmoothStreamRevealHelper.ComputeNextRevealLength(target, _displayedLength);
+        if (item is not null)
+        {
+            item.RevealedLength = _displayedLength;
+        }
+
+        RenderMarkdownText(target[.._displayedLength]);
+
+        if (_displayedLength >= target.Length)
+        {
+            StopRevealTimer();
+            if (item is not null && !item.IsStreaming)
+            {
+                item.IsLiveReveal = false;
+            }
+        }
+    }
+
+    private void RenderMarkdownText(string text)
+    {
         if (string.Equals(text, _lastRenderedMarkdown, StringComparison.Ordinal))
         {
             return;
         }
 
         _lastRenderedMarkdown = text;
-        _hasUnresolvedLocalImages = false;
-        ClearBitmaps();
-        Children.Clear();
-
         if (string.IsNullOrWhiteSpace(text))
         {
+            _hasUnresolvedLocalImages = false;
+            _lastRenderedBlocks = null;
+            ClearBitmaps();
+            Children.Clear();
             return;
         }
 
         var palette = GetPalette();
-
         var blocks = MarkdownDocumentParser.Parse(text);
+
+        if (!_hasUnresolvedLocalImages &&
+            _ownedBitmaps.Count == 0 &&
+            _lastRenderedBlocks is { Count: > 0 } prevBlocks &&
+            Children.Count == prevBlocks.Count)
+        {
+            var commonPrefix = 0;
+            var limit = Math.Min(prevBlocks.Count, blocks.Count);
+            while (commonPrefix < limit && BlocksEqual(prevBlocks[commonPrefix], blocks[commonPrefix]))
+            {
+                commonPrefix++;
+            }
+
+            while (Children.Count > commonPrefix)
+            {
+                Children.RemoveAt(Children.Count - 1);
+            }
+
+            for (var i = commonPrefix; i < blocks.Count; i++)
+            {
+                Children.Add(RenderBlock(blocks[i], palette));
+            }
+
+            _lastRenderedBlocks = blocks;
+            return;
+        }
+
+        _hasUnresolvedLocalImages = false;
+        ClearBitmaps();
+        Children.Clear();
         RenderBlocks(blocks, Children, palette);
+        _lastRenderedBlocks = blocks;
+    }
+
+    private static bool BlocksEqual(MarkdownBlock a, MarkdownBlock b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.GetType() != b.GetType())
+        {
+            return false;
+        }
+
+        return (a, b) switch
+        {
+            (MarkdownParagraphBlock pa, MarkdownParagraphBlock pb) => string.Equals(pa.Text, pb.Text, StringComparison.Ordinal),
+            (MarkdownHeadingBlock ha, MarkdownHeadingBlock hb) => ha.Level == hb.Level && string.Equals(ha.Text, hb.Text, StringComparison.Ordinal),
+            (MarkdownCodeBlock ca, MarkdownCodeBlock cb) => string.Equals(ca.Language, cb.Language, StringComparison.Ordinal) && string.Equals(ca.Code, cb.Code, StringComparison.Ordinal),
+            (MarkdownHorizontalRuleBlock, MarkdownHorizontalRuleBlock) => true,
+            (MarkdownImageBlock ia, MarkdownImageBlock ib) => string.Equals(ia.AltText, ib.AltText, StringComparison.Ordinal) && string.Equals(ia.Source, ib.Source, StringComparison.Ordinal),
+            (MarkdownListBlock la, MarkdownListBlock lb) => la.Items.Count == lb.Items.Count && la.Items.SequenceEqual(lb.Items),
+            (MarkdownTableBlock ta, MarkdownTableBlock tb) =>
+                ta.Headers.SequenceEqual(tb.Headers) &&
+                ta.Alignments.SequenceEqual(tb.Alignments) &&
+                ta.Rows.Count == tb.Rows.Count &&
+                ta.Rows.Zip(tb.Rows).All(pair => pair.First.SequenceEqual(pair.Second)),
+            (MarkdownBlockquoteBlock qa, MarkdownBlockquoteBlock qb) =>
+                string.Equals(qa.CalloutKind, qb.CalloutKind, StringComparison.Ordinal) &&
+                qa.Children.Count == qb.Children.Count &&
+                qa.Children.Zip(qb.Children).All(pair => BlocksEqual(pair.First, pair.Second)),
+            _ => Equals(a, b)
+        };
     }
 
     private void RenderBlocks(IReadOnlyList<MarkdownBlock> blocks, global::Avalonia.Controls.Controls target, MarkdownPalette palette)

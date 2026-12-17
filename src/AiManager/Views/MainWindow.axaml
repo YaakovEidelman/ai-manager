@@ -630,7 +630,8 @@
 
     <DataTemplate x:DataType="m:AssistantMessageItem">
       <StackPanel Spacing="4">
-        <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}" />
+        <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}"
+                                  SmoothReveal="{Binding IsLiveReveal}" />
         <ctrl:CopyIconButton CopyText="{Binding Markdown}"
                              CopyTooltip="copy response"
                              IsCompact="True"

@@ -20,24 +20,35 @@ public static class TranscriptLoader
             return;
         }
 
-        using var stream = new FileStream(transcriptPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        using var reader = new StreamReader(stream);
-
-        while (reader.ReadLine() is { } line)
+        var prevLiveReveal = builder.EnableLiveReveal;
+        builder.EnableLiveReveal = false;
+        try
         {
-            if (string.IsNullOrWhiteSpace(line))
+            using var stream = new FileStream(transcriptPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream);
+
+            while (reader.ReadLine() is { } line)
             {
-                continue;
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                onRawLine?.Invoke(line);
+
+                var events = ClaudeProtocol.ParseStreamLine(line);
+                foreach (var ev in events)
+                {
+                    builder.Apply(targetItems, ev);
+                    onMetadataEvent?.Invoke(ev);
+                }
             }
 
-            onRawLine?.Invoke(line);
-
-            var events = ClaudeProtocol.ParseStreamLine(line);
-            foreach (var ev in events)
-            {
-                builder.Apply(targetItems, ev);
-                onMetadataEvent?.Invoke(ev);
-            }
+            builder.FinalizeStreaming();
+        }
+        finally
+        {
+            builder.EnableLiveReveal = prevLiveReveal;
         }
     }
 }

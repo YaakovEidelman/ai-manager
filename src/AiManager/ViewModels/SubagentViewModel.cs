@@ -319,7 +319,7 @@ public sealed partial class SubagentViewModel : ObservableObject
         ConversationUpdated?.Invoke(this);
     }
 
-    public void ApplyEvent(ClaudeEvent ev)
+    public void ApplyEvent(ClaudeEvent ev, bool enableLiveReveal = false)
     {
         _transcriptLoaded = true;
         if (ev is UserTextEvent userEv &&
@@ -328,6 +328,7 @@ public sealed partial class SubagentViewModel : ObservableObject
             return;
         }
 
+        _builder.EnableLiveReveal = enableLiveReveal;
         _builder.Apply(Items, ev);
         if (ev is CompactBoundaryEvent compactEv)
         {
@@ -335,6 +336,11 @@ public sealed partial class SubagentViewModel : ObservableObject
         }
 
         ConversationUpdated?.Invoke(this);
+    }
+
+    public void FinalizeStreaming()
+    {
+        _builder.FinalizeStreaming();
     }
 
     public void ApplyCompactBoundary(CompactBoundaryEvent compactEv)

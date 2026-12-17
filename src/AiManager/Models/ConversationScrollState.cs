@@ -126,6 +126,18 @@ public sealed class ConversationScrollState
         return Math.Clamp(OffsetY, 0, clampedMax);
     }
 
+    public static double ComputeNextSmoothScrollY(double currentY, double targetY)
+    {
+        var delta = targetY - currentY;
+        if (delta <= 0.75)
+        {
+            return targetY;
+        }
+
+        var step = Math.Max(2.0, delta * 0.24);
+        return Math.Min(targetY, currentY + step);
+    }
+
     public static UserMessageNavTarget ResolveUserMessageNavigation(
         int messageCount,
         int direction,

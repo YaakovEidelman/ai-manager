@@ -90,6 +90,7 @@ public sealed class HostedClaudeSession : IAsyncDisposable
             psi.ArgumentList.Add("--output-format");
             psi.ArgumentList.Add("stream-json");
             psi.ArgumentList.Add("--verbose");
+            psi.ArgumentList.Add("--include-partial-messages");
             psi.ArgumentList.Add("--permission-prompt-tool");
             psi.ArgumentList.Add("stdio");
             psi.ArgumentList.Add(args.EnableChrome ? "--chrome" : "--no-chrome");
@@ -360,12 +361,15 @@ public sealed class HostedClaudeSession : IAsyncDisposable
                 LastActivityUtc = DateTimeOffset.UtcNow;
                 TryCaptureSessionId(line);
 
-                lock (_bufferLock)
+                if (!IsStreamEventLine(line))
                 {
-                    _bufferedLines.Add(line);
-                    if (_bufferedLines.Count > MaxBufferedLines)
+                    lock (_bufferLock)
                     {
-                        _bufferedLines.RemoveAt(0);
+                        _bufferedLines.Add(line);
+                        if (_bufferedLines.Count > MaxBufferedLines)
+                        {
+                            _bufferedLines.RemoveAt(0);
+                        }
                     }
                 }
 
@@ -424,6 +428,27 @@ public sealed class HostedClaudeSession : IAsyncDisposable
         }
         catch
         {
+        }
+    }
+
+    public static bool IsStreamEventLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line) || !line.Contains("\"stream_event\"", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("type", out var t) &&
+                   t.ValueKind == JsonValueKind.String &&
+                   string.Equals(t.GetString(), "stream_event", StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
         }
     }
 

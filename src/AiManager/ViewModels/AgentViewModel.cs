@@ -2495,6 +2495,9 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void ProcessClaudeEvent(ClaudeEvent ev)
     {
+        var allowLiveReveal = !_isLoadingTranscript && !_isReplayingHostBuffer;
+        _builder.EnableLiveReveal = allowLiveReveal;
+
         switch (ev)
         {
             case SessionInitEvent initEv:
@@ -2846,6 +2849,12 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case TurnResultEvent resEv:
+                _builder.FinalizeStreaming();
+                foreach (var liveSub in Subagents)
+                {
+                    liveSub.FinalizeStreaming();
+                }
+
                 if (!string.IsNullOrWhiteSpace(resEv.SessionId) && SessionId != resEv.SessionId)
                 {
                     SessionId = resEv.SessionId;
@@ -3079,6 +3088,28 @@ public sealed partial class AgentViewModel : ObservableObject
                 ConversationUpdated?.Invoke();
                 break;
 
+            case AssistantTextDeltaEvent deltaEv:
+                if (deltaEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+
+                if (!string.IsNullOrWhiteSpace(deltaEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(deltaEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(deltaEv, allowLiveReveal);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, deltaEv);
+                ConversationUpdated?.Invoke();
+                break;
+
             case AssistantTextEvent textEv:
                 if (textEv.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
@@ -3092,7 +3123,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     var targetSub = FindSubagent(textEv.ParentToolUseId);
                     if (targetSub is not null)
                     {
-                        targetSub.ApplyEvent(textEv);
+                        targetSub.ApplyEvent(textEv, allowLiveReveal);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
                 }
@@ -3967,7 +3998,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void HandleRawJsonLine(string line)
     {
-        if (string.IsNullOrWhiteSpace(line))
+        if (string.IsNullOrWhiteSpace(line) || ClaudeProtocol.IsStreamEventLine(line))
         {
             return;
         }
@@ -3979,7 +4010,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public void RecordRawJsonLine(string line)
     {
-        if (string.IsNullOrWhiteSpace(line))
+        if (string.IsNullOrWhiteSpace(line) || ClaudeProtocol.IsStreamEventLine(line))
         {
             return;
         }

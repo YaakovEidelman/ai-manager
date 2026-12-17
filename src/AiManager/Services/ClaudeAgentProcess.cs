@@ -105,6 +105,7 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         psi.ArgumentList.Add("--output-format");
         psi.ArgumentList.Add("stream-json");
         psi.ArgumentList.Add("--verbose");
+        psi.ArgumentList.Add("--include-partial-messages");
         psi.ArgumentList.Add("--permission-prompt-tool");
         psi.ArgumentList.Add("stdio");
         psi.ArgumentList.Add(enableChrome ? "--chrome" : "--no-chrome");

@@ -23,6 +23,8 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _shellsRefreshTimer;
     private DispatcherTimer? _cacheClockTimer;
     private DispatcherTimer? _coldSwitchTimer;
+    private DispatcherTimer? _smoothScrollTimer;
+    private ConversationViewSlot? _smoothScrollTargetSlot;
     private Action? _pendingColdSwitchAction;
     private bool _scrollQueued;
     private bool _forceScroll;
@@ -88,6 +90,7 @@ public sealed partial class MainWindow : Window
         }
 
         ClearAllConversationSlots();
+        StopSmoothScroll();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
 
@@ -263,6 +266,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         CancelPendingColdSwitch();
+        StopSmoothScroll();
         ClearAllConversationSlots();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
@@ -278,6 +282,7 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
         {
+            StopSmoothScroll();
             CaptureSlotScrollState(_activeAgentSlot);
             _activeAgentSlot?.Selection.ClearSelection();
             _activeSubagentSlot?.Selection.ClearSelection();
@@ -296,6 +301,7 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(MainViewModel.SelectedSubagent))
         {
+            StopSmoothScroll();
             CaptureSlotScrollState(_activeSubagentSlot);
             _activeSubagentSlot?.Selection.ClearSelection();
             if (ViewModel.SelectedSubagent is { } sub)
@@ -458,6 +464,7 @@ public sealed partial class MainWindow : Window
 
     private void ScrollSlotToBottomProgrammatically(ConversationViewSlot slot, bool forceLayout)
     {
+        StopSmoothScroll();
         _programmaticScrollDepth++;
         try
         {
@@ -476,6 +483,99 @@ public sealed partial class MainWindow : Window
         finally
         {
             _programmaticScrollDepth--;
+        }
+    }
+
+    private void StartSmoothScrollToBottom(ConversationViewSlot slot)
+    {
+        if (_isSwitchingSlot || _isJumpingToDot || !slot.Scroll.IsVisible)
+        {
+            return;
+        }
+
+        if (slot.BottomSpacer.Height > 0.5)
+        {
+            return;
+        }
+
+        var state = GetOwnerScrollState(slot.Owner);
+        if (state is { IsPinnedToBottom: false })
+        {
+            return;
+        }
+
+        _smoothScrollTargetSlot = slot;
+        if (_smoothScrollTimer is null)
+        {
+            _smoothScrollTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(16)
+            };
+            _smoothScrollTimer.Tick += OnSmoothScrollTick;
+        }
+
+        if (!_smoothScrollTimer.IsEnabled)
+        {
+            _smoothScrollTimer.Start();
+        }
+    }
+
+    private void StopSmoothScroll()
+    {
+        _smoothScrollTargetSlot = null;
+        if (_smoothScrollTimer is { IsEnabled: true })
+        {
+            _smoothScrollTimer.Stop();
+        }
+    }
+
+    private void OnSmoothScrollTick(object? sender, EventArgs e)
+    {
+        var slot = _smoothScrollTargetSlot;
+        if (slot is null || _isSwitchingSlot || _isJumpingToDot || !slot.Scroll.IsVisible)
+        {
+            StopSmoothScroll();
+            return;
+        }
+
+        var isCurrent = slot.IsSubagent
+            ? ReferenceEquals(_activeSubagentSlot, slot)
+            : ReferenceEquals(_activeAgentSlot, slot);
+        if (!isCurrent || slot.BottomSpacer.Height > 0.5)
+        {
+            StopSmoothScroll();
+            return;
+        }
+
+        var state = GetOwnerScrollState(slot.Owner);
+        if (state is { IsPinnedToBottom: false })
+        {
+            StopSmoothScroll();
+            return;
+        }
+
+        var currentY = slot.Scroll.Offset.Y;
+        var targetY = slot.Scroll.ScrollBarMaximum.Y;
+        if (targetY <= currentY + 0.5)
+        {
+            StopSmoothScroll();
+            return;
+        }
+
+        var nextY = ConversationScrollState.ComputeNextSmoothScrollY(currentY, targetY);
+        _programmaticScrollDepth++;
+        try
+        {
+            slot.Scroll.Offset = new Vector(slot.Scroll.Offset.X, nextY);
+        }
+        finally
+        {
+            _programmaticScrollDepth--;
+        }
+
+        if (targetY - nextY <= 0.5)
+        {
+            StopSmoothScroll();
         }
     }
 
@@ -522,7 +622,7 @@ public sealed partial class MainWindow : Window
             }
             else if (spacer.Height <= 0.5 && (state is null || state.IsPinnedToBottom))
             {
-                ScrollSlotToBottomProgrammatically(slot, forceLayout: false);
+                StartSmoothScrollToBottom(slot);
             }
         }, DispatcherPriority.Render);
     }
@@ -3591,6 +3691,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyScrollStateToSlot(ConversationViewSlot slot, ConversationScrollState state)
     {
+        StopSmoothScroll();
         _isSwitchingSlot = true;
         _programmaticScrollDepth++;
         try
@@ -3647,6 +3748,7 @@ public sealed partial class MainWindow : Window
 
         if (e.Delta.Y > 0 && slot.Scroll.ScrollBarMaximum.Y > 0.5)
         {
+            StopSmoothScroll();
             slot.UserScrolledManually = true;
             GetOwnerScrollState(slot.Owner)?.UnpinAt(slot.Scroll.Offset.Y, slot.BottomSpacer.Height);
         }
@@ -3697,9 +3799,13 @@ public sealed partial class MainWindow : Window
                 slot.Scroll.Offset.Y,
                 slot.Scroll.ScrollBarMaximum.Y,
                 slot.BottomSpacer.Height);
-            if (shouldFollowBottom)
+            if (!state.IsPinnedToBottom)
             {
-                OnScrollToBottomRequested(force: false);
+                StopSmoothScroll();
+            }
+            else if (shouldFollowBottom)
+            {
+                StartSmoothScrollToBottom(slot);
             }
         }
 
