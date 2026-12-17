@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using AiManager.Controls;
 using AiManager.Host;
 using AiManager.Models;
 using AiManager.Services;
@@ -303,5 +304,23 @@ public sealed class SmoothStreamingAndScrollTests
         }
 
         Assert.Equal(260.0, SmoothStreamRevealHelper.ComputeNextRevealHeight(259.6, 260.0));
+    }
+
+    [Fact]
+    public void SimpleMarkdownBlock_DoesNotThrowWhenDetachedAndDataContextCleared()
+    {
+        var block = new SimpleMarkdownBlock
+        {
+            Markdown = "---",
+            SmoothReveal = true,
+            DataContext = new AssistantMessageItem
+            {
+                Markdown = "---",
+                IsLiveReveal = true
+            }
+        };
+
+        block.DataContext = null;
+        block.Markdown = string.Empty;
     }
 }

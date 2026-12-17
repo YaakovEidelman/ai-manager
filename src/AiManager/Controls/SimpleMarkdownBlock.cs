@@ -65,6 +65,13 @@ public sealed class SimpleMarkdownBlock : StackPanel
         _isRevealingHeight = false;
         _revealedHeight = 0;
         _targetRevealHeight = 0;
+        if (!_isAttachedToVisualTree)
+        {
+            _lastRenderedMarkdown = null;
+            _lastRenderedBlocks = null;
+            return;
+        }
+
         SyncMarkdownPresentation();
     }
 
@@ -867,27 +874,27 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
     private MarkdownPalette GetPalette()
     {
-        var theme = ActualThemeVariant;
-        if (Application.Current is not null && PaletteCache.TryGetValue(theme, out var cached))
+        var theme = ActualThemeVariant ?? Application.Current?.ActualThemeVariant ?? Avalonia.Styling.ThemeVariant.Default;
+        if (Application.Current is not null && theme is not null && PaletteCache.TryGetValue(theme, out var cached))
         {
             return cached;
         }
 
         var palette = new MarkdownPalette(
-            ResolveBrush("TextPrimary", "#0F172A"),
-            ResolveBrush("TextDim", "#475569"),
-            ResolveBrush("TextMuted", "#64748B"),
-            ResolveBrush("BgInlineCode", "#120F172A"),
-            ResolveBrush("TextCode", "#1E293B"),
-            ResolveBrush("TextLink", "#2563EB"),
-            ResolveBrush("AccentNeedsYou", "#D97706"),
-            ResolveBrush("DiffAddBg", "#1F16A34A"),
-            ResolveBrush("DiffAddText", "#15803D"),
-            ResolveBrush("DiffRemoveBg", "#1FDC2626"),
-            ResolveBrush("DiffRemoveText", "#DC2626"),
-            ResolveBrush("BorderSubtle", "#E2E8F0"));
+            ResolveBrush("TextPrimary", "#0F172A", theme),
+            ResolveBrush("TextDim", "#475569", theme),
+            ResolveBrush("TextMuted", "#64748B", theme),
+            ResolveBrush("BgInlineCode", "#120F172A", theme),
+            ResolveBrush("TextCode", "#1E293B", theme),
+            ResolveBrush("TextLink", "#2563EB", theme),
+            ResolveBrush("AccentNeedsYou", "#D97706", theme),
+            ResolveBrush("DiffAddBg", "#1F16A34A", theme),
+            ResolveBrush("DiffAddText", "#15803D", theme),
+            ResolveBrush("DiffRemoveBg", "#1FDC2626", theme),
+            ResolveBrush("DiffRemoveText", "#DC2626", theme),
+            ResolveBrush("BorderSubtle", "#E2E8F0", theme));
 
-        if (Application.Current is not null)
+        if (Application.Current is not null && theme is not null)
         {
             PaletteCache[theme] = palette;
         }
@@ -895,10 +902,10 @@ public sealed class SimpleMarkdownBlock : StackPanel
         return palette;
     }
 
-    private IBrush ResolveBrush(string key, string fallbackHex)
+    private IBrush ResolveBrush(string key, string fallbackHex, Avalonia.Styling.ThemeVariant? theme)
     {
         if (Application.Current is not null &&
-            Application.Current.TryFindResource(key, ActualThemeVariant, out var resource) &&
+            Application.Current.TryFindResource(key, theme, out var resource) &&
             resource is IBrush brush)
         {
             return brush;
