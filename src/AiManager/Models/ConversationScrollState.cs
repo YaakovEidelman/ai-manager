@@ -73,6 +73,14 @@ public sealed class ConversationScrollState
         if (offsetDeltaY > 0.5)
         {
             NavMessageIndex = null;
+            if (IsPinnedToBottom && clampedSpacer <= 0.5)
+            {
+                HasSavedPosition = true;
+                OffsetY = clampedOffset;
+                BottomSpacerHeight = 0;
+                return clampedMax > clampedOffset + 0.5;
+            }
+
             Capture(clampedOffset, clampedMax, clampedSpacer);
             return false;
         }
@@ -126,15 +134,18 @@ public sealed class ConversationScrollState
         return Math.Clamp(OffsetY, 0, clampedMax);
     }
 
-    public static double ComputeNextSmoothScrollY(double currentY, double targetY)
+    public static double ComputeNextSmoothScrollY(double currentY, double targetY, double dtSeconds = 1.0 / 60.0)
     {
         var delta = targetY - currentY;
-        if (delta <= 0.75)
+        if (delta <= 0.5)
         {
             return targetY;
         }
 
-        var step = Math.Max(2.0, delta * 0.24);
+        var clampedDt = Math.Clamp(dtSeconds, 0.004, 0.05);
+        var factor = 1.0 - Math.Exp(-clampedDt * 14.0);
+        var minStep = Math.Max(0.75, clampedDt * 120.0);
+        var step = Math.Max(minStep, delta * factor);
         return Math.Min(targetY, currentY + step);
     }
 

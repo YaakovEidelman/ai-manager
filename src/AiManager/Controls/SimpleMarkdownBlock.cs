@@ -9,7 +9,6 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace AiManager.Controls;
@@ -28,10 +27,16 @@ public sealed class SimpleMarkdownBlock : StackPanel
     private IReadOnlyList<MarkdownBlock>? _lastRenderedBlocks;
     private string? _lastRenderedMarkdown;
     private bool _hasUnresolvedLocalImages;
-    private DispatcherTimer? _revealTimer;
-    private int _displayedLength;
     private bool _initializedRevealForItem;
     private bool _isAttachedToVisualTree;
+    private bool _isRevealingHeight;
+    private bool _revealAnimating;
+    private bool _revealFramePending;
+    private double _revealedHeight;
+    private double _targetRevealHeight;
+    private TimeSpan? _lastRevealFrameTimestamp;
+    private LinearGradientBrush? _revealFadeMask;
+    private GradientStop? _revealFadeStop;
 
     public SimpleMarkdownBlock()
     {
@@ -54,9 +59,12 @@ public sealed class SimpleMarkdownBlock : StackPanel
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        StopRevealTimer();
+        StopRevealAnimation();
+        ClearRevealVisuals();
         _initializedRevealForItem = false;
-        _displayedLength = 0;
+        _isRevealingHeight = false;
+        _revealedHeight = 0;
+        _targetRevealHeight = 0;
         SyncMarkdownPresentation();
     }
 
@@ -86,7 +94,8 @@ public sealed class SimpleMarkdownBlock : StackPanel
     {
         base.OnDetachedFromVisualTree(e);
         _isAttachedToVisualTree = false;
-        StopRevealTimer();
+        StopRevealAnimation();
+        ClearRevealVisuals();
         _lastRenderedMarkdown = null;
         _lastRenderedBlocks = null;
         ClearBitmaps();
@@ -105,11 +114,11 @@ public sealed class SimpleMarkdownBlock : StackPanel
     private void SyncMarkdownPresentation()
     {
         var target = Markdown ?? string.Empty;
+        RenderMarkdownText(target);
+
         if (!SmoothReveal)
         {
-            StopRevealTimer();
-            _displayedLength = target.Length;
-            RenderMarkdownText(target);
+            FinishRevealImmediately();
             return;
         }
 
@@ -119,124 +128,196 @@ public sealed class SimpleMarkdownBlock : StackPanel
             _initializedRevealForItem = true;
             if (item is not null &&
                 !item.IsStreaming &&
-                (item.RevealedLength >= target.Length || DateTimeOffset.UtcNow - item.LastUpdatedUtc > LiveRevealStaleThreshold))
+                (DateTimeOffset.UtcNow - item.LastUpdatedUtc > LiveRevealStaleThreshold ||
+                 (target.Length > 0 && item.RevealedLength >= target.Length)))
             {
-                _displayedLength = target.Length;
                 item.RevealedLength = target.Length;
                 item.IsLiveReveal = false;
-                StopRevealTimer();
-                RenderMarkdownText(target);
+                FinishRevealImmediately();
                 return;
             }
 
-            _displayedLength = item is not null ? Math.Clamp(item.RevealedLength, 0, target.Length) : 0;
+            _revealedHeight = item is not null ? Math.Max(0, item.RevealedHeight) : 0;
+            _isRevealingHeight = true;
+        }
+        else if (!_isRevealingHeight)
+        {
+            _isRevealingHeight = true;
+            _revealedHeight = Math.Max(0, Bounds.Height > 0 ? Bounds.Height : _targetRevealHeight);
         }
 
-        if (target.Length < _displayedLength)
-        {
-            _displayedLength = target.Length;
-            if (item is not null)
-            {
-                item.RevealedLength = _displayedLength;
-            }
+        InvalidateMeasure();
+        EnsureRevealAnimationRunning();
+    }
 
-            RenderMarkdownText(target);
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var natural = base.MeasureOverride(availableSize);
+        _targetRevealHeight = natural.Height;
+
+        if (!_isRevealingHeight || !SmoothReveal)
+        {
+            return natural;
+        }
+
+        if (_revealedHeight > _targetRevealHeight)
+        {
+            _revealedHeight = _targetRevealHeight;
+        }
+
+        if (_targetRevealHeight <= 0.5 || _revealedHeight >= _targetRevealHeight - 0.5)
+        {
+            _revealedHeight = _targetRevealHeight;
+            ClearRevealVisuals();
+            return natural;
+        }
+
+        ClipToBounds = true;
+        UpdateRevealFadeMask(_revealedHeight);
+        EnsureRevealAnimationRunning();
+        return new Size(natural.Width, Math.Max(0, _revealedHeight));
+    }
+
+    private void EnsureRevealAnimationRunning()
+    {
+        if (!_isAttachedToVisualTree || !SmoothReveal || !_isRevealingHeight)
+        {
             return;
         }
 
-        if (_displayedLength < target.Length)
+        if (TopLevel.GetTopLevel(this) is not { } topLevel)
         {
-            if (_displayedLength > 0 && _lastRenderedMarkdown is null)
-            {
-                RenderMarkdownText(target[.._displayedLength]);
-            }
+            return;
+        }
 
-            if (_isAttachedToVisualTree)
+        _revealAnimating = true;
+        if (!_revealFramePending)
+        {
+            _revealFramePending = true;
+            topLevel.RequestAnimationFrame(OnRevealFrame);
+        }
+    }
+
+    private void StopRevealAnimation()
+    {
+        _revealAnimating = false;
+        _lastRevealFrameTimestamp = null;
+    }
+
+    private void FinishRevealImmediately()
+    {
+        StopRevealAnimation();
+        _isRevealingHeight = false;
+        ClearRevealVisuals();
+        InvalidateMeasure();
+    }
+
+    private void ClearRevealVisuals()
+    {
+        if (ClipToBounds)
+        {
+            ClipToBounds = false;
+        }
+
+        if (OpacityMask is not null)
+        {
+            OpacityMask = null;
+        }
+    }
+
+    private void UpdateRevealFadeMask(double height)
+    {
+        var fadeStart = height <= 6.0 ? 0.0 : Math.Clamp((height - 22.0) / height, 0.0, 0.98);
+        if (_revealFadeMask is null || _revealFadeStop is null)
+        {
+            _revealFadeStop = new GradientStop(Colors.Black, fadeStart);
+            _revealFadeMask = new LinearGradientBrush
             {
-                StartRevealTimer();
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Colors.Black, 0.0),
+                    _revealFadeStop,
+                    new GradientStop(Colors.Transparent, 1.0)
+                }
+            };
+        }
+        else
+        {
+            _revealFadeStop.Offset = fadeStart;
+        }
+
+        if (!ReferenceEquals(OpacityMask, _revealFadeMask))
+        {
+            OpacityMask = _revealFadeMask;
+        }
+    }
+
+    private void OnRevealFrame(TimeSpan timestamp)
+    {
+        _revealFramePending = false;
+        if (!_revealAnimating || !_isAttachedToVisualTree || !SmoothReveal)
+        {
+            StopRevealAnimation();
+            ClearRevealVisuals();
+            return;
+        }
+
+        var dt = _lastRevealFrameTimestamp is { } prev
+            ? (timestamp - prev).TotalSeconds
+            : 1.0 / 60.0;
+        _lastRevealFrameTimestamp = timestamp;
+
+        if (_targetRevealHeight <= 0.5)
+        {
+            if (Children.Count > 0 && TopLevel.GetTopLevel(this) is { } pendingTop)
+            {
+                _revealFramePending = true;
+                pendingTop.RequestAnimationFrame(OnRevealFrame);
+            }
+            else
+            {
+                StopRevealAnimation();
             }
 
             return;
         }
 
-        StopRevealTimer();
-        RenderMarkdownText(target);
+        _revealedHeight = SmoothStreamRevealHelper.ComputeNextRevealHeight(_revealedHeight, _targetRevealHeight, dt);
+        var item = DataContext as AssistantMessageItem;
         if (item is not null)
         {
-            item.RevealedLength = target.Length;
-            if (!item.IsStreaming)
-            {
-                item.IsLiveReveal = false;
-            }
-        }
-    }
-
-    private void StartRevealTimer()
-    {
-        if (_revealTimer is null)
-        {
-            _revealTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(25)
-            };
-            _revealTimer.Tick += OnRevealTimerTick;
+            item.RevealedHeight = _revealedHeight;
         }
 
-        if (!_revealTimer.IsEnabled)
+        if (_revealedHeight >= _targetRevealHeight - 0.5)
         {
-            _revealTimer.Start();
-        }
-    }
-
-    private void StopRevealTimer()
-    {
-        if (_revealTimer is { IsEnabled: true })
-        {
-            _revealTimer.Stop();
-        }
-    }
-
-    private void OnRevealTimerTick(object? sender, EventArgs e)
-    {
-        if (!SmoothReveal || !_isAttachedToVisualTree)
-        {
-            StopRevealTimer();
-            return;
-        }
-
-        var target = Markdown ?? string.Empty;
-        var item = DataContext as AssistantMessageItem;
-        if (_displayedLength >= target.Length)
-        {
-            StopRevealTimer();
-            RenderMarkdownText(target);
+            _revealedHeight = _targetRevealHeight;
+            StopRevealAnimation();
+            ClearRevealVisuals();
             if (item is not null)
             {
-                item.RevealedLength = target.Length;
+                item.RevealedHeight = _targetRevealHeight;
                 if (!item.IsStreaming)
                 {
+                    _isRevealingHeight = false;
+                    item.RevealedLength = (Markdown ?? string.Empty).Length;
                     item.IsLiveReveal = false;
                 }
             }
 
+            InvalidateMeasure();
             return;
         }
 
-        _displayedLength = SmoothStreamRevealHelper.ComputeNextRevealLength(target, _displayedLength);
-        if (item is not null)
-        {
-            item.RevealedLength = _displayedLength;
-        }
+        UpdateRevealFadeMask(_revealedHeight);
+        InvalidateMeasure();
 
-        RenderMarkdownText(target[.._displayedLength]);
-
-        if (_displayedLength >= target.Length)
+        if (TopLevel.GetTopLevel(this) is { } nextTop)
         {
-            StopRevealTimer();
-            if (item is not null && !item.IsStreaming)
-            {
-                item.IsLiveReveal = false;
-            }
+            _revealFramePending = true;
+            nextTop.RequestAnimationFrame(OnRevealFrame);
         }
     }
 

@@ -171,6 +171,7 @@ public sealed partial class AssistantMessageItem : ConversationItem
 
     public bool IsStreaming { get; set; }
     public int RevealedLength { get; set; }
+    public double RevealedHeight { get; set; }
     public DateTimeOffset LastUpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 

@@ -25,4 +25,19 @@ public static class SmoothStreamRevealHelper
 
         return next;
     }
+
+    public static double ComputeNextRevealHeight(double currentHeight, double targetHeight, double dtSeconds = 1.0 / 60.0)
+    {
+        var remaining = targetHeight - currentHeight;
+        if (remaining <= 0.5)
+        {
+            return targetHeight;
+        }
+
+        var clampedDt = Math.Clamp(dtSeconds, 0.004, 0.05);
+        var factor = 1.0 - Math.Exp(-clampedDt * 10.0);
+        var minStep = Math.Max(1.2, clampedDt * 180.0);
+        var step = Math.Max(minStep, remaining * factor);
+        return Math.Min(targetHeight, currentHeight + step);
+    }
 }

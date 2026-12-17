@@ -23,8 +23,11 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _shellsRefreshTimer;
     private DispatcherTimer? _cacheClockTimer;
     private DispatcherTimer? _coldSwitchTimer;
-    private DispatcherTimer? _smoothScrollTimer;
     private ConversationViewSlot? _smoothScrollTargetSlot;
+    private bool _smoothScrollActive;
+    private bool _smoothScrollFramePending;
+    private TimeSpan? _lastSmoothScrollFrame;
+    private double? _pendingSmoothScrollOffsetY;
     private Action? _pendingColdSwitchAction;
     private bool _scrollQueued;
     private bool _forceScroll;
@@ -505,34 +508,27 @@ public sealed partial class MainWindow : Window
         }
 
         _smoothScrollTargetSlot = slot;
-        if (_smoothScrollTimer is null)
+        _smoothScrollActive = true;
+        if (!_smoothScrollFramePending)
         {
-            _smoothScrollTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(16)
-            };
-            _smoothScrollTimer.Tick += OnSmoothScrollTick;
-        }
-
-        if (!_smoothScrollTimer.IsEnabled)
-        {
-            _smoothScrollTimer.Start();
+            _smoothScrollFramePending = true;
+            RequestAnimationFrame(OnSmoothScrollFrame);
         }
     }
 
     private void StopSmoothScroll()
     {
+        _smoothScrollActive = false;
         _smoothScrollTargetSlot = null;
-        if (_smoothScrollTimer is { IsEnabled: true })
-        {
-            _smoothScrollTimer.Stop();
-        }
+        _lastSmoothScrollFrame = null;
+        _pendingSmoothScrollOffsetY = null;
     }
 
-    private void OnSmoothScrollTick(object? sender, EventArgs e)
+    private void OnSmoothScrollFrame(TimeSpan timestamp)
     {
+        _smoothScrollFramePending = false;
         var slot = _smoothScrollTargetSlot;
-        if (slot is null || _isSwitchingSlot || _isJumpingToDot || !slot.Scroll.IsVisible)
+        if (!_smoothScrollActive || slot is null || _isSwitchingSlot || _isJumpingToDot || !slot.Scroll.IsVisible)
         {
             StopSmoothScroll();
             return;
@@ -554,6 +550,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var dt = _lastSmoothScrollFrame is { } prev
+            ? (timestamp - prev).TotalSeconds
+            : 1.0 / 60.0;
+        _lastSmoothScrollFrame = timestamp;
+
         var currentY = slot.Scroll.Offset.Y;
         var targetY = slot.Scroll.ScrollBarMaximum.Y;
         if (targetY <= currentY + 0.5)
@@ -562,7 +563,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var nextY = ConversationScrollState.ComputeNextSmoothScrollY(currentY, targetY);
+        var nextY = ConversationScrollState.ComputeNextSmoothScrollY(currentY, targetY, dt);
+        _pendingSmoothScrollOffsetY = nextY;
         _programmaticScrollDepth++;
         try
         {
@@ -576,7 +578,11 @@ public sealed partial class MainWindow : Window
         if (targetY - nextY <= 0.5)
         {
             StopSmoothScroll();
+            return;
         }
+
+        _smoothScrollFramePending = true;
+        RequestAnimationFrame(OnSmoothScrollFrame);
     }
 
     private void OnScrollToBottomRequested(bool force)
@@ -3789,7 +3795,14 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        if (Math.Abs(e.OffsetDelta.Y) > 0.5)
+        var isOwnSmoothStep = _pendingSmoothScrollOffsetY is double expectedY &&
+                              e.OffsetDelta.Y >= -0.5 &&
+                              Math.Abs(slot.Scroll.Offset.Y - expectedY) <= 2.0;
+        if (isOwnSmoothStep)
+        {
+            _pendingSmoothScrollOffsetY = null;
+        }
+        else if (Math.Abs(e.OffsetDelta.Y) > 0.5)
         {
             slot.UserScrolledManually = true;
         }

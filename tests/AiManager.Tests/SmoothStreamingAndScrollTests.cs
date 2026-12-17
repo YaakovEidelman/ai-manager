@@ -244,5 +244,64 @@ public sealed class SmoothStreamingAndScrollTests
 
         Assert.Equal(target, current);
         Assert.Equal(400.0, ConversationScrollState.ComputeNextSmoothScrollY(399.5, 400.0));
+
+        var dt60 = SmoothStreamRevealHelper.ComputeNextRevealHeight(0, 300, 1.0 / 60.0);
+        var dt120 = SmoothStreamRevealHelper.ComputeNextRevealHeight(0, 300, 1.0 / 120.0);
+        Assert.True(dt120 > 0);
+        Assert.True(dt60 > dt120);
+
+        var scroll60 = ConversationScrollState.ComputeNextSmoothScrollY(0, 300, 1.0 / 60.0);
+        var scroll120 = ConversationScrollState.ComputeNextSmoothScrollY(0, 300, 1.0 / 120.0);
+        Assert.True(scroll120 > 0);
+        Assert.True(scroll60 > scroll120);
+    }
+
+    [Fact]
+    public void ConversationScrollState_ApplyScrollDelta_StaysPinnedDuringDownwardSmoothStepsAndUnpinsUpward()
+    {
+        var state = new ConversationScrollState();
+        Assert.True(state.IsPinnedToBottom);
+
+        Assert.True(state.ApplyScrollDelta(
+            offsetDeltaY: 45,
+            extentDeltaY: 20,
+            offsetY: 1645,
+            maxScrollY: 2020,
+            bottomSpacerHeight: 0));
+        Assert.True(state.IsPinnedToBottom);
+
+        Assert.False(state.ApplyScrollDelta(
+            offsetDeltaY: -10,
+            extentDeltaY: 0,
+            offsetY: 1635,
+            maxScrollY: 2020,
+            bottomSpacerHeight: 0));
+        Assert.False(state.IsPinnedToBottom);
+        Assert.Equal(1635, state.OffsetY);
+    }
+
+    [Fact]
+    public void SmoothStreamRevealHelper_ComputeNextRevealHeight_EasesAcrossRatesAndSnaps()
+    {
+        foreach (var dt in new[] { 1.0 / 60.0, 1.0 / 120.0 })
+        {
+            var h = 0.0;
+            var target = 260.0;
+            var frames = 0;
+
+            while (h < target)
+            {
+                var next = SmoothStreamRevealHelper.ComputeNextRevealHeight(h, target, dt);
+                Assert.True(next > h);
+                Assert.True(next <= target);
+                h = next;
+                frames++;
+                Assert.True(frames < 300);
+            }
+
+            Assert.Equal(target, h);
+        }
+
+        Assert.Equal(260.0, SmoothStreamRevealHelper.ComputeNextRevealHeight(259.6, 260.0));
     }
 }
