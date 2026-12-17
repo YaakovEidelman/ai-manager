@@ -33,6 +33,79 @@ public sealed class ConversationScrollState
         NavMessageIndex = null;
     }
 
+    public void UnpinAt(double offsetY, double bottomSpacerHeight)
+    {
+        HasSavedPosition = true;
+        OffsetY = Math.Max(0, offsetY);
+        BottomSpacerHeight = Math.Max(0, bottomSpacerHeight);
+        IsPinnedToBottom = false;
+        NavMessageIndex = null;
+    }
+
+    public bool ApplyScrollDelta(
+        double offsetDeltaY,
+        double extentDeltaY,
+        double offsetY,
+        double maxScrollY,
+        double bottomSpacerHeight)
+    {
+        var clampedOffset = Math.Max(0, offsetY);
+        var clampedMax = Math.Max(0, maxScrollY);
+        var clampedSpacer = Math.Max(0, bottomSpacerHeight);
+
+        if (offsetDeltaY < -0.5)
+        {
+            var clampedByShrink = extentDeltaY < -0.5 &&
+                                 clampedSpacer <= 0.5 &&
+                                 clampedOffset >= clampedMax - BottomSnapTolerance;
+            if (clampedByShrink && IsPinnedToBottom)
+            {
+                HasSavedPosition = true;
+                OffsetY = clampedOffset;
+                BottomSpacerHeight = 0;
+                return false;
+            }
+
+            UnpinAt(clampedOffset, clampedSpacer);
+            return false;
+        }
+
+        if (offsetDeltaY > 0.5)
+        {
+            NavMessageIndex = null;
+            Capture(clampedOffset, clampedMax, clampedSpacer);
+            return false;
+        }
+
+        if (IsPinnedToBottom && clampedSpacer <= 0.5)
+        {
+            return clampedMax > clampedOffset + 0.5;
+        }
+
+        if (!IsPinnedToBottom)
+        {
+            BottomSpacerHeight = clampedSpacer;
+        }
+
+        return false;
+    }
+
+    public void CaptureForSlotDeactivation(double offsetY, double maxScrollY, double bottomSpacerHeight)
+    {
+        if (IsPinnedToBottom)
+        {
+            HasSavedPosition = true;
+            IsPinnedToBottom = true;
+            BottomSpacerHeight = 0;
+            return;
+        }
+
+        HasSavedPosition = true;
+        OffsetY = Math.Max(0, offsetY);
+        BottomSpacerHeight = Math.Max(0, bottomSpacerHeight);
+        IsPinnedToBottom = false;
+    }
+
     public void Reset()
     {
         HasSavedPosition = false;

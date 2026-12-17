@@ -47,6 +47,9 @@ public sealed partial class MainViewModel : ObservableObject
     private AgentViewModel? _editingAgent;
     private bool _isSwappingDraft;
     private bool _isBatchSelecting;
+    private bool _isRestoringPersistedState;
+    private string? _pendingRestoreSubagentId;
+    private string? _pendingRestoreAgentId;
     private readonly string? _userProfileOverride;
 
     internal bool IsBatchSelecting => _isBatchSelecting;
@@ -402,14 +405,26 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HostStatusText))]
     [NotifyPropertyChangedFor(nameof(CanStopHost))]
+    [NotifyPropertyChangedFor(nameof(HostModalStatusLabel))]
+    [NotifyPropertyChangedFor(nameof(StopHostActionLabel))]
     private bool _isHostConnected;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HostPidText))]
     private int? _hostPid;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HostStatusText))]
+    [NotifyPropertyChangedFor(nameof(HostSessionsSummaryText))]
     private int _hostActiveSessionCount;
+
+    [ObservableProperty]
+    private bool _isHostModalOpen;
+
+    [ObservableProperty]
+    private bool _isHostModalRefreshing;
+
+    public ObservableCollection<HostSessionDisplayItem> HostSessions { get; } = [];
 
     [ObservableProperty]
     private bool _isSessionsManagerOpen;
@@ -702,7 +717,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsPaletteOpen || IsNewAgentOpen || IsEditAgentOpen || IsSettingsOpen ||
         IsDeleteAgentConfirmOpen || IsDeleteGroupConfirmOpen || IsGroupModalOpen ||
         IsShellsModalOpen || IsPromptModalOpen || IsRawJsonModalOpen ||
-        IsPermissionsModalOpen || IsSessionsManagerOpen || IsSearchModalOpen;
+        IsPermissionsModalOpen || IsSessionsManagerOpen || IsSearchModalOpen ||
+        IsHostModalOpen;
     public bool IsEmptyWorkspaceVisible => !HasActiveSelection;
     public bool IsChatWorkspaceVisible => HasActiveSelection;
     public bool IsViewingSubagent => SelectedSubagent is not null;
@@ -748,6 +764,16 @@ public sealed partial class MainViewModel : ObservableObject
     public string HostStatusText => IsHostConnected
         ? (HostActiveSessionCount > 0 ? $"host on \u00b7 {HostActiveSessionCount} live" : "host on")
         : "local mode";
+    public bool HasHostSessions => HostSessions.Count > 0;
+    public string HostModalStatusLabel => IsHostConnected ? "Connected" : "Offline (local mode)";
+    public string HostPidText => HostPid.HasValue ? HostPid.Value.ToString() : "\u2014";
+    public string HostSocketPathText => HostPaths.GetDefaultSocketPath();
+    public string HostSessionsSummaryText => HostSessions.Count == 0
+        ? "No tracked sessions"
+        : $"{HostActiveSessionCount} live \u00b7 {HostSessions.Count} total";
+    public string StopHostActionLabel => IsHostConnected
+        ? "Stop background host & quit"
+        : "Stop all sessions & quit";
     private bool DisableHooks => _config.DisableHooks ?? true;
     private bool EnableChrome => _config.EnableChrome ?? true;
 
@@ -881,6 +907,14 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        SelectedAgent?.NotifyCacheClockChanged();
+        if (!_isRestoringPersistedState)
+        {
+            _pendingRestoreSubagentId = null;
+            _pendingRestoreAgentId = null;
+            PersistSelectedChatToConfig();
+        }
+
         RefreshProjectSkills(newValue?.WorkingDirectory);
         LoadActiveDraft();
     }
@@ -913,7 +947,51 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (!_isBatchSelecting)
         {
+            SelectedSubagent?.NotifyCacheClockChanged();
+            if (!_isRestoringPersistedState)
+            {
+                _pendingRestoreSubagentId = null;
+                _pendingRestoreAgentId = null;
+                PersistSelectedChatToConfig();
+            }
+
             LoadActiveDraft();
+        }
+    }
+
+    public void RefreshActiveCacheClock()
+    {
+        SelectedAgent?.NotifyCacheClockChanged();
+        SelectedSubagent?.NotifyCacheClockChanged();
+    }
+
+    private void PersistSelectedChatToConfig()
+    {
+        if (_isRestoringPersistedState || _isBatchSelecting)
+        {
+            return;
+        }
+
+        var agentId = SelectedAgent?.Id;
+        var subId = SelectedSubagent is { } sub ? AgentViewModel.GetSubagentPersistenceKey(sub) : null;
+        if (string.Equals(_config.LastSelectedAgentId, agentId, StringComparison.Ordinal) &&
+            string.Equals(_config.LastSelectedSubagentId, subId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _config.LastSelectedAgentId = agentId;
+        _config.LastSelectedSubagentId = subId;
+        _store.SaveConfig(_config);
+    }
+
+    private static void ExpandSubagentAncestors(SubagentViewModel subagent)
+    {
+        var current = subagent.ParentSubagent;
+        while (current is not null)
+        {
+            current.IsChildrenExpanded = true;
+            current = current.ParentSubagent;
         }
     }
 
@@ -1279,6 +1357,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
+        IsHostModalOpen = false;
 
         AttachRawJsonSource(agent, sub);
         RawJsonModalTitle = sub is not null
@@ -1342,6 +1421,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsSearchModalOpen = false;
         IsGroupModalOpen = false;
         IsSessionsManagerOpen = false;
+        IsHostModalOpen = false;
 
         AttachPermissionsAgent(target);
         PermissionsTargetScope = CanUseProjectPermissionScope
@@ -2298,7 +2378,10 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 _ = targetAgent.RunLocalShellCommandAsync(bangCommand, _config.Environment);
                 targetAgent.ScrollState.PinToBottom();
-                ScrollToBottomRequested?.Invoke(true);
+                if (ReferenceEquals(SelectedAgent, targetAgent) && SelectedSubagent is null)
+                {
+                    ScrollToBottomRequested?.Invoke(true);
+                }
             }
 
             return;
@@ -2320,6 +2403,7 @@ public sealed partial class MainViewModel : ObservableObject
             InputText = string.Empty;
             IsSlashPopupOpen = false;
             _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+            targetAgent.ScrollState.PinToBottom();
             await targetAgent.SetRemoteControlAsync(
                 rcEnabled,
                 _claudePath,
@@ -2328,8 +2412,10 @@ public sealed partial class MainViewModel : ObservableObject
                 _config.Environment,
                 EnableChrome,
                 announceUrl: true);
-            targetAgent.ScrollState.PinToBottom();
-            ScrollToBottomRequested?.Invoke(true);
+            if (ReferenceEquals(SelectedAgent, targetAgent) && SelectedSubagent is null)
+            {
+                ScrollToBottomRequested?.Invoke(true);
+            }
             return;
         }
 
@@ -2361,9 +2447,12 @@ public sealed partial class MainViewModel : ObservableObject
                 ?.Description;
         }
 
-        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl, sendImmediately, slashDescription);
         targetAgent.ScrollState.PinToBottom();
-        ScrollToBottomRequested?.Invoke(true);
+        await targetAgent.SendMessageAsync(outgoing, _claudePath, DisableHooks, _config.PermissionMode, _config.Environment, EnableChrome, _config.AutoRemoteControl, sendImmediately, slashDescription);
+        if (ReferenceEquals(SelectedAgent, targetAgent) && SelectedSubagent is null)
+        {
+            ScrollToBottomRequested?.Invoke(true);
+        }
     }
 
     public async Task ForkAgentAsync(AgentViewModel source, string? customName = null)
@@ -4009,6 +4098,113 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    public async Task OpenHostModalAsync()
+    {
+        CloseOtherModalsForGroup();
+        IsGroupModalOpen = false;
+        IsHostModalOpen = true;
+        await RefreshHostModalAsync();
+    }
+
+    [RelayCommand]
+    public async Task RefreshHostModalAsync()
+    {
+        IsHostModalRefreshing = true;
+        try
+        {
+            var items = new List<HostSessionDisplayItem>();
+            var now = DateTimeOffset.UtcNow;
+
+            if (_hostClient is { IsConnected: true } client)
+            {
+                try
+                {
+                    var sessions = await client.ListSessionsAsync();
+                    HostActiveSessionCount = sessions.Count(s => s.IsRunning);
+                    foreach (var s in sessions
+                        .OrderByDescending(x => x.IsRunning)
+                        .ThenByDescending(x => x.LastActivityUtc))
+                    {
+                        var agent = _allAgents.FirstOrDefault(a =>
+                            string.Equals(a.Id, s.AgentId, StringComparison.Ordinal));
+                        var folderFallback = string.IsNullOrWhiteSpace(s.WorkingDirectory)
+                            ? s.AgentId
+                            : Path.GetFileName(s.WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                        var displayName = !string.IsNullOrWhiteSpace(agent?.Name)
+                            ? agent.Name
+                            : (!string.IsNullOrWhiteSpace(folderFallback) ? folderFallback : s.AgentId);
+
+                        items.Add(new HostSessionDisplayItem
+                        {
+                            AgentId = s.AgentId,
+                            AgentName = displayName,
+                            WorkingDirectory = s.WorkingDirectory,
+                            ClaudeSessionId = s.ClaudeSessionId,
+                            IsRunning = s.IsRunning,
+                            StatusText = s.IsRunning
+                                ? "running"
+                                : (s.ExitCode.HasValue ? $"exited ({s.ExitCode.Value})" : "stopped"),
+                            BufferedLinesText = $"{s.BufferedLineCount:N0} lines",
+                            LastActivityText = FormatRelativeTime(s.LastActivityUtc, now)
+                        });
+                    }
+                }
+                catch
+                {
+                }
+            }
+            else
+            {
+                var runningLocal = _allAgents.Where(a => a.IsProcessRunning).ToList();
+                foreach (var a in runningLocal)
+                {
+                    items.Add(new HostSessionDisplayItem
+                    {
+                        AgentId = a.Id,
+                        AgentName = a.Name,
+                        WorkingDirectory = a.WorkingDirectory,
+                        ClaudeSessionId = a.SessionId,
+                        IsRunning = true,
+                        StatusText = "running (local)",
+                        BufferedLinesText = "in-process",
+                        LastActivityText = FormatRelativeTime(a.Record.UpdatedAtUtc, now)
+                    });
+                }
+            }
+
+            HostSessions.Clear();
+            foreach (var item in items)
+            {
+                HostSessions.Add(item);
+            }
+
+            OnPropertyChanged(nameof(HasHostSessions));
+            OnPropertyChanged(nameof(HostSessionsSummaryText));
+        }
+        finally
+        {
+            IsHostModalRefreshing = false;
+        }
+    }
+
+    [RelayCommand]
+    public void CloseHostModal()
+    {
+        IsHostModalOpen = false;
+    }
+
+    private static string FormatRelativeTime(DateTimeOffset utc, DateTimeOffset nowUtc)
+    {
+        var elapsed = nowUtc - utc;
+        if (elapsed < TimeSpan.FromMinutes(1))
+        {
+            return "just now";
+        }
+
+        return $"{PromptCacheHelper.FormatDuration(elapsed)} ago";
+    }
+
     private void CloseOtherModalsForGroup()
     {
         IsPaletteOpen = false;
@@ -4024,6 +4220,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsDeleteGroupConfirmOpen = false;
         IsSearchModalOpen = false;
         IsSessionsManagerOpen = false;
+        IsHostModalOpen = false;
     }
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -4033,7 +4230,7 @@ public sealed partial class MainViewModel : ObservableObject
             nameof(IsSettingsOpen) or nameof(IsDeleteAgentConfirmOpen) or nameof(IsDeleteGroupConfirmOpen) or
             nameof(IsGroupModalOpen) or nameof(IsShellsModalOpen) or nameof(IsPromptModalOpen) or
             nameof(IsRawJsonModalOpen) or nameof(IsPermissionsModalOpen) or nameof(IsSessionsManagerOpen) or
-            nameof(IsSearchModalOpen))
+            nameof(IsSearchModalOpen) or nameof(IsHostModalOpen))
         {
             OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
         }
@@ -4255,6 +4452,7 @@ public sealed partial class MainViewModel : ObservableObject
                     if (payload is not null)
                     {
                         agent.AttachToHostSession(client, payload);
+                        TryRestorePendingSubagent(agent);
                     }
                 }
             }
@@ -4269,6 +4467,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task DisconnectWindowAsync()
     {
+        PersistSelectedChatToConfig();
         var client = _hostClient;
         if (client is { IsConnected: true })
         {
@@ -4296,6 +4495,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task ShutdownHostAndQuitAsync()
     {
+        PersistSelectedChatToConfig();
         if (_isDirtyForSave)
         {
             await FlushSaveAsync();
@@ -4328,6 +4528,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task ShutdownAllAsync()
     {
+        PersistSelectedChatToConfig();
         SaveAgents();
         await FlushSaveAsync();
         var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();
@@ -4360,6 +4561,7 @@ public sealed partial class MainViewModel : ObservableObject
                     if (payload is not null)
                     {
                         agent.AttachToHostSession(client, payload);
+                        TryRestorePendingSubagent(agent);
                     }
                 }
             }
@@ -4530,12 +4732,93 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
-            vm.LoadTranscriptFromDisk();
+            var projectsOverride = !string.IsNullOrWhiteSpace(_userProfileOverride)
+                ? Path.Combine(_userProfileOverride, ".claude", "projects")
+                : null;
+            vm.LoadTranscriptFromDisk(projectsOverride);
             _allAgents.Add(vm);
         }
 
         RefreshGroups();
-        SelectedAgent = GetFlatAgents().FirstOrDefault();
+        RestoreSelectedChatFromConfig();
+    }
+
+    private void RestoreSelectedChatFromConfig()
+    {
+        var flat = GetFlatAgents();
+        AgentViewModel? initialAgent = null;
+        if (!string.IsNullOrWhiteSpace(_config.LastSelectedAgentId))
+        {
+            initialAgent = _allAgents.FirstOrDefault(a =>
+                string.Equals(a.Id, _config.LastSelectedAgentId, StringComparison.Ordinal));
+        }
+
+        initialAgent ??= flat.FirstOrDefault();
+
+        _isRestoringPersistedState = true;
+        try
+        {
+            SelectedAgent = initialAgent;
+            if (initialAgent is not null && !string.IsNullOrWhiteSpace(_config.LastSelectedSubagentId))
+            {
+                var restoredSub = initialAgent.FindSubagentByKey(_config.LastSelectedSubagentId);
+                if (restoredSub is not null)
+                {
+                    if (initialAgent.HasVisibleSubagents)
+                    {
+                        initialAgent.IsSubagentsExpanded = true;
+                    }
+
+                    ExpandSubagentAncestors(restoredSub);
+                    SelectedSubagent = restoredSub;
+                }
+                else
+                {
+                    _pendingRestoreAgentId = initialAgent.Id;
+                    _pendingRestoreSubagentId = _config.LastSelectedSubagentId;
+                }
+            }
+        }
+        finally
+        {
+            _isRestoringPersistedState = false;
+        }
+    }
+
+    private void TryRestorePendingSubagent(AgentViewModel agent)
+    {
+        if (_pendingRestoreSubagentId is null ||
+            !string.Equals(_pendingRestoreAgentId, agent.Id, StringComparison.Ordinal) ||
+            !ReferenceEquals(SelectedAgent, agent) ||
+            SelectedSubagent is not null)
+        {
+            return;
+        }
+
+        var lateSub = agent.FindSubagentByKey(_pendingRestoreSubagentId);
+        if (lateSub is null)
+        {
+            return;
+        }
+
+        _isRestoringPersistedState = true;
+        try
+        {
+            if (agent.HasVisibleSubagents)
+            {
+                agent.IsSubagentsExpanded = true;
+            }
+
+            ExpandSubagentAncestors(lateSub);
+            SelectedSubagent = lateSub;
+        }
+        finally
+        {
+            _isRestoringPersistedState = false;
+        }
+
+        _pendingRestoreSubagentId = null;
+        _pendingRestoreAgentId = null;
     }
 
     private void OnAgentChanged(AgentViewModel _)
@@ -4583,6 +4866,11 @@ public sealed partial class MainViewModel : ObservableObject
                     ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
                     : null,
                 IsViewed = a.Record.IsViewed,
+                IsSubagentsExpanded = a.Record.IsSubagentsExpanded,
+                ShowCompletedSubagents = a.Record.ShowCompletedSubagents,
+                ExpandedSubagentIds = a.Record.ExpandedSubagentIds is { Count: > 0 }
+                    ? new List<string>(a.Record.ExpandedSubagentIds)
+                    : null,
                 CreatedAtUtc = a.Record.CreatedAtUtc,
                 UpdatedAtUtc = a.Record.UpdatedAtUtc
             })
@@ -5251,6 +5539,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Compact Conversation Context", Keybinds.GetDisplayShortcut(AppAction.CompactConversation), "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", Keybinds.GetDisplayShortcut(AppAction.ForkAgent), "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync()),
+            new("Background Host Status", string.Empty, "host daemon socket pid live sessions background", () => _ = OpenHostModalAsync()),
             new("Stop Background Host & Quit", Keybinds.GetDisplayShortcut(AppAction.ShutdownHostAndQuit), "stop kill shutdown host daemon quit exit all", () => _ = ShutdownHostAndQuitAsync())
         };
 

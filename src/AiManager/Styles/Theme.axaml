@@ -761,23 +761,18 @@
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.sidebar-host-pill">
+  <Style Selector="Border.sidebar-host-status">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="8,5" />
-    <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="30" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.sidebar-host-pill:pointerover /template/ ContentPresenter">
+  <Style Selector="Border.sidebar-host-status:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
   </Style>
 
   <Style Selector="Border.manager-shell">

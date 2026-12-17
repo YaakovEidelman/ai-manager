@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Text.Json;
 using AiManager.Host;
 using AiManager.Models;
@@ -43,6 +44,15 @@ public sealed partial class AgentViewModel : ObservableObject
     private string _draftInput = string.Empty;
     private SlashCommandItem? _activeSlashCommandItem;
     private int _activeSlashItemIndex = -1;
+    private readonly HashSet<string> _restoredExpandedSubagentIds;
+    private bool _restoreExpandedWhenSubagentsAppear;
+    private bool _isAutoCollapsingSubagents;
+    private bool _isLoadingTranscript;
+    private bool _isSyncingSubagentPersistence;
+
+    public Func<DateTimeOffset> UtcNowProvider { get; set; } = static () => DateTimeOffset.UtcNow;
+    public DateTimeOffset? LastCacheActivityUtc { get; private set; }
+    public TimeSpan CacheTtl { get; private set; } = PromptCacheHelper.DefaultTtl;
 
     public AgentViewModel(
         AgentRecord record,
@@ -66,6 +76,12 @@ public sealed partial class AgentViewModel : ObservableObject
         _notes = record.Notes ?? string.Empty;
         _draftInput = record.DraftInput ?? string.Empty;
         _isViewed = record.IsViewed;
+        _showCompletedSubagents = record.ShowCompletedSubagents;
+        _isSubagentsExpanded = record.IsSubagentsExpanded;
+        _restoreExpandedWhenSubagentsAppear = record.IsSubagentsExpanded;
+        _restoredExpandedSubagentIds = record.ExpandedSubagentIds is { Count: > 0 }
+            ? new HashSet<string>(record.ExpandedSubagentIds, StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
         RefreshGitBranch();
         Terminal = new BuiltInTerminalViewModel(record.WorkingDirectory, _dispatch);
@@ -112,7 +128,30 @@ public sealed partial class AgentViewModel : ObservableObject
     [ObservableProperty]
     private bool _showCompletedTasks;
 
-    partial void OnShowCompletedSubagentsChanged(bool value) => NotifySubagentsSummaryChanged();
+    partial void OnShowCompletedSubagentsChanged(bool value)
+    {
+        Record.ShowCompletedSubagents = value;
+        NotifySubagentsSummaryChanged();
+        if (!_isLoadingTranscript)
+        {
+            _onChanged(this);
+        }
+    }
+
+    partial void OnIsSubagentsExpandedChanged(bool value)
+    {
+        if (_isAutoCollapsingSubagents)
+        {
+            return;
+        }
+
+        _restoreExpandedWhenSubagentsAppear = false;
+        Record.IsSubagentsExpanded = value;
+        if (!_isLoadingTranscript)
+        {
+            _onChanged(this);
+        }
+    }
 
     partial void OnShowCompletedTasksChanged(bool value) => NotifyTasksChanged();
 
@@ -437,31 +476,28 @@ public sealed partial class AgentViewModel : ObservableObject
     public int CacheHitPercent => LastTotalInputTokens > 0
         ? (int)Math.Clamp(Math.Round(LastCacheReadTokens * 100.0 / LastTotalInputTokens), 0, 100)
         : 0;
+    public bool IsCacheExpired => PromptCacheHelper.IsExpired(HasCacheStats, LastCacheActivityUtc, CacheTtl, UtcNowProvider());
     public bool IsCacheUncachedWarning => HasCacheStats &&
-        (LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastInputTokens >= 2_000);
-    public string CacheStatusText => !HasCacheStats
-        ? string.Empty
-        : IsCacheUncachedWarning
-            ? $"{FormatTokens(LastUncachedTokens)} uncached"
-            : $"{CacheHitPercent}% cached";
-    public string CacheTooltip
-    {
-        get
-        {
-            if (!HasCacheStats)
-            {
-                return string.Empty;
-            }
-
-            return string.Join(Environment.NewLine, new[]
-            {
-                $"cache read: {LastCacheReadTokens:N0} ({CacheHitPercent}%)",
-                $"cache write: {LastCacheCreationTokens:N0}",
-                $"uncached input: {LastInputTokens:N0}",
-                $"total uncached: {LastUncachedTokens:N0}"
-            });
-        }
-    }
+        (IsCacheExpired || LastCacheReadTokens == 0 || CacheHitPercent < 80 || LastInputTokens >= 2_000);
+    public string CacheStatusText => PromptCacheHelper.FormatCacheStatusText(
+        HasCacheStats,
+        IsCacheExpired,
+        IsCacheUncachedWarning,
+        CacheHitPercent,
+        LastUncachedTokens,
+        FormatTokens);
+    public string CacheTooltip => PromptCacheHelper.FormatCacheTooltip(
+        HasCacheStats,
+        IsCacheExpired,
+        LastCacheActivityUtc,
+        CacheTtl,
+        UtcNowProvider(),
+        LastCacheReadTokens,
+        LastCacheCreationTokens,
+        LastInputTokens,
+        LastTotalInputTokens,
+        CacheHitPercent,
+        LastUncachedTokens);
     public string ContextTooltip
     {
         get
@@ -474,6 +510,17 @@ public sealed partial class AgentViewModel : ObservableObject
             };
             if (HasCacheStats)
             {
+                var now = UtcNowProvider();
+                if (IsCacheExpired && LastCacheActivityUtc is DateTimeOffset ts)
+                {
+                    lines.Add($"cache: expired ({PromptCacheHelper.FormatDuration(now - ts)} ago \u00b7 {PromptCacheHelper.FormatTtlWindow(CacheTtl)} window)");
+                }
+                else if (LastCacheActivityUtc.HasValue)
+                {
+                    var rem = PromptCacheHelper.GetRemaining(LastCacheActivityUtc, CacheTtl, now);
+                    lines.Add($"cache: warm (~{PromptCacheHelper.FormatDuration(rem)} left of {PromptCacheHelper.FormatTtlWindow(CacheTtl)})");
+                }
+
                 lines.Add($"cache read: {LastCacheReadTokens:N0} ({CacheHitPercent}%)");
                 lines.Add($"uncached: {LastUncachedTokens:N0} (write {LastCacheCreationTokens:N0}, input {LastInputTokens:N0})");
             }
@@ -490,6 +537,20 @@ public sealed partial class AgentViewModel : ObservableObject
 
             return string.Join(Environment.NewLine, lines);
         }
+    }
+
+    public void NotifyCacheClockChanged()
+    {
+        if (!HasCacheStats)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(IsCacheExpired));
+        OnPropertyChanged(nameof(IsCacheUncachedWarning));
+        OnPropertyChanged(nameof(CacheStatusText));
+        OnPropertyChanged(nameof(CacheTooltip));
+        OnPropertyChanged(nameof(ContextTooltip));
     }
 
     public event Action? ConversationUpdated;
@@ -711,9 +772,17 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
-        LoadTranscriptFromPath(path);
-        LoadHistoricalSubagentsFromDisk(path);
-        RefreshGitBranch();
+        _isLoadingTranscript = true;
+        try
+        {
+            LoadTranscriptFromPath(path);
+            LoadHistoricalSubagentsFromDisk(path);
+            RefreshGitBranch();
+        }
+        finally
+        {
+            _isLoadingTranscript = false;
+        }
     }
 
     public void LoadTranscriptFromPath(string transcriptPath)
@@ -740,6 +809,8 @@ public sealed partial class AgentViewModel : ObservableObject
         LastInputTokens = 0;
         LastCacheCreationTokens = 0;
         LastCacheReadTokens = 0;
+        LastCacheActivityUtc = null;
+        CacheTtl = PromptCacheHelper.DefaultTtl;
         TotalCostUsd = 0;
         ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
         var pendingLines = new Queue<string>(MaxRawJsonEntries + 1);
@@ -1216,6 +1287,8 @@ public sealed partial class AgentViewModel : ObservableObject
         ShowCompletedTasks = false;
         ShowCompletedSubagents = false;
         IsSubagentsExpanded = false;
+        _restoreExpandedWhenSubagentsAppear = false;
+        Record.ExpandedSubagentIds = null;
         NotifyTasksChanged();
         NotifySubagentsSummaryChanged();
     }
@@ -1652,6 +1725,8 @@ public sealed partial class AgentViewModel : ObservableObject
         LastInputTokens = 0;
         LastCacheCreationTokens = 0;
         LastCacheReadTokens = 0;
+        LastCacheActivityUtc = null;
+        CacheTtl = PromptCacheHelper.DefaultTtl;
         TotalCostUsd = 0;
         ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
         ErrorMessage = null;
@@ -3055,6 +3130,21 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
+    public static string GetSubagentPersistenceKey(SubagentViewModel sub)
+    {
+        return !string.IsNullOrWhiteSpace(sub.ToolUseId) ? sub.ToolUseId : sub.TaskId;
+    }
+
+    public SubagentViewModel? FindSubagentByKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return null;
+        }
+
+        return FindSubagent(key);
+    }
+
     private SubagentViewModel? FindSubagent(string? id)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -3115,6 +3205,19 @@ public sealed partial class AgentViewModel : ObservableObject
                 existing.SpawnDepth = resolvedDepth;
             }
 
+            if (ShouldRestoreChildrenExpanded(toolUseId, taskId) && !existing.IsChildrenExpanded)
+            {
+                _isSyncingSubagentPersistence = true;
+                try
+                {
+                    existing.IsChildrenExpanded = true;
+                }
+                finally
+                {
+                    _isSyncingSubagentPersistence = false;
+                }
+            }
+
             return existing;
         }
 
@@ -3134,9 +3237,48 @@ public sealed partial class AgentViewModel : ObservableObject
             created.Status = AgentStatus.Working;
         }
 
+        if (ShouldRestoreChildrenExpanded(toolUseId, taskId))
+        {
+            _isSyncingSubagentPersistence = true;
+            try
+            {
+                created.IsChildrenExpanded = true;
+            }
+            finally
+            {
+                _isSyncingSubagentPersistence = false;
+            }
+        }
+
+        created.PropertyChanged += OnSubagentPropertyChanged;
         Subagents.Add(created);
         NotifySubagentsSummaryChanged();
         return created;
+    }
+
+    private bool ShouldRestoreChildrenExpanded(string? toolUseId, string? taskId)
+    {
+        return (!string.IsNullOrWhiteSpace(toolUseId) && _restoredExpandedSubagentIds.Contains(toolUseId)) ||
+               (!string.IsNullOrWhiteSpace(taskId) && _restoredExpandedSubagentIds.Contains(taskId));
+    }
+
+    private void OnSubagentPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SubagentViewModel.IsChildrenExpanded) ||
+            _isSyncingSubagentPersistence ||
+            _isLoadingTranscript)
+        {
+            return;
+        }
+
+        var ids = Subagents
+            .Where(s => s.IsChildrenExpanded)
+            .Select(GetSubagentPersistenceKey)
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Record.ExpandedSubagentIds = ids.Count > 0 ? ids : null;
+        _onChanged(this);
     }
 
     private void RefreshVisibleSubagents()
@@ -3179,9 +3321,37 @@ public sealed partial class AgentViewModel : ObservableObject
             .Where(s => s.ParentSubagent is null && (ShowCompletedSubagents || !s.IsDone || s.HasVisibleChildSubagents))
             .ToList();
         SyncFilteredCollection(VisibleSubagents, desiredRoots);
-        if (VisibleSubagents.Count == 0 && IsSubagentsExpanded)
+        if (VisibleSubagents.Count > 0 && _restoreExpandedWhenSubagentsAppear && !IsSubagentsExpanded)
         {
-            IsSubagentsExpanded = false;
+            _restoreExpandedWhenSubagentsAppear = false;
+            _isAutoCollapsingSubagents = true;
+            try
+            {
+                IsSubagentsExpanded = true;
+            }
+            finally
+            {
+                _isAutoCollapsingSubagents = false;
+            }
+        }
+        else if (VisibleSubagents.Count == 0 && IsSubagentsExpanded)
+        {
+            if (_isLoadingTranscript)
+            {
+                _isAutoCollapsingSubagents = true;
+                try
+                {
+                    IsSubagentsExpanded = false;
+                }
+                finally
+                {
+                    _isAutoCollapsingSubagents = false;
+                }
+            }
+            else
+            {
+                IsSubagentsExpanded = false;
+            }
         }
     }
 
@@ -3560,6 +3730,8 @@ public sealed partial class AgentViewModel : ObservableObject
         LastInputTokens = 0;
         LastCacheCreationTokens = 0;
         LastCacheReadTokens = 0;
+        LastCacheActivityUtc = null;
+        CacheTtl = PromptCacheHelper.DefaultTtl;
         if (compactEv.PostTokens is > 0)
         {
             ContextUsedTokens = compactEv.PostTokens.Value;
@@ -3653,7 +3825,10 @@ public sealed partial class AgentViewModel : ObservableObject
             LastInputTokens = u.InputTokens ?? 0;
             LastCacheCreationTokens = u.CacheCreationTokens ?? 0;
             LastCacheReadTokens = u.CacheReadTokens ?? 0;
+            CacheTtl = PromptCacheHelper.ResolveTtl(CacheTtl, u.Ephemeral5mCacheTokens, u.Ephemeral1hCacheTokens);
+            LastCacheActivityUtc = u.Timestamp ?? UtcNowProvider();
             ContextUsedTokens = totalIn + (u.OutputTokens ?? 0);
+            NotifyCacheClockChanged();
         }
     }
 

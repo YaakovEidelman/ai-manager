@@ -15,4 +15,6 @@ public sealed class AppConfig
     public List<string>? Groups { get; set; }
     public bool? IsSidebarOpen { get; set; }
     public double? UiScale { get; set; }
+    public string? LastSelectedAgentId { get; set; }
+    public string? LastSelectedSubagentId { get; set; }
 }

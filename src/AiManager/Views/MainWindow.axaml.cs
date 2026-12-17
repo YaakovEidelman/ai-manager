@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
     private MainViewModel? _subscribedViewModel;
     private AgentViewModel? _subscribedTerminalAgent;
     private DispatcherTimer? _shellsRefreshTimer;
+    private DispatcherTimer? _cacheClockTimer;
     private DispatcherTimer? _coldSwitchTimer;
     private Action? _pendingColdSwitchAction;
     private bool _scrollQueued;
@@ -28,6 +29,7 @@ public sealed partial class MainWindow : Window
     private bool _isJumpingToDot;
     private bool _initialScrollDone;
     private bool _isSwitchingSlot;
+    private int _programmaticScrollDepth;
     private bool _activeDotUpdateQueued;
     private double _savedTerminalWidth = 480;
     private double _activeLayoutScale = 1.0;
@@ -63,6 +65,7 @@ public sealed partial class MainWindow : Window
         Opened += OnWindowOpened;
         Closed += OnWindowClosed;
         ScalingChanged += (_, _) => ApplyUiScale();
+        StartCacheClockTimer();
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
@@ -117,6 +120,7 @@ public sealed partial class MainWindow : Window
     {
         ApplyUiScale();
         ScheduleInitialScrollToBottom();
+        StartCacheClockTimer();
     }
 
     private void ApplyUiScale()
@@ -262,6 +266,7 @@ public sealed partial class MainWindow : Window
         ClearAllConversationSlots();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
+        StopCacheClockTimer();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -381,6 +386,31 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void StartCacheClockTimer()
+    {
+        if (_cacheClockTimer is null)
+        {
+            _cacheClockTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(15)
+            };
+            _cacheClockTimer.Tick += (_, _) => ViewModel?.RefreshActiveCacheClock();
+        }
+
+        if (!_cacheClockTimer.IsEnabled)
+        {
+            _cacheClockTimer.Start();
+        }
+    }
+
+    private void StopCacheClockTimer()
+    {
+        if (_cacheClockTimer is { IsEnabled: true })
+        {
+            _cacheClockTimer.Stop();
+        }
+    }
+
     private void OnShellsTimerTick(object? sender, EventArgs e)
     {
         if (ViewModel is { IsShellsModalOpen: true, SelectedShellTask.IsRunning: true })
@@ -426,6 +456,29 @@ public sealed partial class MainWindow : Window
         }, DispatcherPriority.Background);
     }
 
+    private void ScrollSlotToBottomProgrammatically(ConversationViewSlot slot, bool forceLayout)
+    {
+        _programmaticScrollDepth++;
+        try
+        {
+            if (slot.BottomSpacer.Height != 0)
+            {
+                slot.BottomSpacer.Height = 0;
+            }
+
+            if (forceLayout)
+            {
+                slot.Scroll.UpdateLayout();
+            }
+
+            slot.Scroll.ScrollToEnd();
+        }
+        finally
+        {
+            _programmaticScrollDepth--;
+        }
+    }
+
     private void OnScrollToBottomRequested(bool force)
     {
         if (force)
@@ -458,23 +511,18 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            var scroll = slot.Scroll;
             var spacer = slot.BottomSpacer;
             var state = GetOwnerScrollState(slot.Owner);
 
             if (shouldForce)
             {
                 state?.PinToBottom();
-                spacer.Height = 0;
-                scroll.UpdateLayout();
-                scroll.ScrollToEnd();
+                slot.UserScrolledManually = false;
+                ScrollSlotToBottomProgrammatically(slot, forceLayout: true);
             }
-            else if (spacer.Height == 0 &&
-                     (state is null || state.IsPinnedToBottom) &&
-                     scroll.Offset.Y >= scroll.ScrollBarMaximum.Y - 80)
+            else if (spacer.Height <= 0.5 && (state is null || state.IsPinnedToBottom))
             {
-                state?.PinToBottom();
-                scroll.ScrollToEnd();
+                ScrollSlotToBottomProgrammatically(slot, forceLayout: false);
             }
         }, DispatcherPriority.Render);
     }
@@ -710,6 +758,11 @@ public sealed partial class MainWindow : Window
                 }
             }
 
+            return;
+        }
+
+        if (vm.IsHostModalOpen)
+        {
             return;
         }
 
@@ -1076,6 +1129,12 @@ public sealed partial class MainWindow : Window
         if (vm.IsSearchModalOpen)
         {
             vm.CloseSearchModal();
+            return true;
+        }
+
+        if (vm.IsHostModalOpen)
+        {
+            vm.CloseHostModal();
             return true;
         }
 
@@ -1447,7 +1506,13 @@ public sealed partial class MainWindow : Window
                 return false;
 
             case AppAction.NewGroup:
-                if (vm.IsGroupModalOpen)
+                if (vm.IsHostModalOpen)
+        {
+            vm.CloseHostModal();
+            return true;
+        }
+
+        if (vm.IsGroupModalOpen)
                 {
                     vm.CloseGroupModal();
                 }
@@ -2801,20 +2866,62 @@ public sealed partial class MainWindow : Window
             contentHeightWithoutSpacer);
 
         _isJumpingToDot = true;
-        if (navMessageNumber.HasValue && GetOwnerScrollState(slot.Owner) is { } navState)
+        _programmaticScrollDepth++;
+        try
         {
-            navState.NavMessageIndex = navMessageNumber.Value - 1;
-        }
+            spacer.Height = neededSpacer;
+            scroll.UpdateLayout();
+            scroll.Offset = new Vector(scroll.Offset.X, targetY);
+            if (GetOwnerScrollState(slot.Owner) is { } jumpState)
+            {
+                if (neededSpacer > 0.5 || targetY < scroll.ScrollBarMaximum.Y - 2)
+                {
+                    jumpState.UnpinAt(scroll.Offset.Y, neededSpacer);
+                }
+                else
+                {
+                    jumpState.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, neededSpacer);
+                }
 
-        spacer.Height = neededSpacer;
-        scroll.UpdateLayout();
-        scroll.Offset = new Vector(scroll.Offset.X, targetY);
-        GetOwnerScrollState(slot.Owner)?.Capture(targetY, scroll.ScrollBarMaximum.Y, neededSpacer);
+                if (navMessageNumber.HasValue)
+                {
+                    jumpState.NavMessageIndex = navMessageNumber.Value - 1;
+                }
+            }
+        }
+        finally
+        {
+            _programmaticScrollDepth--;
+        }
 
         Dispatcher.UIThread.Post(() =>
         {
-            scroll.Offset = new Vector(scroll.Offset.X, targetY);
-            GetOwnerScrollState(slot.Owner)?.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, spacer.Height);
+            _programmaticScrollDepth++;
+            try
+            {
+                scroll.Offset = new Vector(scroll.Offset.X, targetY);
+                if (GetOwnerScrollState(slot.Owner) is { } settledState)
+                {
+                    if (spacer.Height > 0.5 || scroll.Offset.Y < scroll.ScrollBarMaximum.Y - 2)
+                    {
+                        settledState.UnpinAt(scroll.Offset.Y, spacer.Height);
+                    }
+                    else
+                    {
+                        settledState.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, spacer.Height);
+                    }
+
+                    if (navMessageNumber.HasValue)
+                    {
+                        settledState.NavMessageIndex = navMessageNumber.Value - 1;
+                    }
+                }
+            }
+            finally
+            {
+                _programmaticScrollDepth--;
+            }
+
             afterJump?.Invoke();
             _isJumpingToDot = false;
         }, DispatcherPriority.Render);
@@ -2947,15 +3054,33 @@ public sealed partial class MainWindow : Window
         var scroll = slot.Scroll;
         var spacer = slot.BottomSpacer;
         _isJumpingToDot = true;
-        spacer.Height = 0;
-        GetOwnerScrollState(slot.Owner)?.PinToBottom();
-        scroll.UpdateLayout();
-        scroll.ScrollToEnd();
+        slot.UserScrolledManually = false;
+        _programmaticScrollDepth++;
+        try
+        {
+            spacer.Height = 0;
+            GetOwnerScrollState(slot.Owner)?.PinToBottom();
+            scroll.UpdateLayout();
+            scroll.ScrollToEnd();
+        }
+        finally
+        {
+            _programmaticScrollDepth--;
+        }
 
         Dispatcher.UIThread.Post(() =>
         {
-            scroll.ScrollToEnd();
-            GetOwnerScrollState(slot.Owner)?.Capture(scroll.Offset.Y, scroll.ScrollBarMaximum.Y, 0);
+            _programmaticScrollDepth++;
+            try
+            {
+                scroll.ScrollToEnd();
+                GetOwnerScrollState(slot.Owner)?.PinToBottom();
+            }
+            finally
+            {
+                _programmaticScrollDepth--;
+            }
+
             if (isSub)
             {
                 if (ViewModel.SelectedSubagent is { UserMessageDots.Count: > 0 } sub)
@@ -2983,7 +3108,7 @@ public sealed partial class MainWindow : Window
 
     private static void CaptureSlotScrollState(ConversationViewSlot? slot)
     {
-        if (slot is null || !slot.HasCompletedInitialLayout)
+        if (slot is null || !slot.HasCompletedInitialLayout || !slot.Scroll.IsVisible)
         {
             return;
         }
@@ -2994,7 +3119,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        state.Capture(slot.Scroll.Offset.Y, slot.Scroll.ScrollBarMaximum.Y, slot.BottomSpacer.Height);
+        state.CaptureForSlotDeactivation(slot.Scroll.Offset.Y, slot.Scroll.ScrollBarMaximum.Y, slot.BottomSpacer.Height);
     }
 
     private ConversationSelectionCoordinator? GetActiveSelectionCoordinator()
@@ -3322,6 +3447,7 @@ public sealed partial class MainWindow : Window
             selection,
             ++_slotTickCounter);
 
+        scroll.AddHandler(InputElement.PointerWheelChangedEvent, (_, args) => OnSlotPointerWheelChanged(slot, args), RoutingStrategies.Tunnel);
         scroll.ScrollChanged += (_, args) => OnSlotScrollChanged(slot, args);
         return slot;
     }
@@ -3374,9 +3500,11 @@ public sealed partial class MainWindow : Window
         int version,
         bool isSubagent)
     {
+        slot.UserScrolledManually = false;
+
         Dispatcher.UIThread.Post(() =>
         {
-            if (!IsSlotStillCurrent(slot, version, isSubagent))
+            if (!IsSlotStillCurrent(slot, version, isSubagent) || slot.UserScrolledManually)
             {
                 return;
             }
@@ -3385,6 +3513,18 @@ public sealed partial class MainWindow : Window
             slot.HasCompletedInitialLayout = true;
             QueueActiveDotUpdate(isSubagent);
         }, DispatcherPriority.Render);
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsSlotStillCurrent(slot, version, isSubagent) || slot.UserScrolledManually)
+            {
+                return;
+            }
+
+            ApplyScrollStateToSlot(slot, state);
+            slot.HasCompletedInitialLayout = true;
+            QueueActiveDotUpdate(isSubagent);
+        }, DispatcherPriority.Loaded);
     }
 
     private void RestoreColdSlotScroll(
@@ -3452,6 +3592,7 @@ public sealed partial class MainWindow : Window
     private void ApplyScrollStateToSlot(ConversationViewSlot slot, ConversationScrollState state)
     {
         _isSwitchingSlot = true;
+        _programmaticScrollDepth++;
         try
         {
             if (!state.HasSavedPosition || state.IsPinnedToBottom)
@@ -3459,9 +3600,10 @@ public sealed partial class MainWindow : Window
                 if (slot.BottomSpacer.Height != 0)
                 {
                     slot.BottomSpacer.Height = 0;
+                    slot.Scroll.UpdateLayout();
                 }
 
-                if (slot.Scroll.ScrollBarMaximum.Y > slot.Scroll.Offset.Y + 1)
+                if (slot.Scroll.ScrollBarMaximum.Y > slot.Scroll.Offset.Y + 0.5)
                 {
                     slot.Scroll.ScrollToEnd();
                 }
@@ -3472,6 +3614,7 @@ public sealed partial class MainWindow : Window
             if (Math.Abs(slot.BottomSpacer.Height - state.BottomSpacerHeight) > 0.5)
             {
                 slot.BottomSpacer.Height = state.BottomSpacerHeight;
+                slot.Scroll.UpdateLayout();
             }
 
             var targetY = state.ResolveRestoreOffset(slot.Scroll.ScrollBarMaximum.Y);
@@ -3482,13 +3625,14 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            _programmaticScrollDepth--;
             _isSwitchingSlot = false;
         }
     }
 
-    private void OnSlotScrollChanged(ConversationViewSlot slot, ScrollChangedEventArgs e)
+    private void OnSlotPointerWheelChanged(ConversationViewSlot slot, PointerWheelEventArgs e)
     {
-        if (_isSwitchingSlot || !slot.Scroll.IsVisible)
+        if (_isSwitchingSlot || !slot.Scroll.IsVisible || !slot.HasCompletedInitialLayout)
         {
             return;
         }
@@ -3501,36 +3645,65 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (e.OffsetDelta.Y != 0 && !_isJumpingToDot && !_scrollQueued)
+        if (e.Delta.Y > 0 && slot.Scroll.ScrollBarMaximum.Y > 0.5)
         {
             slot.UserScrolledManually = true;
-            if (GetOwnerScrollState(slot.Owner) is { } scrollState)
-            {
-                scrollState.NavMessageIndex = null;
-            }
+            GetOwnerScrollState(slot.Owner)?.UnpinAt(slot.Scroll.Offset.Y, slot.BottomSpacer.Height);
+        }
+    }
+
+    private void OnSlotScrollChanged(ConversationViewSlot slot, ScrollChangedEventArgs e)
+    {
+        if (_isSwitchingSlot || _programmaticScrollDepth > 0 || _isJumpingToDot || !slot.Scroll.IsVisible)
+        {
+            return;
         }
 
-        if (!_isJumpingToDot && slot.BottomSpacer.Height > 0)
+        var isCurrent = slot.IsSubagent
+            ? ReferenceEquals(_activeSubagentSlot, slot)
+            : ReferenceEquals(_activeAgentSlot, slot);
+        if (!isCurrent)
+        {
+            return;
+        }
+
+        if (slot.BottomSpacer.Height > 0)
         {
             var contentHeightWithoutSpacer = Math.Max(0, slot.Scroll.Extent.Height - slot.BottomSpacer.Height);
             if (slot.Scroll.Offset.Y + slot.Scroll.Viewport.Height <= contentHeightWithoutSpacer - 4)
             {
-                slot.BottomSpacer.Height = 0;
+                _programmaticScrollDepth++;
+                try
+                {
+                    slot.BottomSpacer.Height = 0;
+                }
+                finally
+                {
+                    _programmaticScrollDepth--;
+                }
             }
         }
 
-        if (slot.HasCompletedInitialLayout)
+        if (Math.Abs(e.OffsetDelta.Y) > 0.5)
         {
-            GetOwnerScrollState(slot.Owner)?.Capture(
+            slot.UserScrolledManually = true;
+        }
+
+        if (slot.HasCompletedInitialLayout && GetOwnerScrollState(slot.Owner) is { } state)
+        {
+            var shouldFollowBottom = state.ApplyScrollDelta(
+                e.OffsetDelta.Y,
+                e.ExtentDelta.Y,
                 slot.Scroll.Offset.Y,
                 slot.Scroll.ScrollBarMaximum.Y,
                 slot.BottomSpacer.Height);
+            if (shouldFollowBottom)
+            {
+                OnScrollToBottomRequested(force: false);
+            }
         }
 
-        if (!_isJumpingToDot)
-        {
-            QueueActiveDotUpdate(slot.IsSubagent);
-        }
+        QueueActiveDotUpdate(slot.IsSubagent);
     }
 
     private void QueueActiveDotUpdate(bool isSubagent)
@@ -3696,6 +3869,18 @@ public sealed partial class MainWindow : Window
         ViewModel.CancelDeleteGroup();
         ViewModel.CloseSearchModal();
         ViewModel.CloseGroupModal();
+        ViewModel.CloseHostModal();
+    }
+
+    private void HostStatus_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || ViewModel is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        _ = ViewModel.OpenHostModalAsync();
     }
 
     private void SidebarSessions_Click(object? sender, RoutedEventArgs e)

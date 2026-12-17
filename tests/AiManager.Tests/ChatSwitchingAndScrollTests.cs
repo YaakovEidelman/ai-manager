@@ -302,4 +302,63 @@ public sealed class ChatSwitchingAndScrollTests
         state.Reset();
         Assert.Null(state.NavMessageIndex);
     }
+
+    [Fact]
+    public void ConversationScrollState_AutoScrollsOnGrowthUntilUserScrollsUpAndPreservesOnSwitch()
+    {
+        var state = new ConversationScrollState();
+        Assert.True(state.IsPinnedToBottom);
+
+        Assert.True(state.ApplyScrollDelta(
+            offsetDeltaY: 0,
+            extentDeltaY: 400,
+            offsetY: 1600,
+            maxScrollY: 2000,
+            bottomSpacerHeight: 0));
+        Assert.True(state.IsPinnedToBottom);
+
+        Assert.False(state.ApplyScrollDelta(
+            offsetDeltaY: -15,
+            extentDeltaY: 0,
+            offsetY: 1985,
+            maxScrollY: 2000,
+            bottomSpacerHeight: 0));
+        Assert.False(state.IsPinnedToBottom);
+        Assert.Equal(1985, state.OffsetY);
+
+        Assert.False(state.ApplyScrollDelta(
+            offsetDeltaY: 0,
+            extentDeltaY: 300,
+            offsetY: 1985,
+            maxScrollY: 2300,
+            bottomSpacerHeight: 0));
+        Assert.False(state.IsPinnedToBottom);
+        Assert.Equal(1985, state.OffsetY);
+
+        state.CaptureForSlotDeactivation(1985, 2500, 0);
+        Assert.False(state.IsPinnedToBottom);
+        Assert.Equal(1985, state.OffsetY);
+        Assert.Equal(1985, state.ResolveRestoreOffset(2500));
+
+        Assert.False(state.ApplyScrollDelta(
+            offsetDeltaY: 500,
+            extentDeltaY: 0,
+            offsetY: 2485,
+            maxScrollY: 2500,
+            bottomSpacerHeight: 0));
+        Assert.True(state.IsPinnedToBottom);
+
+        Assert.False(state.ApplyScrollDelta(
+            offsetDeltaY: -100,
+            extentDeltaY: -100,
+            offsetY: 2400,
+            maxScrollY: 2400,
+            bottomSpacerHeight: 0));
+        Assert.True(state.IsPinnedToBottom);
+
+        state.PinToBottom();
+        state.CaptureForSlotDeactivation(1800, 2600, 0);
+        Assert.True(state.IsPinnedToBottom);
+        Assert.Equal(2600, state.ResolveRestoreOffset(2600));
+    }
 }

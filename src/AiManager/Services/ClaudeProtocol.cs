@@ -49,7 +49,10 @@ public sealed record UsageUpdateEvent(
     double? TotalCostUsd,
     string? ParentToolUseId = null,
     bool IsSidechain = false,
-    IReadOnlyDictionary<string, int>? ModelContextWindows = null) : ClaudeEvent;
+    IReadOnlyDictionary<string, int>? ModelContextWindows = null,
+    DateTimeOffset? Timestamp = null,
+    int? Ephemeral5mCacheTokens = null,
+    int? Ephemeral1hCacheTokens = null) : ClaudeEvent;
 public sealed record CompactBoundaryEvent(string Uuid, string Trigger, int? PreTokens, int? DurationMs, string? ParentToolUseId, DateTimeOffset Timestamp, int? PostTokens = null) : ClaudeEvent;
 public sealed record CompactSummaryEvent(string Uuid, string SummaryContent, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record CompactingStatusEvent(bool IsCompacting) : ClaudeEvent;
@@ -906,6 +909,15 @@ public static class ClaudeProtocol
                 var cacheCreate = GetInt(usage, "cache_creation_input_tokens", 0);
                 var cacheRead = GetInt(usage, "cache_read_input_tokens", 0);
                 var outputTokens = GetInt(usage, "output_tokens", 0);
+                var ephemeral5m = 0;
+                var ephemeral1h = 0;
+                if (usage.TryGetProperty("cache_creation", out var cacheCreationObj) &&
+                    cacheCreationObj.ValueKind == JsonValueKind.Object)
+                {
+                    ephemeral5m = GetInt(cacheCreationObj, "ephemeral_5m_input_tokens", 0);
+                    ephemeral1h = GetInt(cacheCreationObj, "ephemeral_1h_input_tokens", 0);
+                }
+
                 var hasInputUsage = inputTokens > 0 || cacheCreate > 0 || cacheRead > 0;
                 if (hasInputUsage)
                 {
@@ -918,7 +930,11 @@ public static class ClaudeProtocol
                         model,
                         null,
                         parentToolUseId,
-                        isSidechain));
+                        isSidechain,
+                        null,
+                        timestamp,
+                        ephemeral5m > 0 ? ephemeral5m : null,
+                        ephemeral1h > 0 ? ephemeral1h : null));
                 }
                 else if (!string.IsNullOrWhiteSpace(model))
                 {
