@@ -49,7 +49,9 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _isAutoCollapsingSubagents;
     private bool _isLoadingTranscript;
     private bool _isSyncingSubagentPersistence;
+    private CancellationTokenSource? _interruptAckGraceCts;
 
+    public TimeSpan InterruptAckGraceDelay { get; set; } = TimeSpan.FromMilliseconds(500);
     public Func<DateTimeOffset> UtcNowProvider { get; set; } = static () => DateTimeOffset.UtcNow;
     public DateTimeOffset? LastCacheActivityUtc { get; private set; }
     public TimeSpan CacheTtl { get; private set; } = PromptCacheHelper.DefaultTtl;
@@ -1336,7 +1338,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 QueuedMessages.Insert(0, queued);
                 NotifyQueueChanged();
                 _sendNextQueuedOnTurnEnd = true;
-                await InterruptAsync();
+                await InterruptAsync(recoverIfNoProcess: false);
             }
             else
             {
@@ -1369,7 +1371,7 @@ public sealed partial class AgentViewModel : ObservableObject
             }
 
             _sendNextQueuedOnTurnEnd = true;
-            await InterruptAsync();
+            await InterruptAsync(recoverIfNoProcess: false);
             return;
         }
 
@@ -1682,6 +1684,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void ResetConversationForClear(bool clearAllBackgroundTasks)
     {
+        CancelInterruptAckGrace();
         StopRunningLocalShells();
         _activeSlashCommandItem = null;
         _activeSlashItemIndex = -1;
@@ -1746,6 +1749,7 @@ public sealed partial class AgentViewModel : ObservableObject
     {
         if (IsClearSlashCommand(trimmed))
         {
+            CancelInterruptAckGrace();
             IsInExternalTerminal = false;
             var wasRunning = _process is { IsRunning: true };
             ResetConversationForClear(clearAllBackgroundTasks: !wasRunning);
@@ -1788,6 +1792,7 @@ public sealed partial class AgentViewModel : ObservableObject
             LoadTranscriptFromDisk();
         }
 
+        CancelInterruptAckGrace();
         ErrorMessage = null;
         if (TryParseSlashCommand(trimmed, out var slashCmd, out var slashArgs))
         {
@@ -2003,9 +2008,14 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
-    public async Task InterruptAsync()
+    public async Task InterruptAsync(bool recoverIfNoProcess = true)
     {
-        if (_process is { IsRunning: true } && Status == AgentStatus.Working)
+        if (Status != AgentStatus.Working)
+        {
+            return;
+        }
+
+        if (_process is { IsRunning: true })
         {
             try
             {
@@ -2014,9 +2024,144 @@ public sealed partial class AgentViewModel : ObservableObject
             catch (Exception ex)
             {
                 ErrorMessage = ex.Message;
+                FinishInterruptedIdleTurn();
             }
         }
+        else if (_process is not null || recoverIfNoProcess)
+        {
+            FinishInterruptedIdleTurn();
+        }
     }
+
+    private void CancelInterruptAckGrace()
+    {
+        var cts = _interruptAckGraceCts;
+        _interruptAckGraceCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch
+            {
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void ScheduleInterruptAckGrace()
+    {
+        CancelInterruptAckGrace();
+        var cts = new CancellationTokenSource();
+        _interruptAckGraceCts = cts;
+        var delay = InterruptAckGraceDelay;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            _dispatch(() =>
+            {
+                if (cts.IsCancellationRequested || !ReferenceEquals(_interruptAckGraceCts, cts))
+                {
+                    return;
+                }
+
+                if (Status == AgentStatus.Working)
+                {
+                    FinishInterruptedIdleTurn();
+                }
+            });
+        });
+    }
+
+    private void FinishInterruptedIdleTurn()
+    {
+        CancelInterruptAckGrace();
+        _builder.FinalizeStreaming();
+        foreach (var liveSub in Subagents)
+        {
+            liveSub.FinalizeStreaming();
+        }
+
+        IsCompacting = false;
+        ActiveSlashCommand = null;
+        if (_activeSlashCommandItem is { } activeSlashItem)
+        {
+            if (activeSlashItem.IsRunning)
+            {
+                activeSlashItem.IsRunning = false;
+                activeSlashItem.IsError = false;
+                activeSlashItem.StatusLabel = "done";
+            }
+
+            _activeSlashCommandItem = null;
+            _activeSlashItemIndex = -1;
+        }
+
+        PendingPermission = null;
+        PendingQuestion = null;
+        foreach (var sub in Subagents)
+        {
+            if (!sub.IsBackground && sub.Status != AgentStatus.Done)
+            {
+                sub.Status = AgentStatus.Done;
+            }
+        }
+
+        NotifySubagentsSummaryChanged();
+        ErrorMessage = null;
+        Status = AgentStatus.Done;
+        IsViewed = IsSelected;
+        SyncRecord();
+        ConversationUpdated?.Invoke();
+
+        if (QueuedMessages.Count > 0 && _sendNextQueuedOnTurnEnd)
+        {
+            _sendNextQueuedOnTurnEnd = false;
+            var next = QueuedMessages[0];
+            ApplyActiveQueuedEditIfValid(next);
+            _deferredAutoDequeue = false;
+            QueuedMessages.RemoveAt(0);
+            NotifyQueueChanged();
+            _ = DispatchMessageDirectAsync(
+                next.Text,
+                _lastClaudePath,
+                _lastDisableHooks,
+                _lastDefaultPermissionMode,
+                _lastGlobalEnvironment,
+                _lastEnableChrome,
+                _lastAutoRemoteControl,
+                next.SlashDescription);
+        }
+        else
+        {
+            _sendNextQueuedOnTurnEnd = false;
+        }
+    }
+
+    private static bool IsParentTurnActivity(ClaudeEvent ev) => ev switch
+    {
+        AssistantTextEvent { ParentToolUseId: null } => true,
+        AssistantTextDeltaEvent { ParentToolUseId: null } => true,
+        AssistantAttachmentEvent { ParentToolUseId: null } => true,
+        ToolUseEvent { Entry.ParentToolUseId: null } => true,
+        PermissionControlRequestEvent { Prompt.ParentToolUseId: null } => true,
+        AskUserQuestionEvent { Prompt.ParentToolUseId: null } => true,
+        CompactingStatusEvent { IsCompacting: true } => true,
+        _ => false
+    };
 
     public async Task StopTaskAsync(string taskId)
     {
@@ -2082,6 +2227,7 @@ public sealed partial class AgentViewModel : ObservableObject
             activeSlash.StatusLabel = "stopped";
         }
 
+        CancelInterruptAckGrace();
         _activeSlashCommandItem = null;
         _activeSlashItemIndex = -1;
 
@@ -2105,6 +2251,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public void AttachToHostSession(AgentHostClient hostClient, HostAttachPayload payload)
     {
+        CancelInterruptAckGrace();
         if (_process is not null)
         {
             _process.EventReceived -= HandleClaudeEvent;
@@ -2230,7 +2377,7 @@ public sealed partial class AgentViewModel : ObservableObject
                         lastActivityAfterTurnResult = false;
                         endedWithTurnResult = true;
                     }
-                    else if (ev is AssistantTextEvent or AssistantAttachmentEvent or ToolUseEvent or PermissionControlRequestEvent or AskUserQuestionEvent or CompactingStatusEvent { IsCompacting: true })
+                    else if (IsParentTurnActivity(ev))
                     {
                         lastActivityAfterTurnResult = true;
                         endedWithTurnResult = false;
@@ -2260,7 +2407,7 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             Status = AgentStatus.Working;
         }
-        else if (!payload.IsRunning && Status == AgentStatus.Working)
+        else if (Status == AgentStatus.Working)
         {
             Status = AgentStatus.Done;
         }
@@ -2367,25 +2514,29 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
-    public void DetachProcess()
+    public void DetachProcess(bool resetWorkingStatus = false)
     {
+        CancelInterruptAckGrace();
         StopRunningLocalShells();
         Terminal.StopRunning();
 
         var proc = _process;
-        if (proc is null)
+        if (proc is not null)
         {
-            return;
+            _stoppingIntentional = true;
+            _process = null;
+            proc.EventReceived -= HandleClaudeEvent;
+            proc.RawLineReceived -= HandleRawJsonLine;
+            proc.Exited -= HandleProcessExited;
+            proc.Detach();
+            _ = proc.DisposeAsync();
+            OnPropertyChanged(nameof(IsProcessRunning));
         }
 
-        _stoppingIntentional = true;
-        _process = null;
-        proc.EventReceived -= HandleClaudeEvent;
-        proc.RawLineReceived -= HandleRawJsonLine;
-        proc.Exited -= HandleProcessExited;
-        proc.Detach();
-        _ = proc.DisposeAsync();
-        OnPropertyChanged(nameof(IsProcessRunning));
+        if (resetWorkingStatus && Status == AgentStatus.Working)
+        {
+            FinishInterruptedIdleTurn();
+        }
     }
 
     private void ResolvePromptByRequestId(string requestId)
@@ -2641,6 +2792,13 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
                 break;
 
+            case InterruptAcknowledgedEvent:
+                if (!_isReplayingHostBuffer && Status == AgentStatus.Working)
+                {
+                    ScheduleInterruptAckGrace();
+                }
+                break;
+
             case RemoteControlCapabilitiesEvent capEv:
                 var shouldAutoEnable = _autoRemoteControlPreference ?? capEv.AutoEnable;
                 if (capEv.Available &&
@@ -2849,6 +3007,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case TurnResultEvent resEv:
+                CancelInterruptAckGrace();
                 _builder.FinalizeStreaming();
                 foreach (var liveSub in Subagents)
                 {

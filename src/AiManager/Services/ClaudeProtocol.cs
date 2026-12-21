@@ -12,6 +12,7 @@ public sealed record AvailableModelsEvent(List<ModelOptionInfo> Models) : Claude
 public sealed record RemoteControlCapabilitiesEvent(bool Available, bool AutoEnable) : ClaudeEvent;
 public sealed record RemoteControlStateEvent(string RequestId, bool? IsConnected, string? State, string? SessionUrl, string? ErrorMessage = null) : ClaudeEvent;
 public sealed record InitControlResponseEvent(string RequestId, List<SlashCommandInfo> Commands) : ClaudeEvent;
+public sealed record InterruptAcknowledgedEvent(string RequestId, bool IsError, string? ErrorMessage = null) : ClaudeEvent;
 public sealed record UserTextEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record LocalShellCommandEvent(string Uuid, string Command, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record LocalShellOutputEvent(string Uuid, string Output, bool IsError, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
@@ -363,6 +364,10 @@ public static class ClaudeProtocol
                 var errMsg = GetString(respEnvelope, "error") ?? "Remote Control request failed";
                 events.Add(new RemoteControlStateEvent(requestId, false, "error", null, errMsg));
             }
+            else if (requestId.StartsWith("int_", StringComparison.Ordinal))
+            {
+                events.Add(new InterruptAcknowledgedEvent(requestId, true, GetString(respEnvelope, "error")));
+            }
 
             return;
         }
@@ -376,6 +381,10 @@ public static class ClaudeProtocol
             else if (requestId.StartsWith("rc_on_", StringComparison.Ordinal))
             {
                 events.Add(new RemoteControlStateEvent(requestId, true, "connected", null));
+            }
+            else if (requestId.StartsWith("int_", StringComparison.Ordinal))
+            {
+                events.Add(new InterruptAcknowledgedEvent(requestId, false));
             }
 
             return;
@@ -466,6 +475,11 @@ public static class ClaudeProtocol
         else if (requestId.StartsWith("rc_on_", StringComparison.Ordinal))
         {
             events.Add(new RemoteControlStateEvent(requestId, true, "connected", null));
+        }
+
+        if (requestId.StartsWith("int_", StringComparison.Ordinal))
+        {
+            events.Add(new InterruptAcknowledgedEvent(requestId, false));
         }
     }
 

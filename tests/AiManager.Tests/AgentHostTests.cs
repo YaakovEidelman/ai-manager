@@ -483,6 +483,163 @@ public sealed class AgentHostTests
         Assert.Empty(agent.Items);
     }
 
+    [Fact]
+    public void ClaudeProtocol_ParseStreamLine_ParsesInterruptControlResponses()
+    {
+        var okNoInner = """{"type":"control_response","response":{"subtype":"success","request_id":"int_abc123"}}""";
+        var okEmptyInner = """{"type":"control_response","response":{"subtype":"success","request_id":"int_def456","response":{}}}""";
+        var errResp = """{"type":"control_response","response":{"subtype":"error","request_id":"int_err789","error":"no active turn"}}""";
+
+        var ev1 = Assert.Single(ClaudeProtocol.ParseStreamLine(okNoInner).OfType<InterruptAcknowledgedEvent>());
+        Assert.Equal("int_abc123", ev1.RequestId);
+        Assert.False(ev1.IsError);
+
+        var ev2 = Assert.Single(ClaudeProtocol.ParseStreamLine(okEmptyInner).OfType<InterruptAcknowledgedEvent>());
+        Assert.Equal("int_def456", ev2.RequestId);
+        Assert.False(ev2.IsError);
+
+        var ev3 = Assert.Single(ClaudeProtocol.ParseStreamLine(errResp).OfType<InterruptAcknowledgedEvent>());
+        Assert.Equal("int_err789", ev3.RequestId);
+        Assert.True(ev3.IsError);
+        Assert.Equal("no active turn", ev3.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task AttachToHostSession_IgnoresBackgroundSubagentActivityAfterParentTurnResultAndKeepsParentActivity()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var parentResult = JsonSerializer.Serialize(new
+        {
+            type = "result",
+            subtype = "success",
+            is_error = false,
+            session_id = "sess-bg",
+            terminal_reason = "end_turn"
+        });
+        var subToolUse = JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            uuid = "sub-tool-1",
+            parent_tool_use_id = "toolu_sub_1",
+            timestamp = now,
+            message = new
+            {
+                role = "assistant",
+                content = new[] { new { type = "tool_use", id = "toolu_bg_1", name = "Bash", input = new { command = "echo hi" } } }
+            }
+        });
+        var subText = JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            uuid = "sub-text-1",
+            parent_tool_use_id = "toolu_sub_1",
+            timestamp = now.AddSeconds(1),
+            message = new
+            {
+                role = "assistant",
+                content = new[] { new { type = "text", text = "subagent finished work" } }
+            }
+        });
+
+        await using var hostClient = new AgentHostClient();
+
+        var bgAgent = new AgentViewModel(new AgentRecord
+        {
+            Id = "a-bg",
+            Name = "Migrations",
+            WorkingDirectory = Environment.CurrentDirectory,
+            SessionId = "sess-bg",
+            Status = AgentStatus.Working
+        }, _ => { }, _ => { }, a => a());
+
+        bgAgent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-bg",
+            ClaudeSessionId = "sess-bg",
+            IsRunning = true,
+            BufferedLines = [parentResult, subToolUse, subText],
+            BufferedStdinEvents = []
+        });
+
+        Assert.Equal(AgentStatus.Done, bgAgent.Status);
+
+        var parentToolUse = JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            uuid = "parent-tool-1",
+            timestamp = now.AddSeconds(2),
+            message = new
+            {
+                role = "assistant",
+                content = new[] { new { type = "tool_use", id = "toolu_parent_1", name = "Read", input = new { file_path = "a.cs" } } }
+            }
+        });
+
+        var activeAgent = new AgentViewModel(new AgentRecord
+        {
+            Id = "a-active",
+            Name = "Active",
+            WorkingDirectory = Environment.CurrentDirectory,
+            SessionId = "sess-active",
+            Status = AgentStatus.Done
+        }, _ => { }, _ => { }, a => a());
+
+        activeAgent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-active",
+            ClaudeSessionId = "sess-active",
+            IsRunning = true,
+            BufferedLines = [parentResult, parentToolUse],
+            BufferedStdinEvents = []
+        });
+
+        Assert.Equal(AgentStatus.Working, activeAgent.Status);
+    }
+
+    [Fact]
+    public async Task InterruptAsync_RecoversWhenIdleAckArrivesOrProcessNotRunning()
+    {
+        var idleAgent = new AgentViewModel(new AgentRecord
+        {
+            Id = "a-idle-int",
+            Name = "idle-int",
+            WorkingDirectory = Environment.CurrentDirectory
+        }, _ => { }, _ => { }, a => a())
+        {
+            InterruptAckGraceDelay = TimeSpan.FromMilliseconds(20),
+            Status = AgentStatus.Working
+        };
+
+        await idleAgent.InterruptAsync();
+        Assert.Equal(AgentStatus.Done, idleAgent.Status);
+
+        idleAgent.Status = AgentStatus.Working;
+        await idleAgent.SendMessageAsync("follow up", null, sendImmediately: true);
+        Assert.Single(idleAgent.QueuedMessages);
+        idleAgent.ApplyStreamEventForTesting(new InterruptAcknowledgedEvent("int_0", false));
+        await Task.Delay(80);
+        Assert.Empty(idleAgent.QueuedMessages);
+        Assert.Equal(AgentStatus.NeedsYou, idleAgent.Status);
+        Assert.Equal("claude CLI not found on PATH", idleAgent.ErrorMessage);
+
+        idleAgent.Status = AgentStatus.Working;
+        idleAgent.DetachProcess(resetWorkingStatus: true);
+        Assert.Equal(AgentStatus.Done, idleAgent.Status);
+
+        idleAgent.Status = AgentStatus.Working;
+        idleAgent.ApplyStreamEventForTesting(new InterruptAcknowledgedEvent("int_1", false));
+        await Task.Delay(80);
+        Assert.Equal(AgentStatus.Done, idleAgent.Status);
+
+        idleAgent.Status = AgentStatus.Working;
+        idleAgent.InterruptAckGraceDelay = TimeSpan.FromMilliseconds(80);
+        idleAgent.ApplyStreamEventForTesting(new InterruptAcknowledgedEvent("int_2", false));
+        idleAgent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "error", "aborted_streaming", null));
+        Assert.Equal(AgentStatus.Done, idleAgent.Status);
+        await Task.Delay(120);
+        Assert.Equal(AgentStatus.Done, idleAgent.Status);
+    }
+
     private static async Task WaitForLineAsync(
         SemaphoreSlim signal,
         ConcurrentQueue<string> queue,

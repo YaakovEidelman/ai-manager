@@ -4661,9 +4661,9 @@ public sealed partial class MainViewModel : ObservableObject
         _hostClient = null;
         foreach (var agent in _allAgents)
         {
-            if (agent.IsProcessRunning)
+            if (agent.IsProcessRunning || agent.Status == AgentStatus.Working)
             {
-                agent.DetachProcess();
+                agent.DetachProcess(resetWorkingStatus: true);
             }
         }
     }
