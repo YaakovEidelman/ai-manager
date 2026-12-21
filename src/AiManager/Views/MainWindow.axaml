@@ -1177,141 +1177,220 @@
           </Grid>
         </Border>
 
-        <Grid x:Name="WorkspaceSplitGrid"
-              ColumnDefinitions="*,Auto,0"
+        <Grid RowDefinitions="Auto,*"
               IsVisible="{Binding IsChatWorkspaceVisible}">
+          <Border Grid.Row="0"
+                  Classes="chat-header"
+                  IsVisible="{Binding IsViewingParentAgent}">
+            <Grid ColumnDefinitions="Auto,*">
+              <Button Grid.Column="0"
+                      Classes="sidebar-toggle-btn"
+                      IsVisible="{Binding !IsSidebarOpen}"
+                      Command="{Binding ToggleSidebarCommand}"
+                      ToolTip.Tip="show sidebar"
+                      Margin="0,0,10,0"
+                      VerticalAlignment="Center">
+                <TextBlock Text="&#187;" FontSize="13" />
+              </Button>
+              <Grid Grid.Column="1"
+                    ColumnDefinitions="*,Auto"
+                    DataContext="{Binding SelectedAgent}">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+                <TextBlock Text="{Binding StatusSymbol}"
+                           FontSize="{StaticResource FontSizeBase}"
+                           Foreground="{StaticResource TextDim}"
+                           IsVisible="{Binding !IsNeedsYou}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding StatusSymbol}"
+                           FontSize="{StaticResource FontSizeBase}"
+                           Foreground="{StaticResource AccentNeedsYou}"
+                           IsVisible="{Binding IsNeedsYou}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding HeaderName}"
+                           ToolTip.Tip="{Binding HeaderNameTooltip}"
+                           MaxWidth="300"
+                           TextTrimming="CharacterEllipsis"
+                           FontSize="{StaticResource FontSizeMd}"
+                           FontWeight="Medium"
+                           Foreground="{StaticResource TextPrimary}"
+                           VerticalAlignment="Center" />
+                <Button Classes="flat-action"
+                        IsVisible="{Binding IsFork}"
+                        Click="JumpToForkParent_Click"
+                        VerticalAlignment="Center">
+                  <TextBlock Text="{Binding ForkedFromLabel}"
+                             FontSize="11.5"
+                             Foreground="{StaticResource TextDim}" />
+                </Button>
+                <TextBlock Text="{Binding Description}"
+                           IsVisible="{Binding HasDescription}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextDim}"
+                           VerticalAlignment="Center"
+                           MaxWidth="220"
+                           TextTrimming="CharacterEllipsis" />
+                <Border Classes="tag-pill"
+                        IsVisible="{Binding HasGitBranch}"
+                        VerticalAlignment="Center">
+                  <TextBlock Text="{Binding GitBranch}"
+                             FontSize="11"
+                             Foreground="{StaticResource TextDim}" />
+                </Border>
+                <Border Classes="tag-pill-bedrock"
+                        IsVisible="{Binding IsBedrock}"
+                        ToolTip.Tip="connected to AWS Bedrock (CLAUDE_CODE_USE_BEDROCK=1)"
+                        VerticalAlignment="Center">
+                  <TextBlock Text="{Binding BedrockLabel}"
+                             FontSize="11"
+                             Foreground="{StaticResource TextLink}" />
+                </Border>
+                <TextBlock Text="{Binding WorkingDirectory}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <TextBlock Text="{Binding ErrorMessage}"
+                           IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource AccentNeedsYou}"
+                           VerticalAlignment="Center"
+                           MaxWidth="300"
+                           TextTrimming="CharacterEllipsis" />
+                <Button x:Name="ChatToolsButton"
+                        Classes="header-tools-btn"
+                        Classes.has-alert="{Binding HasBlockedPermissions}"
+                        ToolTip.Tip="search, sessions, terminal, notes, prompt, artifacts, raw json, permissions, remote control">
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="&#9679;"
+                               FontSize="7.5"
+                               Foreground="{StaticResource RemoteOnText}"
+                               IsVisible="{Binding IsRemoteControlConnected}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="&#9679;"
+                               FontSize="7.5"
+                               Foreground="{StaticResource AccentNeedsYou}"
+                               IsVisible="{Binding HasBlockedPermissions}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="tools"
+                               FontSize="11.5"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="&#9662;"
+                               FontSize="10"
+                               Foreground="{StaticResource TextMuted}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem Header="search chats" Click="OpenSearch_Click" />
+                      <MenuItem Header="sessions" Click="SidebarSessions_Click" />
+                      <Separator />
+                      <MenuItem Header="{Binding TerminalButtonLabel}" Click="ToggleTerminal_Click" />
+                      <MenuItem Header="{Binding NotesButtonLabel}" Click="ToggleNotes_Click" />
+                      <MenuItem Header="prompt &amp; memory" Click="OpenPromptInspector_Click" />
+                      <MenuItem Header="artifacts (browser) &#8599;" Click="OpenArtifacts_Click" />
+                      <MenuItem Header="{Binding RawJsonButtonLabel}" Click="OpenRawJson_Click" />
+                      <MenuItem Header="{Binding PermissionsButtonLabel}" Click="OpenPermissions_Click" />
+                      <Separator IsVisible="{Binding !IsBedrock}" />
+                      <MenuItem Header="{Binding RemoteControlButtonLabel}"
+                                IsVisible="{Binding !IsBedrock}"
+                                Click="RemoteControlButton_Click" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+              </StackPanel>
+            </Grid>
+            </Grid>
+          </Border>
+
+          <Border Grid.Row="0"
+                  Classes="subagent-chat-header"
+                  IsVisible="{Binding IsViewingSubagent}">
+            <Grid ColumnDefinitions="Auto,*">
+              <Button Grid.Column="0"
+                      Classes="sidebar-toggle-btn"
+                      IsVisible="{Binding !IsSidebarOpen}"
+                      Command="{Binding ToggleSidebarCommand}"
+                      ToolTip.Tip="show sidebar"
+                      Margin="0,0,10,0"
+                      VerticalAlignment="Center">
+                <TextBlock Text="&#187;" FontSize="13" />
+              </Button>
+              <Grid Grid.Column="1"
+                    ColumnDefinitions="Auto,*,Auto"
+                    DataContext="{Binding SelectedSubagent}">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0" VerticalAlignment="Center">
+                <Button Classes="flat-action"
+                        Click="BackToParent_Click">
+                  <TextBlock Text="&#8592; parent" Foreground="{StaticResource TextDim}" />
+                </Button>
+                <Border Classes="tag-pill-accent" VerticalAlignment="Center">
+                  <TextBlock Text="subagent"
+                             FontSize="10.5"
+                             FontWeight="SemiBold"
+                             Foreground="{StaticResource AccentNeedsYou}" />
+                </Border>
+              </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="{Binding StatusSymbol}"
+                       FontSize="{StaticResource FontSizeBase}"
+                       Foreground="{StaticResource TextDim}"
+                       IsVisible="{Binding !IsNeedsYou}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding StatusSymbol}"
+                       FontSize="{StaticResource FontSizeBase}"
+                       Foreground="{StaticResource AccentNeedsYou}"
+                       IsVisible="{Binding IsNeedsYou}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding HeaderName}"
+                       ToolTip.Tip="{Binding HeaderNameTooltip}"
+                       MaxWidth="300"
+                       TextTrimming="CharacterEllipsis"
+                       FontSize="{StaticResource FontSizeMd}"
+                       FontWeight="Medium"
+                       Foreground="{StaticResource TextPrimary}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding HeaderSubtitle}"
+                       FontSize="{StaticResource FontSizeSm}"
+                       Foreground="{StaticResource TextMuted}"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <TextBlock Text="{Binding Summary}"
+                       IsVisible="{Binding HasSummary}"
+                       FontSize="{StaticResource FontSizeSm}"
+                       Foreground="{StaticResource TextDim}"
+                       VerticalAlignment="Center"
+                       MaxWidth="240"
+                       TextTrimming="CharacterEllipsis" />
+            <Button Classes="header-tools-btn"
+                    Click="OpenRawJson_Click"
+                    ToolTip.Tip="inspect raw JSON responses">
+              <TextBlock Text="{Binding RawJsonButtonLabel}" FontSize="11.5" />
+            </Button>
+            <Button Classes="danger-action"
+                    IsVisible="{Binding IsWorking}"
+                    Command="{Binding StopCommand}">
+              <TextBlock Text="stop" FontSize="11.5" Foreground="{StaticResource AccentNeedsYou}" />
+            </Button>
+          </StackPanel>
+        </Grid>
+        </Grid>
+      </Border>
+
+        <Grid Grid.Row="1"
+              x:Name="WorkspaceSplitGrid"
+              ColumnDefinitions="*,Auto,0">
           <Border Grid.Column="0"
                   Classes="chat-frame"
                   Classes.subagent-active="{Binding IsViewingSubagent}">
             <Grid RowDefinitions="*,Auto">
               <Grid Grid.Row="0"
-                    RowDefinitions="Auto,Auto,*,Auto,Auto"
+                    RowDefinitions="Auto,*,Auto,Auto"
                     IsVisible="{Binding IsViewingParentAgent}">
             <Border Grid.Row="0"
-                    Classes="chat-header">
-              <Grid ColumnDefinitions="Auto,*">
-                <Button Grid.Column="0"
-                        Classes="sidebar-toggle-btn"
-                        IsVisible="{Binding !IsSidebarOpen}"
-                        Command="{Binding ToggleSidebarCommand}"
-                        ToolTip.Tip="show sidebar"
-                        Margin="0,0,10,0"
-                        VerticalAlignment="Center">
-                  <TextBlock Text="&#187;" FontSize="13" />
-                </Button>
-                <Grid Grid.Column="1"
-                      ColumnDefinitions="*,Auto"
-                      DataContext="{Binding SelectedAgent}">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
-                  <TextBlock Text="{Binding StatusSymbol}"
-                             FontSize="{StaticResource FontSizeBase}"
-                             Foreground="{StaticResource TextDim}"
-                             IsVisible="{Binding !IsNeedsYou}"
-                             VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding StatusSymbol}"
-                             FontSize="{StaticResource FontSizeBase}"
-                             Foreground="{StaticResource AccentNeedsYou}"
-                             IsVisible="{Binding IsNeedsYou}"
-                             VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding HeaderName}"
-                             ToolTip.Tip="{Binding HeaderNameTooltip}"
-                             MaxWidth="300"
-                             TextTrimming="CharacterEllipsis"
-                             FontSize="{StaticResource FontSizeMd}"
-                             FontWeight="Medium"
-                             Foreground="{StaticResource TextPrimary}"
-                             VerticalAlignment="Center" />
-                  <Button Classes="flat-action"
-                          IsVisible="{Binding IsFork}"
-                          Click="JumpToForkParent_Click"
-                          VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ForkedFromLabel}"
-                               FontSize="11.5"
-                               Foreground="{StaticResource TextDim}" />
-                  </Button>
-                  <TextBlock Text="{Binding Description}"
-                             IsVisible="{Binding HasDescription}"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource TextDim}"
-                             VerticalAlignment="Center"
-                             MaxWidth="220"
-                             TextTrimming="CharacterEllipsis" />
-                  <Border Classes="tag-pill"
-                          IsVisible="{Binding HasGitBranch}"
-                          VerticalAlignment="Center">
-                    <TextBlock Text="{Binding GitBranch}"
-                               FontSize="11"
-                               Foreground="{StaticResource TextDim}" />
-                  </Border>
-                  <Border Classes="tag-pill-bedrock"
-                          IsVisible="{Binding IsBedrock}"
-                          ToolTip.Tip="connected to AWS Bedrock (CLAUDE_CODE_USE_BEDROCK=1)"
-                          VerticalAlignment="Center">
-                    <TextBlock Text="{Binding BedrockLabel}"
-                               FontSize="11"
-                               Foreground="{StaticResource TextLink}" />
-                  </Border>
-                  <TextBlock Text="{Binding WorkingDirectory}"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource TextMuted}"
-                             VerticalAlignment="Center"
-                             TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding ErrorMessage}"
-                             IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource AccentNeedsYou}"
-                             VerticalAlignment="Center"
-                             MaxWidth="300"
-                             TextTrimming="CharacterEllipsis" />
-                  <Button x:Name="ChatToolsButton"
-                          Classes="header-tools-btn"
-                          Classes.has-alert="{Binding HasBlockedPermissions}"
-                          ToolTip.Tip="search, sessions, terminal, notes, prompt, artifacts, raw json, permissions, remote control">
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                      <TextBlock Text="&#9679;"
-                                 FontSize="7.5"
-                                 Foreground="{StaticResource RemoteOnText}"
-                                 IsVisible="{Binding IsRemoteControlConnected}"
-                                 VerticalAlignment="Center" />
-                      <TextBlock Text="&#9679;"
-                                 FontSize="7.5"
-                                 Foreground="{StaticResource AccentNeedsYou}"
-                                 IsVisible="{Binding HasBlockedPermissions}"
-                                 VerticalAlignment="Center" />
-                      <TextBlock Text="tools"
-                                 FontSize="11.5"
-                                 VerticalAlignment="Center" />
-                      <TextBlock Text="&#9662;"
-                                 FontSize="10"
-                                 Foreground="{StaticResource TextMuted}"
-                                 VerticalAlignment="Center" />
-                    </StackPanel>
-                    <Button.Flyout>
-                      <MenuFlyout Placement="BottomEdgeAlignedRight">
-                        <MenuItem Header="search chats" Click="OpenSearch_Click" />
-                        <MenuItem Header="sessions" Click="SidebarSessions_Click" />
-                        <Separator />
-                        <MenuItem Header="{Binding TerminalButtonLabel}" Click="ToggleTerminal_Click" />
-                        <MenuItem Header="{Binding NotesButtonLabel}" Click="ToggleNotes_Click" />
-                        <MenuItem Header="prompt &amp; memory" Click="OpenPromptInspector_Click" />
-                        <MenuItem Header="artifacts (browser) &#8599;" Click="OpenArtifacts_Click" />
-                        <MenuItem Header="{Binding RawJsonButtonLabel}" Click="OpenRawJson_Click" />
-                        <MenuItem Header="{Binding PermissionsButtonLabel}" Click="OpenPermissions_Click" />
-                        <Separator IsVisible="{Binding !IsBedrock}" />
-                        <MenuItem Header="{Binding RemoteControlButtonLabel}"
-                                  IsVisible="{Binding !IsBedrock}"
-                                  Click="RemoteControlButton_Click" />
-                      </MenuFlyout>
-                    </Button.Flyout>
-                  </Button>
-                </StackPanel>
-              </Grid>
-              </Grid>
-            </Border>
-
-            <Border Grid.Row="1"
                     DataContext="{Binding SelectedAgent}"
                     IsVisible="{Binding IsNotesOpen}"
                     Classes="notes-drawer">
@@ -1344,7 +1423,7 @@
               </StackPanel>
             </Border>
 
-            <Grid Grid.Row="2"
+            <Grid Grid.Row="1"
                   DataContext="{Binding SelectedAgent}">
               <Grid x:Name="ConversationScrollHost" />
 
@@ -1386,7 +1465,7 @@
               </StackPanel>
             </Grid>
 
-            <Border Grid.Row="3"
+            <Border Grid.Row="2"
                     DataContext="{Binding SelectedAgent}"
                     Classes="working-indicator">
               <StackPanel Orientation="Horizontal"
@@ -1409,7 +1488,7 @@
               </StackPanel>
             </Border>
 
-            <Border Grid.Row="4"
+            <Border Grid.Row="3"
                     DataContext="{Binding SelectedAgent}"
                     IsVisible="{Binding IsInExternalTerminal}"
                     Classes="status-banner"
@@ -1421,84 +1500,9 @@
           </Grid>
 
               <Grid Grid.Row="0"
-                    RowDefinitions="Auto,*,Auto"
+                    RowDefinitions="*,Auto"
                     IsVisible="{Binding IsViewingSubagent}">
-                <Border Grid.Row="0"
-                        Classes="subagent-chat-header">
-                  <Grid ColumnDefinitions="Auto,*">
-                    <Button Grid.Column="0"
-                            Classes="sidebar-toggle-btn"
-                            IsVisible="{Binding !IsSidebarOpen}"
-                            Command="{Binding ToggleSidebarCommand}"
-                            ToolTip.Tip="show sidebar"
-                            Margin="0,0,10,0"
-                            VerticalAlignment="Center">
-                      <TextBlock Text="&#187;" FontSize="13" />
-                    </Button>
-                    <Grid Grid.Column="1"
-                          ColumnDefinitions="Auto,*,Auto"
-                          DataContext="{Binding SelectedSubagent}">
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0" VerticalAlignment="Center">
-                      <Button Classes="flat-action"
-                              Click="BackToParent_Click">
-                        <TextBlock Text="&#8592; parent" Foreground="{StaticResource TextDim}" />
-                      </Button>
-                      <Border Classes="tag-pill-accent" VerticalAlignment="Center">
-                        <TextBlock Text="subagent"
-                                   FontSize="10.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource AccentNeedsYou}" />
-                      </Border>
-                    </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
-                  <TextBlock Text="{Binding StatusSymbol}"
-                             FontSize="{StaticResource FontSizeBase}"
-                             Foreground="{StaticResource TextDim}"
-                             IsVisible="{Binding !IsNeedsYou}"
-                             VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding StatusSymbol}"
-                             FontSize="{StaticResource FontSizeBase}"
-                             Foreground="{StaticResource AccentNeedsYou}"
-                             IsVisible="{Binding IsNeedsYou}"
-                             VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding HeaderName}"
-                             ToolTip.Tip="{Binding HeaderNameTooltip}"
-                             MaxWidth="300"
-                             TextTrimming="CharacterEllipsis"
-                             FontSize="{StaticResource FontSizeMd}"
-                             FontWeight="Medium"
-                             Foreground="{StaticResource TextPrimary}"
-                             VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding HeaderSubtitle}"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource TextMuted}"
-                             VerticalAlignment="Center"
-                             TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding Summary}"
-                             IsVisible="{Binding HasSummary}"
-                             FontSize="{StaticResource FontSizeSm}"
-                             Foreground="{StaticResource TextDim}"
-                             VerticalAlignment="Center"
-                             MaxWidth="240"
-                             TextTrimming="CharacterEllipsis" />
-                  <Button Classes="header-tools-btn"
-                          Click="OpenRawJson_Click"
-                          ToolTip.Tip="inspect raw JSON responses">
-                    <TextBlock Text="{Binding RawJsonButtonLabel}" FontSize="11.5" />
-                  </Button>
-                  <Button Classes="danger-action"
-                          IsVisible="{Binding IsWorking}"
-                          Command="{Binding StopCommand}">
-                    <TextBlock Text="stop" FontSize="11.5" Foreground="{StaticResource AccentNeedsYou}" />
-                  </Button>
-                </StackPanel>
-              </Grid>
-              </Grid>
-            </Border>
-
-            <Grid Grid.Row="1"
+            <Grid Grid.Row="0"
                   DataContext="{Binding SelectedSubagent}">
               <Grid x:Name="SubagentConversationScrollHost" />
 
@@ -1540,7 +1544,7 @@
               </StackPanel>
             </Grid>
 
-            <Border Grid.Row="2"
+            <Border Grid.Row="1"
                     DataContext="{Binding SelectedSubagent}"
                     Classes="working-indicator">
               <StackPanel Orientation="Horizontal"
@@ -2077,6 +2081,7 @@
                                             Session="{Binding Terminal, FallbackValue={x:Null}, TargetNullValue={x:Null}}" />
             </Grid>
           </Border>
+        </Grid>
         </Grid>
       </Grid>
     </Grid>

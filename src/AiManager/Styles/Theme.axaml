@@ -273,11 +273,11 @@
 
   <Style Selector="Grid.workspace-stage">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Margin" Value="10" />
+    <Setter Property="Margin" Value="10,8,10,10" />
   </Style>
 
   <Style Selector="Grid.workspace-stage.sidebar-open">
-    <Setter Property="Margin" Value="4,10,10,10" />
+    <Setter Property="Margin" Value="4,8,10,10" />
   </Style>
 
   <Style Selector="Border.workspace-surface">
@@ -329,16 +329,16 @@
   </Style>
 
   <Style Selector="Border.chat-header">
-    <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
-    <Setter Property="BorderThickness" Value="0,0,0,1" />
-    <Setter Property="CornerRadius" Value="13,13,0,0" />
-    <Setter Property="Padding" Value="22,12" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="8,2,2,8" />
   </Style>
 
   <Style Selector="Button.header-tools-btn">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="10,5" />
@@ -1679,6 +1679,7 @@
     <Setter Property="Background" Value="#FAFBFD" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="CornerRadius" Value="13,13,0,0" />
     <Setter Property="Padding" Value="28,12" />
   </Style>
 
@@ -2018,11 +2019,11 @@
   </Style>
 
   <Style Selector="Border.subagent-chat-header">
-    <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
-    <Setter Property="BorderThickness" Value="0,0,0,1" />
-    <Setter Property="CornerRadius" Value="13,13,0,0" />
-    <Setter Property="Padding" Value="24,14" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="8,2,2,8" />
   </Style>
 
   <Style Selector="Border.sidebar-header">
