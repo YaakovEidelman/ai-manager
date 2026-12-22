@@ -68,6 +68,9 @@ public sealed partial class SubagentViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HeaderSubtitle))]
     [NotifyPropertyChangedFor(nameof(IndentMargin))]
+    [NotifyPropertyChangedFor(nameof(HasParentSubagent))]
+    [NotifyPropertyChangedFor(nameof(ParentBreadcrumb))]
+    [NotifyPropertyChangedFor(nameof(RibbonDisplayName))]
     private SubagentViewModel? _parentSubagent;
 
     [ObservableProperty]
@@ -99,6 +102,7 @@ public sealed partial class SubagentViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HeaderName))]
     [NotifyPropertyChangedFor(nameof(HeaderNameTooltip))]
+    [NotifyPropertyChangedFor(nameof(RibbonDisplayName))]
     private string _name;
 
     [ObservableProperty]
@@ -110,6 +114,7 @@ public sealed partial class SubagentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsNeedsYou))]
     [NotifyPropertyChangedFor(nameof(IsWorking))]
     [NotifyPropertyChangedFor(nameof(IsDone))]
+    [NotifyPropertyChangedFor(nameof(CardPreviewText))]
     private AgentStatus _status = AgentStatus.Working;
 
     [ObservableProperty]
@@ -117,6 +122,7 @@ public sealed partial class SubagentViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSummary))]
+    [NotifyPropertyChangedFor(nameof(CardPreviewText))]
     private string? _summary;
 
     [ObservableProperty]
@@ -196,6 +202,37 @@ public sealed partial class SubagentViewModel : ObservableObject
     public string HeaderSubtitle => ParentSubagent is not null
         ? $"{SubagentType} \u00b7 child of {ParentSubagent.Name}"
         : $"{SubagentType} \u00b7 child of {Parent.Name}";
+    public bool HasParentSubagent => ParentSubagent is not null;
+    public string ParentBreadcrumb => ParentSubagent is not null ? $"\u21b3 inside {ParentSubagent.Name}" : string.Empty;
+    public string RibbonDisplayName => ParentSubagent is not null ? $"\u21b3 {Name}" : Name;
+    public string CardPreviewText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Summary))
+            {
+                return CollapsePreview(Summary, 120);
+            }
+
+            if (!string.IsNullOrWhiteSpace(InitialPrompt))
+            {
+                return CollapsePreview(InitialPrompt, 120);
+            }
+
+            return IsNeedsYou ? "waiting for input" : IsWorking ? "working..." : "completed";
+        }
+    }
+
+    private static string CollapsePreview(string text, int maxLength)
+    {
+        var singleLine = string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (singleLine.Length <= maxLength)
+        {
+            return singleLine;
+        }
+
+        return singleLine[..(maxLength - 3)].TrimEnd() + "...";
+    }
     public string SubagentStatusBadge => $"subagent \u00b7 {SubagentType}";
     public string ParentNameLabel => $"parent: {Parent.HeaderName}";
     public string RoutingHint => $"messages here go to {Parent.HeaderName} about subagent \"{HeaderName}\"";
@@ -304,6 +341,7 @@ public sealed partial class SubagentViewModel : ObservableObject
         var trimmed = prompt.Trim();
         InitialPrompt = trimmed;
         _initialPromptTimestamp = timestamp;
+        OnPropertyChanged(nameof(CardPreviewText));
 
         if (Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), trimmed, StringComparison.Ordinal)))
         {

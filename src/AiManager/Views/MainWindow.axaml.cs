@@ -3025,6 +3025,110 @@ public sealed partial class MainWindow : Window
         ViewModel?.ReturnToParentAgent();
     }
 
+    private void SidebarSubagentChip_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AgentViewModel agent } && ViewModel is not null)
+        {
+            ViewModel.OpenAgentCrewDeck(agent);
+            e.Handled = true;
+        }
+    }
+
+    private void ToggleThreadDeck_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ToggleThreadDeck();
+    }
+
+    private void ToggleCompletedSubagentsInline_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel?.SelectedAgent is { } agent)
+        {
+            ViewModel.ToggleAgentCompletedSubagents(agent);
+        }
+    }
+
+    private void ClearCompletedSubagents_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.DismissAllCompletedSubagentsForSelected();
+    }
+
+    private void SubagentStopInline_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: SubagentViewModel sub })
+        {
+            _ = sub.StopCommand.ExecuteAsync(null);
+            e.Handled = true;
+        }
+    }
+
+    private void ForkFamilyNode_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is Border { DataContext: ForkFamilyNode node } && ViewModel is not null)
+        {
+            ViewModel.SelectAgent(node.Agent);
+            e.Handled = true;
+        }
+    }
+
+    private void ForkCurrentAgent_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel?.SelectedAgent is { } agent)
+        {
+            _ = ViewModel.ForkAgentAsync(agent);
+        }
+    }
+
+    private void BranchFamilyButton_Click(object? sender, RoutedEventArgs e)
+    {
+        var vm = ViewModel;
+        if (sender is not Button btn || vm is null || vm.ActiveForkFamily.Count == 0)
+        {
+            return;
+        }
+
+        var flyout = new MenuFlyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight
+        };
+
+        foreach (var node in vm.ActiveForkFamily)
+        {
+            var indent = node.Depth > 0 ? new string(' ', node.Depth * 3) + "\u21b3 " : "\u25c9 ";
+            var check = node.IsCurrent ? "\u2713 " : string.Empty;
+            var suffix = node.HasSubagents ? $" ({node.Agent.Subagents.Count})" : string.Empty;
+            var item = new MenuItem
+            {
+                Header = $"{check}{indent}{node.StatusSymbol} {node.Name}{suffix}"
+            };
+            if (Math.Abs(_activeLayoutScale - 1.0) >= 0.005)
+            {
+                item.FontSize = 12.0 * _activeLayoutScale;
+            }
+
+            var target = node.Agent;
+            item.Click += (_, _) => vm.SelectAgent(target);
+            flyout.Items.Add(item);
+        }
+
+        if (vm.SelectedAgent is { HasSessionId: true } current)
+        {
+            flyout.Items.Add(new Separator());
+            var forkItem = new MenuItem
+            {
+                Header = "+ Fork current chat"
+            };
+            if (Math.Abs(_activeLayoutScale - 1.0) >= 0.005)
+            {
+                forkItem.FontSize = 12.0 * _activeLayoutScale;
+            }
+
+            forkItem.Click += (_, _) => _ = vm.ForkAgentAsync(current);
+            flyout.Items.Add(forkItem);
+        }
+
+        flyout.ShowAt(btn);
+    }
+
     public static (double TargetY, double SpacerHeight) CalculateJumpScrollLayout(
         double containerY,
         double viewportHeight,

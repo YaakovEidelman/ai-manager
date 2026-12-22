@@ -100,7 +100,27 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<SlashCommandInfo> FilteredSlashCommands { get; } = [];
     public ObservableCollection<FileMentionItem> FilteredFileMentions { get; } = [];
     public ObservableCollection<CommandPaletteItem> FilteredPaletteItems { get; } = [];
+    public ObservableCollection<ForkFamilyNode> ActiveForkFamily { get; } = [];
     public IReadOnlyList<ModelOptionInfo> AvailableModels => _availableModels;
+
+    [ObservableProperty]
+    private bool _isThreadDeckOpen;
+
+    partial void OnIsThreadDeckOpenChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsThreadDeckVisible));
+        OnPropertyChanged(nameof(ThreadDeckToggleLabel));
+        OnPropertyChanged(nameof(ThreadDeckChevron));
+    }
+
+    public bool HasActiveForkFamily => ActiveForkFamily.Count > 1;
+    public string ActiveForkFamilyLabel => ActiveForkFamily.Count <= 1 ? string.Empty : $"{ActiveForkFamily.Count} branches";
+    public bool HasOtherNeedsYouFork => ActiveForkFamily.Any(f => !f.IsCurrent && f.IsNeedsYou);
+    public bool HasOtherWorkingFork => ActiveForkFamily.Any(f => !f.IsCurrent && f.IsWorking);
+    public bool IsThreadRibbonVisible => SelectedAgent is { } a && (a.HasSubagents || HasActiveForkFamily);
+    public bool IsThreadDeckVisible => IsThreadRibbonVisible && IsThreadDeckOpen;
+    public string ThreadDeckToggleLabel => IsThreadDeckVisible ? "hide crew" : "crew";
+    public string ThreadDeckChevron => IsThreadDeckVisible ? "\u25b4" : "\u25be";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
@@ -991,6 +1011,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         RefreshProjectSkills(newValue?.WorkingDirectory);
+        RefreshActiveForkFamily();
+        IsThreadDeckOpen = IsThreadRibbonVisible && newValue is { IsSubagentsExpanded: true };
         LoadActiveDraft();
     }
 
@@ -2379,6 +2401,120 @@ public sealed partial class MainViewModel : ObservableObject
 
         ShellsModalAgent.ShowCompletedTasks = !ShellsModalAgent.ShowCompletedTasks;
         SyncShellsModalSelectionAfterRemoval(ShellsModalAgent, null);
+    }
+
+    public void ToggleThreadDeck()
+    {
+        if (!IsThreadRibbonVisible)
+        {
+            IsThreadDeckOpen = false;
+            return;
+        }
+
+        var next = !IsThreadDeckOpen;
+        IsThreadDeckOpen = next;
+        if (SelectedAgent is { HasVisibleSubagents: true } a && a.IsSubagentsExpanded != next)
+        {
+            a.IsSubagentsExpanded = next;
+        }
+    }
+
+    public void OpenAgentCrewDeck(AgentViewModel agent)
+    {
+        SelectAgent(agent);
+        if (!agent.HasVisibleSubagents && agent.HasCompletedSubagents)
+        {
+            agent.ShowCompletedSubagents = true;
+        }
+
+        if (agent.HasVisibleSubagents)
+        {
+            agent.IsSubagentsExpanded = true;
+        }
+
+        RefreshActiveForkFamily();
+        IsThreadDeckOpen = IsThreadRibbonVisible;
+    }
+
+    public void DismissAllCompletedSubagentsForSelected()
+    {
+        if (SelectedAgent is not { } agent)
+        {
+            return;
+        }
+
+        var done = agent.Subagents.Where(s => s.IsDone).ToList();
+        foreach (var sub in done)
+        {
+            DismissSubagent(sub);
+        }
+    }
+
+    private void RefreshActiveForkFamily()
+    {
+        if (SelectedAgent is null)
+        {
+            ActiveForkFamily.Clear();
+            NotifyThreadRibbonChanged();
+            return;
+        }
+
+        var root = SelectedAgent;
+        var steps = 0;
+        while (root.ParentAgent is { } parent && steps++ < 64)
+        {
+            root = parent;
+        }
+
+        var nodes = new List<ForkFamilyNode>();
+        var visited = new HashSet<AgentViewModel>();
+        CollectForkFamily(root, 0, SelectedAgent, visited, nodes);
+
+        ActiveForkFamily.Clear();
+        if (nodes.Count > 1)
+        {
+            foreach (var node in nodes)
+            {
+                ActiveForkFamily.Add(node);
+            }
+        }
+
+        NotifyThreadRibbonChanged();
+    }
+
+    private static void CollectForkFamily(
+        AgentViewModel node,
+        int depth,
+        AgentViewModel current,
+        HashSet<AgentViewModel> visited,
+        List<ForkFamilyNode> target)
+    {
+        if (!visited.Add(node))
+        {
+            return;
+        }
+
+        target.Add(new ForkFamilyNode(node, depth, ReferenceEquals(node, current)));
+        foreach (var child in node.Forks)
+        {
+            CollectForkFamily(child, depth + 1, current, visited, target);
+        }
+    }
+
+    private void NotifyThreadRibbonChanged()
+    {
+        OnPropertyChanged(nameof(HasActiveForkFamily));
+        OnPropertyChanged(nameof(ActiveForkFamilyLabel));
+        OnPropertyChanged(nameof(HasOtherNeedsYouFork));
+        OnPropertyChanged(nameof(HasOtherWorkingFork));
+        OnPropertyChanged(nameof(IsThreadRibbonVisible));
+        OnPropertyChanged(nameof(IsThreadDeckVisible));
+        OnPropertyChanged(nameof(ThreadDeckToggleLabel));
+        OnPropertyChanged(nameof(ThreadDeckChevron));
+        if (!IsThreadRibbonVisible && IsThreadDeckOpen)
+        {
+            IsThreadDeckOpen = false;
+        }
     }
 
     public void ToggleAgentCompletedSubagents(AgentViewModel agent)
@@ -5318,6 +5454,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsUngroupedEmpty));
         OnPropertyChanged(nameof(HasCustomGroups));
         OnPropertyChanged(nameof(HasAnyAgents));
+        RefreshActiveForkFamily();
     }
 
     private List<AgentViewModel> GetRootAgentsOrdered()
@@ -5405,6 +5542,19 @@ public sealed partial class MainViewModel : ObservableObject
         if (e.PropertyName == nameof(AgentViewModel.HasUserMessageDots))
         {
             OnPropertyChanged(nameof(HasActiveUserMessages));
+        }
+        else if (e.PropertyName is nameof(AgentViewModel.HasSubagents) or nameof(AgentViewModel.HasVisibleSubagents))
+        {
+            NotifyThreadRibbonChanged();
+        }
+        else if (e.PropertyName == nameof(AgentViewModel.IsSubagentsExpanded))
+        {
+            if (SelectedAgent is { } a)
+            {
+                IsThreadDeckOpen = a.IsSubagentsExpanded && IsThreadRibbonVisible;
+            }
+
+            NotifyThreadRibbonChanged();
         }
     }
 

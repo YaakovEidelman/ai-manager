@@ -112,6 +112,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public ObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<SubagentViewModel> Subagents { get; } = [];
     public ObservableCollection<SubagentViewModel> VisibleSubagents { get; } = [];
+    public ObservableCollection<SubagentViewModel> FlatVisibleSubagents { get; } = [];
     public ObservableCollection<AgentViewModel> Forks { get; } = [];
     public ObservableCollection<BackgroundTaskViewModel> BackgroundTasks { get; } = [];
     public ObservableCollection<BackgroundTaskViewModel> VisibleBackgroundTasks { get; } = [];
@@ -545,6 +546,78 @@ public sealed partial class AgentViewModel : ObservableObject
     public string SubagentsHeaderText => VisibleSubagents.Count == 1 ? "1 subagent" : $"{VisibleSubagents.Count} subagents";
     public bool HasWorkingSubagent => Subagents.Any(s => s.IsWorking);
     public bool HasNeedsYouSubagent => Subagents.Any(s => s.IsNeedsYou);
+    public bool HasHiddenCompletedSubagents => !ShowCompletedSubagents && CompletedSubagentsCount > 0;
+    public string HiddenCompletedBadgeText => $"+{CompletedSubagentsCount} done";
+    public bool HasSidebarSubagentChip => Subagents.Count > 0;
+    public string SidebarSubagentChipText => HasNeedsYouSubagent
+        ? Subagents.Count(s => s.IsNeedsYou).ToString()
+        : HasWorkingSubagent
+            ? ActiveSubagentsCount.ToString()
+            : Subagents.Count.ToString();
+    public string SidebarSubagentChipTooltip
+    {
+        get
+        {
+            if (Subagents.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var parts = new List<string>(3);
+            var needsYou = Subagents.Count(s => s.IsNeedsYou);
+            var working = Subagents.Count(s => s.IsWorking);
+            var done = CompletedSubagentsCount;
+            if (needsYou > 0)
+            {
+                parts.Add($"{needsYou} waiting");
+            }
+
+            if (working > 0)
+            {
+                parts.Add($"{working} working");
+            }
+
+            if (done > 0)
+            {
+                parts.Add($"{done} done");
+            }
+
+            var detail = parts.Count > 0 ? string.Join(" \u00b7 ", parts) : $"{Subagents.Count} subagents";
+            return $"{detail} \u2014 click to open crew";
+        }
+    }
+    public string SubagentsCrewSummary
+    {
+        get
+        {
+            if (Subagents.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var parts = new List<string>(3);
+            var needsYou = Subagents.Count(s => s.IsNeedsYou);
+            var working = Subagents.Count(s => s.IsWorking);
+            var done = CompletedSubagentsCount;
+            if (needsYou > 0)
+            {
+                parts.Add($"{needsYou} waiting");
+            }
+
+            if (working > 0)
+            {
+                parts.Add($"{working} working");
+            }
+
+            if (done > 0)
+            {
+                parts.Add($"{done} done");
+            }
+
+            return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : $"{Subagents.Count} subagents";
+        }
+    }
+    public string ShowDoneShortLabel => ShowCompletedSubagents ? "hide done" : $"show done ({CompletedSubagentsCount})";
 
     public const double ContextBarTrackWidth = 64.0;
 
@@ -1374,6 +1447,7 @@ public sealed partial class AgentViewModel : ObservableObject
         VisibleBackgroundTasks.Clear();
         Subagents.Clear();
         VisibleSubagents.Clear();
+        FlatVisibleSubagents.Clear();
         ShowCompletedTasks = false;
         ShowCompletedSubagents = false;
         IsSubagentsExpanded = false;
@@ -1796,6 +1870,7 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(RawJsonButtonLabel));
         Subagents.Clear();
         VisibleSubagents.Clear();
+        FlatVisibleSubagents.Clear();
         NotifySubagentsSummaryChanged();
         if (clearAllBackgroundTasks)
         {
@@ -3681,6 +3756,9 @@ public sealed partial class AgentViewModel : ObservableObject
             .Where(s => s.ParentSubagent is null && (ShowCompletedSubagents || !s.IsDone || s.HasVisibleChildSubagents))
             .ToList();
         SyncFilteredCollection(VisibleSubagents, desiredRoots);
+        var desiredFlat = new List<SubagentViewModel>();
+        AppendFlatSubagents(VisibleSubagents, desiredFlat);
+        SyncFilteredCollection(FlatVisibleSubagents, desiredFlat);
         if (VisibleSubagents.Count > 0 && _restoreExpandedWhenSubagentsAppear && !IsSubagentsExpanded)
         {
             _restoreExpandedWhenSubagentsAppear = false;
@@ -3782,6 +3860,25 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(SubagentsHeaderText));
         OnPropertyChanged(nameof(HasWorkingSubagent));
         OnPropertyChanged(nameof(HasNeedsYouSubagent));
+        OnPropertyChanged(nameof(HasHiddenCompletedSubagents));
+        OnPropertyChanged(nameof(HiddenCompletedBadgeText));
+        OnPropertyChanged(nameof(HasSidebarSubagentChip));
+        OnPropertyChanged(nameof(SidebarSubagentChipText));
+        OnPropertyChanged(nameof(SidebarSubagentChipTooltip));
+        OnPropertyChanged(nameof(SubagentsCrewSummary));
+        OnPropertyChanged(nameof(ShowDoneShortLabel));
+    }
+
+    private static void AppendFlatSubagents(IEnumerable<SubagentViewModel> nodes, List<SubagentViewModel> target)
+    {
+        foreach (var node in nodes)
+        {
+            target.Add(node);
+            if (node.VisibleChildSubagents.Count > 0)
+            {
+                AppendFlatSubagents(node.VisibleChildSubagents, target);
+            }
+        }
     }
 
     private void LoadHistoricalSubagentsFromDisk(string parentTranscriptPath)
