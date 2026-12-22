@@ -38,10 +38,15 @@ public sealed class KeybindRegistryTests
         Assert.True(registry.TryMatch(Key.R, KeyModifiers.None, KeybindScope.Modal, out var refresh));
         Assert.Equal(AppAction.RefreshModal, refresh);
 
-        Assert.True(registry.TryMatch(Key.K, KeyModifiers.Control, KeybindScope.Global, out var palette));
+        Assert.True(registry.TryMatch(Key.Space, KeyModifiers.Control, KeybindScope.Global, out var palette));
         Assert.Equal(AppAction.CommandPalette, palette);
 
-        Assert.False(registry.TryMatch(Key.J, KeyModifiers.Control, KeybindScope.Global, out _));
+        Assert.True(registry.TryMatch(Key.J, KeyModifiers.Control, KeybindScope.Global, out var scrollDown));
+        Assert.Equal(AppAction.ScrollChatDown, scrollDown);
+
+        Assert.True(registry.TryMatch(Key.K, KeyModifiers.Control, KeybindScope.Global, out var scrollUp));
+        Assert.Equal(AppAction.ScrollChatUp, scrollUp);
+
         Assert.Equal(string.Empty, registry.GetDisplayShortcut(AppAction.JumpNextNeedsYou));
         Assert.Equal(string.Empty, registry.GetDisplayShortcut(AppAction.OpenSettings));
 
@@ -91,7 +96,8 @@ public sealed class KeybindRegistryTests
             ["send_message_now"] = "Ctrl+Shift+Enter",
             ["refresh_modal"] = "F5",
             ["new_group"] = "Ctrl+G",
-            ["open_raw_json"] = "Ctrl+J",
+            ["open_raw_json"] = "Ctrl+Shift+J",
+            ["scroll_chat_down"] = "Ctrl+Alt+J",
             ["toggle_notes"] = "Ctrl+Shift+M"
         };
 
@@ -107,8 +113,11 @@ public sealed class KeybindRegistryTests
         Assert.True(registry.TryMatch(Key.G, KeyModifiers.Control, KeybindScope.Global, out var newGroup));
         Assert.Equal(AppAction.NewGroup, newGroup);
 
-        Assert.True(registry.TryMatch(Key.J, KeyModifiers.Control, KeybindScope.Global, out var rawJson));
+        Assert.True(registry.TryMatch(Key.J, KeyModifiers.Control | KeyModifiers.Shift, KeybindScope.Global, out var rawJson));
         Assert.Equal(AppAction.OpenRawJson, rawJson);
+
+        Assert.True(registry.TryMatch(Key.J, KeyModifiers.Control | KeyModifiers.Alt, KeybindScope.Global, out var scrollDownOverride));
+        Assert.Equal(AppAction.ScrollChatDown, scrollDownOverride);
 
         Assert.True(registry.TryMatch(Key.M, KeyModifiers.Control | KeyModifiers.Shift, KeybindScope.Global, out var toggleNotes));
         Assert.Equal(AppAction.ToggleNotes, toggleNotes);

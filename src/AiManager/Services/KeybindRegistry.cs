@@ -39,6 +39,8 @@ public enum AppAction
     OpenPermissions,
     PreviousUserMessage,
     NextUserMessage,
+    ScrollChatDown,
+    ScrollChatUp,
     ExpandSubagents,
     CollapseSubagents,
     NewGroup,
@@ -344,7 +346,7 @@ public sealed class KeybindRegistry
     public static readonly IReadOnlyList<KeybindDefinition> Definitions =
     [
         new(AppAction.NewAgent, "new_agent", KeybindScope.Global, "Ctrl+Shift+N"),
-        new(AppAction.CommandPalette, "command_palette", KeybindScope.Global, "Ctrl+K"),
+        new(AppAction.CommandPalette, "command_palette", KeybindScope.Global, "Ctrl+Space"),
         new(AppAction.JumpNextNeedsYou, "jump_next_needs_you", KeybindScope.Global, string.Empty),
         new(AppAction.PreviousAgent, "previous_agent", KeybindScope.Global, "Ctrl+,"),
         new(AppAction.NextAgent, "next_agent", KeybindScope.Global, "Ctrl+."),
@@ -370,6 +372,8 @@ public sealed class KeybindRegistry
         new(AppAction.OpenPermissions, "open_permissions", KeybindScope.Global, string.Empty),
         new(AppAction.PreviousUserMessage, "previous_message", KeybindScope.Global, "Ctrl+P"),
         new(AppAction.NextUserMessage, "next_message", KeybindScope.Global, "Ctrl+N"),
+        new(AppAction.ScrollChatDown, "scroll_chat_down", KeybindScope.Global, "Ctrl+J"),
+        new(AppAction.ScrollChatUp, "scroll_chat_up", KeybindScope.Global, "Ctrl+K"),
         new(AppAction.ExpandSubagents, "expand_subagents", KeybindScope.Global, "Ctrl+Right"),
         new(AppAction.CollapseSubagents, "collapse_subagents", KeybindScope.Global, "Ctrl+Left"),
         new(AppAction.NewGroup, "new_group", KeybindScope.Global, string.Empty),

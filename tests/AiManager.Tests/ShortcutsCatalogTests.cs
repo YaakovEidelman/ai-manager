@@ -44,10 +44,12 @@ public sealed class ShortcutsCatalogTests
             .Where(i => i.ConfigKey is not null)
             .ToDictionary(i => i.ConfigKey!, StringComparer.Ordinal);
 
-        Assert.Equal("Ctrl+K", itemsByConfigKey["command_palette"].Keys);
+        Assert.Equal("Ctrl+Space", itemsByConfigKey["command_palette"].Keys);
         Assert.Equal("Ctrl+Shift+N", itemsByConfigKey["new_agent"].Keys);
         Assert.Equal("Ctrl+P", itemsByConfigKey["previous_message"].Keys);
         Assert.Equal("Ctrl+N", itemsByConfigKey["next_message"].Keys);
+        Assert.Equal("Ctrl+J", itemsByConfigKey["scroll_chat_down"].Keys);
+        Assert.Equal("Ctrl+K", itemsByConfigKey["scroll_chat_up"].Keys);
         Assert.Equal("Ctrl+O", itemsByConfigKey["open_sessions"].Keys);
         Assert.Equal("Ctrl+,", itemsByConfigKey["previous_agent"].Keys);
         Assert.Equal("Ctrl+.", itemsByConfigKey["next_agent"].Keys);
@@ -194,7 +196,7 @@ public sealed class ShortcutsCatalogTests
             vm.ShortcutsSearchText = "command_palette";
             var group = Assert.Single(vm.ShortcutGroups);
             var item = Assert.Single(group.Items);
-            Assert.Equal("Ctrl+K", item.Keys);
+            Assert.Equal("Ctrl+Space", item.Keys);
 
             vm.CloseShortcutsModal();
             Assert.False(vm.IsShortcutsModalOpen);
@@ -276,7 +278,7 @@ public sealed class ShortcutsCatalogTests
             Assert.True(reloaded.AssignCapturedShortcut(Key.Return, KeyModifiers.Control));
             Assert.Equal("Ctrl+Enter", reloaded.Keybinds.GetDisplayShortcut(AppAction.SendMessage));
             Assert.Equal(string.Empty, reloaded.Keybinds.GetDisplayShortcut(AppAction.SendMessageNow));
-            Assert.Equal("Ctrl+K", reloaded.Keybinds.GetDisplayShortcut(AppAction.CommandPalette));
+            Assert.Equal("Ctrl+Space", reloaded.Keybinds.GetDisplayShortcut(AppAction.CommandPalette));
 
             reloaded.ResetAllShortcuts();
             Assert.Equal("enter to queue \u00b7 ctrl+enter to send now", reloaded.ComposerQueueHint);

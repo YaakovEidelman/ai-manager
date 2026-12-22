@@ -323,4 +323,97 @@ public sealed class SmoothStreamingAndScrollTests
         block.DataContext = null;
         block.Markdown = string.Empty;
     }
+
+    [Fact]
+    public void ConversationScrollState_ComputeNextKeyboardScrollTargetY_StepsCapsClampsAndReverses()
+    {
+        var down1 = ConversationScrollState.ComputeNextKeyboardScrollTargetY(
+            currentY: 100.0,
+            existingTargetY: 0.0,
+            isKeyboardScrollActive: false,
+            existingDirection: 0,
+            direction: 1,
+            maxScrollY: 500.0);
+        Assert.Equal(144.0, down1);
+
+        var down2 = ConversationScrollState.ComputeNextKeyboardScrollTargetY(
+            currentY: 100.0,
+            existingTargetY: down1,
+            isKeyboardScrollActive: true,
+            existingDirection: 1,
+            direction: 1,
+            maxScrollY: 500.0);
+        Assert.Equal(188.0, down2);
+
+        var leadCapped = ConversationScrollState.ComputeNextKeyboardScrollTargetY(
+            currentY: 100.0,
+            existingTargetY: 260.0,
+            isKeyboardScrollActive: true,
+            existingDirection: 1,
+            direction: 1,
+            maxScrollY: 500.0);
+        Assert.Equal(276.0, leadCapped);
+
+        var clampedBottom = ConversationScrollState.ComputeNextKeyboardScrollTargetY(
+            currentY: 480.0,
+            existingTargetY: 490.0,
+            isKeyboardScrollActive: true,
+            existingDirection: 1,
+            direction: 1,
+            maxScrollY: 500.0);
+        Assert.Equal(500.0, clampedBottom);
+
+        var reversedUp = ConversationScrollState.ComputeNextKeyboardScrollTargetY(
+            currentY: 120.0,
+            existingTargetY: 276.0,
+            isKeyboardScrollActive: true,
+            existingDirection: 1,
+            direction: -1,
+            maxScrollY: 500.0);
+        Assert.Equal(76.0, reversedUp);
+
+        var clampedTop = ConversationScrollState.ComputeNextKeyboardScrollTargetY(
+            currentY: 20.0,
+            existingTargetY: 10.0,
+            isKeyboardScrollActive: true,
+            existingDirection: -1,
+            direction: -1,
+            maxScrollY: 500.0);
+        Assert.Equal(0.0, clampedTop);
+    }
+
+    [Fact]
+    public void ConversationScrollState_ComputeNextKeyboardScrollY_EasesBothDirectionsAndSnaps()
+    {
+        var down = 100.0;
+        var downTarget = 188.0;
+        var downFrames = 0;
+        while (down < downTarget)
+        {
+            var next = ConversationScrollState.ComputeNextKeyboardScrollY(down, downTarget, 1.0 / 60.0);
+            Assert.True(next > down);
+            Assert.True(next <= downTarget);
+            down = next;
+            downFrames++;
+            Assert.True(downFrames < 120);
+        }
+        Assert.Equal(downTarget, down);
+
+        var up = 200.0;
+        var upTarget = 112.0;
+        var upFrames = 0;
+        while (up > upTarget)
+        {
+            var next = ConversationScrollState.ComputeNextKeyboardScrollY(up, upTarget, 1.0 / 60.0);
+            Assert.True(next < up);
+            Assert.True(next >= upTarget);
+            up = next;
+            upFrames++;
+            Assert.True(upFrames < 120);
+        }
+        Assert.Equal(upTarget, up);
+
+        Assert.Equal(188.0, ConversationScrollState.ComputeNextKeyboardScrollY(187.6, 188.0));
+        Assert.Equal(112.0, ConversationScrollState.ComputeNextKeyboardScrollY(112.4, 112.0));
+    }
 }

@@ -29,6 +29,12 @@ public sealed partial class MainWindow : Window
     private bool _smoothScrollFramePending;
     private TimeSpan? _lastSmoothScrollFrame;
     private double? _pendingSmoothScrollOffsetY;
+    private ConversationViewSlot? _keyboardScrollTargetSlot;
+    private bool _keyboardScrollActive;
+    private bool _keyboardScrollFramePending;
+    private TimeSpan? _lastKeyboardScrollFrame;
+    private double _keyboardScrollTargetY;
+    private int _keyboardScrollDirection;
     private const double SidebarSlideDurationSeconds = 0.20;
     private double _sidebarVisualProgress = 1.0;
     private double _sidebarAnimStartProgress = 1.0;
@@ -105,6 +111,7 @@ public sealed partial class MainWindow : Window
 
         ClearAllConversationSlots();
         StopSmoothScroll();
+        StopKeyboardScroll();
         StopSidebarAnimation();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
@@ -284,6 +291,7 @@ public sealed partial class MainWindow : Window
     {
         CancelPendingColdSwitch();
         StopSmoothScroll();
+        StopKeyboardScroll();
         StopSidebarAnimation();
         ClearAllConversationSlots();
         HookSelectedAgentTerminal(null);
@@ -301,6 +309,7 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
         {
             StopSmoothScroll();
+            StopKeyboardScroll();
             CaptureSlotScrollState(_activeAgentSlot);
             _activeAgentSlot?.Selection.ClearSelection();
             _activeSubagentSlot?.Selection.ClearSelection();
@@ -320,6 +329,7 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.SelectedSubagent))
         {
             StopSmoothScroll();
+            StopKeyboardScroll();
             CaptureSlotScrollState(_activeSubagentSlot);
             _activeSubagentSlot?.Selection.ClearSelection();
             if (ViewModel.SelectedSubagent is { } sub)
@@ -573,6 +583,7 @@ public sealed partial class MainWindow : Window
     private void ScrollSlotToBottomProgrammatically(ConversationViewSlot slot, bool forceLayout)
     {
         StopSmoothScroll();
+        StopKeyboardScroll();
         _programmaticScrollDepth++;
         try
         {
@@ -627,6 +638,137 @@ public sealed partial class MainWindow : Window
         _smoothScrollTargetSlot = null;
         _lastSmoothScrollFrame = null;
         _pendingSmoothScrollOffsetY = null;
+    }
+
+    private void StopKeyboardScroll()
+    {
+        _keyboardScrollActive = false;
+        _keyboardScrollTargetSlot = null;
+        _lastKeyboardScrollFrame = null;
+        _keyboardScrollDirection = 0;
+    }
+
+    private bool ScrollActiveConversationByLine(int direction)
+    {
+        if (ViewModel is null || !ViewModel.HasActiveSelection)
+        {
+            return false;
+        }
+
+        var slot = ViewModel.IsViewingSubagent ? _activeSubagentSlot : _activeAgentSlot;
+        if (slot is null || !slot.Scroll.IsVisible)
+        {
+            return false;
+        }
+
+        StopSmoothScroll();
+        var maxY = slot.Scroll.ScrollBarMaximum.Y;
+        if (maxY <= 0.5)
+        {
+            return true;
+        }
+
+        var nextTarget = ConversationScrollState.ComputeNextKeyboardScrollTargetY(
+            slot.Scroll.Offset.Y,
+            _keyboardScrollTargetY,
+            _keyboardScrollActive && ReferenceEquals(_keyboardScrollTargetSlot, slot),
+            _keyboardScrollDirection,
+            direction,
+            maxY);
+
+        _keyboardScrollTargetSlot = slot;
+        _keyboardScrollTargetY = nextTarget;
+        _keyboardScrollDirection = direction >= 0 ? 1 : -1;
+        _keyboardScrollActive = true;
+        slot.UserScrolledManually = true;
+
+        var state = GetOwnerScrollState(slot.Owner);
+        if (direction < 0)
+        {
+            state?.UnpinAt(nextTarget, slot.BottomSpacer.Height);
+        }
+        else
+        {
+            state?.Capture(nextTarget, maxY, slot.BottomSpacer.Height);
+        }
+
+        if (!_keyboardScrollFramePending)
+        {
+            _keyboardScrollFramePending = true;
+            RequestAnimationFrame(OnKeyboardScrollFrame);
+        }
+
+        return true;
+    }
+
+    private void OnKeyboardScrollFrame(TimeSpan timestamp)
+    {
+        _keyboardScrollFramePending = false;
+        var slot = _keyboardScrollTargetSlot;
+        if (!_keyboardScrollActive || slot is null || _isSwitchingSlot || _isJumpingToDot || !slot.Scroll.IsVisible)
+        {
+            StopKeyboardScroll();
+            return;
+        }
+
+        var isCurrent = slot.IsSubagent
+            ? ReferenceEquals(_activeSubagentSlot, slot)
+            : ReferenceEquals(_activeAgentSlot, slot);
+        if (!isCurrent)
+        {
+            StopKeyboardScroll();
+            return;
+        }
+
+        var dt = _lastKeyboardScrollFrame is { } prev
+            ? (timestamp - prev).TotalSeconds
+            : 1.0 / 60.0;
+        _lastKeyboardScrollFrame = timestamp;
+
+        var maxY = slot.Scroll.ScrollBarMaximum.Y;
+        _keyboardScrollTargetY = Math.Clamp(_keyboardScrollTargetY, 0.0, Math.Max(0.0, maxY));
+        var currentY = slot.Scroll.Offset.Y;
+        var nextY = ConversationScrollState.ComputeNextKeyboardScrollY(currentY, _keyboardScrollTargetY, dt);
+
+        _programmaticScrollDepth++;
+        try
+        {
+            if (slot.BottomSpacer.Height > 0.5)
+            {
+                var contentHeightWithoutSpacer = Math.Max(0, slot.Scroll.Extent.Height - slot.BottomSpacer.Height);
+                if (nextY + slot.Scroll.Viewport.Height <= contentHeightWithoutSpacer - 4)
+                {
+                    slot.BottomSpacer.Height = 0;
+                }
+            }
+
+            slot.Scroll.Offset = new Vector(slot.Scroll.Offset.X, nextY);
+        }
+        finally
+        {
+            _programmaticScrollDepth--;
+        }
+
+        var state = GetOwnerScrollState(slot.Owner);
+        if (_keyboardScrollDirection < 0)
+        {
+            state?.UnpinAt(nextY, slot.BottomSpacer.Height);
+        }
+        else
+        {
+            state?.Capture(nextY, slot.Scroll.ScrollBarMaximum.Y, slot.BottomSpacer.Height);
+        }
+
+        QueueActiveDotUpdate(slot.IsSubagent);
+
+        if (Math.Abs(_keyboardScrollTargetY - nextY) <= 0.5)
+        {
+            StopKeyboardScroll();
+            return;
+        }
+
+        _keyboardScrollFramePending = true;
+        RequestAnimationFrame(OnKeyboardScrollFrame);
     }
 
     private void OnSmoothScrollFrame(TimeSpan timestamp)
@@ -1708,6 +1850,20 @@ public sealed partial class MainWindow : Window
                 {
                     NavigateUserMessage(1);
                     return true;
+                }
+                return false;
+
+            case AppAction.ScrollChatDown:
+                if (!hasOpenModal && vm.HasActiveSelection)
+                {
+                    return ScrollActiveConversationByLine(1);
+                }
+                return false;
+
+            case AppAction.ScrollChatUp:
+                if (!hasOpenModal && vm.HasActiveSelection)
+                {
+                    return ScrollActiveConversationByLine(-1);
                 }
                 return false;
 
@@ -3256,6 +3412,7 @@ public sealed partial class MainWindow : Window
 
     private void NavigateUserMessage(int direction)
     {
+        StopKeyboardScroll();
         if (ViewModel is null || !ViewModel.HasActiveSelection)
         {
             return;
@@ -3872,6 +4029,7 @@ public sealed partial class MainWindow : Window
     private void ApplyScrollStateToSlot(ConversationViewSlot slot, ConversationScrollState state)
     {
         StopSmoothScroll();
+        StopKeyboardScroll();
         _isSwitchingSlot = true;
         _programmaticScrollDepth++;
         try
@@ -3913,6 +4071,7 @@ public sealed partial class MainWindow : Window
 
     private void OnSlotPointerWheelChanged(ConversationViewSlot slot, PointerWheelEventArgs e)
     {
+        StopKeyboardScroll();
         if (_isSwitchingSlot || !slot.Scroll.IsVisible || !slot.HasCompletedInitialLayout)
         {
             return;

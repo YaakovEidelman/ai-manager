@@ -41,6 +41,8 @@ public static class ShortcutsCatalogService
                     FromAction(registry, "Chat & Tools", AppAction.FocusInput, "Focus Message Input", "Move keyboard focus to the composer message input (also works with Ctrl+/ outside inputs)."),
                     FromAction(registry, "Chat & Tools", AppAction.PreviousUserMessage, "Previous Sent Message", "Jump up to the previous message you sent in the active chat."),
                     FromAction(registry, "Chat & Tools", AppAction.NextUserMessage, "Next Sent Message / Bottom", "Jump down to the next message you sent, or to the bottom of the last response."),
+                    FromAction(registry, "Chat & Tools", AppAction.ScrollChatDown, "Scroll Chat Down", "Scroll the active chat down smoothly line by line."),
+                    FromAction(registry, "Chat & Tools", AppAction.ScrollChatUp, "Scroll Chat Up", "Scroll the active chat up smoothly line by line."),
                     FromAction(registry, "Chat & Tools", AppAction.ToggleNotes, "Toggle Session Notes", "Show or hide the notes drawer for the active agent."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenPromptInspector, "Prompt & Memory Inspector", "Inspect the system prompt and memory hierarchy for the active agent."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenArtifacts, "Claude Artifacts", "Open Claude Artifacts in your default web browser."),

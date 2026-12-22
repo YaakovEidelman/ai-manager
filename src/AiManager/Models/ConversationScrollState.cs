@@ -5,6 +5,8 @@ public readonly record struct UserMessageNavTarget(int? MessageIndex, bool Scrol
 public sealed class ConversationScrollState
 {
     public const double BottomSnapTolerance = 40.0;
+    public const double KeyboardScrollLineStep = 44.0;
+    public const double KeyboardScrollMaxLead = 176.0;
 
     public bool HasSavedPosition { get; private set; }
     public double OffsetY { get; private set; }
@@ -147,6 +149,44 @@ public sealed class ConversationScrollState
         var minStep = Math.Max(0.75, clampedDt * 120.0);
         var step = Math.Max(minStep, delta * factor);
         return Math.Min(targetY, currentY + step);
+    }
+
+    public static double ComputeNextKeyboardScrollTargetY(
+        double currentY,
+        double existingTargetY,
+        bool isKeyboardScrollActive,
+        int existingDirection,
+        int direction,
+        double maxScrollY,
+        double step = KeyboardScrollLineStep,
+        double maxLead = KeyboardScrollMaxLead)
+    {
+        var clampedMax = Math.Max(0.0, maxScrollY);
+        var dir = direction >= 0 ? 1 : -1;
+        var baseY = isKeyboardScrollActive && existingDirection == dir ? existingTargetY : currentY;
+        var proposed = baseY + (dir * step);
+        var leadClamped = Math.Clamp(proposed, currentY - maxLead, currentY + maxLead);
+        return Math.Clamp(leadClamped, 0.0, clampedMax);
+    }
+
+    public static double ComputeNextKeyboardScrollY(double currentY, double targetY, double dtSeconds = 1.0 / 60.0)
+    {
+        var delta = targetY - currentY;
+        if (Math.Abs(delta) <= 0.5)
+        {
+            return targetY;
+        }
+
+        var clampedDt = Math.Clamp(dtSeconds, 0.004, 0.05);
+        var factor = 1.0 - Math.Exp(-clampedDt * 22.0);
+        var minStep = Math.Max(1.0, clampedDt * 180.0);
+        var magnitude = Math.Max(minStep, Math.Abs(delta) * factor);
+        if (magnitude >= Math.Abs(delta))
+        {
+            return targetY;
+        }
+
+        return currentY + (Math.Sign(delta) * magnitude);
     }
 
     public static UserMessageNavTarget ResolveUserMessageNavigation(
