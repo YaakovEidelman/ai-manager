@@ -935,10 +935,13 @@
   <LayoutTransformControl x:Name="RootScaleHost">
   <Grid Background="{StaticResource BgShell}">
     <Grid ColumnDefinitions="Auto,*">
-      <Border Grid.Column="0"
-              Width="252"
-              IsVisible="{Binding IsSidebarOpen}"
-              Classes="sidebar">
+      <ctrl:SidebarSlidePanel x:Name="SidebarSlideHost"
+                              Grid.Column="0"
+                              PanelWidth="252"
+                              RevealProgress="1">
+        <Border x:Name="SidebarContent"
+                Width="252"
+                Classes="sidebar">
         <Grid RowDefinitions="Auto,*,Auto">
           <Border Grid.Row="0" Classes="sidebar-header">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
@@ -1142,10 +1145,11 @@
           </Border>
         </Grid>
       </Border>
+      </ctrl:SidebarSlidePanel>
 
-      <Grid Grid.Column="1"
-            Classes="workspace-stage"
-            Classes.sidebar-open="{Binding IsSidebarOpen}">
+      <Grid x:Name="WorkspaceStage"
+            Grid.Column="1"
+            Classes="workspace-stage">
         <Border Classes="workspace-surface"
                 IsVisible="{Binding IsEmptyWorkspaceVisible}">
           <Grid>

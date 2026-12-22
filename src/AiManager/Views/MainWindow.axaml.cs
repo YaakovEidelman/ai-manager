@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using AiManager.Controls;
 using AiManager.Models;
 using AiManager.Services;
 using AiManager.ViewModels;
@@ -28,6 +29,15 @@ public sealed partial class MainWindow : Window
     private bool _smoothScrollFramePending;
     private TimeSpan? _lastSmoothScrollFrame;
     private double? _pendingSmoothScrollOffsetY;
+    private const double SidebarSlideDurationSeconds = 0.20;
+    private double _sidebarVisualProgress = 1.0;
+    private double _sidebarAnimStartProgress = 1.0;
+    private double _sidebarAnimTargetProgress = 1.0;
+    private double _sidebarAnimDuration;
+    private double _sidebarAnimElapsed;
+    private bool _sidebarAnimActive;
+    private bool _sidebarFramePending;
+    private TimeSpan? _lastSidebarFrameTimestamp;
     private Action? _pendingColdSwitchAction;
     private bool _scrollQueued;
     private bool _forceScroll;
@@ -94,6 +104,7 @@ public sealed partial class MainWindow : Window
 
         ClearAllConversationSlots();
         StopSmoothScroll();
+        StopSidebarAnimation();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
 
@@ -114,6 +125,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.AgentRemoved += OnAgentRemoved;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
+        SyncSidebarInstant(_subscribedViewModel.IsSidebarOpen);
         ApplyUiScale();
         _initialScrollDone = false;
         if (IsLoaded)
@@ -124,6 +136,7 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowOpened(object? sender, EventArgs e)
     {
+        SyncSidebarInstant(ViewModel?.IsSidebarOpen ?? true);
         ApplyUiScale();
         ScheduleInitialScrollToBottom();
         StartCacheClockTimer();
@@ -270,6 +283,7 @@ public sealed partial class MainWindow : Window
     {
         CancelPendingColdSwitch();
         StopSmoothScroll();
+        StopSidebarAnimation();
         ClearAllConversationSlots();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
@@ -325,6 +339,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (e.PropertyName == nameof(MainViewModel.IsSidebarOpen))
+        {
+            AnimateSidebarTo(ViewModel.IsSidebarOpen);
+            return;
+        }
+
         if (e.PropertyName == nameof(MainViewModel.ConfiguredUiScale))
         {
             ApplyUiScale();
@@ -368,6 +388,90 @@ public sealed partial class MainWindow : Window
         {
             StopShellsTimer();
         }
+    }
+
+    private void ApplySidebarVisualState(double progress, bool isOpenTarget, bool isAnimating)
+    {
+        var clamped = Math.Clamp(progress, 0.0, 1.0);
+        _sidebarVisualProgress = clamped;
+        var showHost = isAnimating || isOpenTarget || clamped > 0.001;
+        SidebarSlideHost.IsVisible = showHost;
+        SidebarSlideHost.IsHitTestVisible = isOpenTarget && showHost;
+        SidebarSlideHost.RevealProgress = clamped;
+        SidebarContent.Opacity = SidebarSlidePanel.ComputeSlideOpacity(clamped);
+        WorkspaceStage.Margin = new Thickness(SidebarSlidePanel.ComputeWorkspaceLeftMargin(clamped), 8, 10, 10);
+    }
+
+    private void SyncSidebarInstant(bool isOpen)
+    {
+        StopSidebarAnimation();
+        ApplySidebarVisualState(isOpen ? 1.0 : 0.0, isOpen, isAnimating: false);
+    }
+
+    private void StopSidebarAnimation()
+    {
+        _sidebarAnimActive = false;
+        _lastSidebarFrameTimestamp = null;
+    }
+
+    private void AnimateSidebarTo(bool isOpen)
+    {
+        if (!isOpen)
+        {
+            CancelSidebarAgentDrag();
+        }
+
+        var target = isOpen ? 1.0 : 0.0;
+        if (Math.Abs(target - _sidebarVisualProgress) <= 0.001)
+        {
+            SyncSidebarInstant(isOpen);
+            return;
+        }
+
+        _sidebarAnimStartProgress = _sidebarVisualProgress;
+        _sidebarAnimTargetProgress = target;
+        _sidebarAnimDuration = Math.Max(0.05, SidebarSlideDurationSeconds * Math.Abs(target - _sidebarVisualProgress));
+        _sidebarAnimElapsed = 0.0;
+        _lastSidebarFrameTimestamp = null;
+        _sidebarAnimActive = true;
+        ApplySidebarVisualState(_sidebarVisualProgress, isOpen, isAnimating: true);
+
+        if (!_sidebarFramePending)
+        {
+            _sidebarFramePending = true;
+            RequestAnimationFrame(OnSidebarSlideFrame);
+        }
+    }
+
+    private void OnSidebarSlideFrame(TimeSpan timestamp)
+    {
+        _sidebarFramePending = false;
+        if (!_sidebarAnimActive)
+        {
+            return;
+        }
+
+        var dt = _lastSidebarFrameTimestamp is { } prev
+            ? Math.Clamp((timestamp - prev).TotalSeconds, 0.004, 0.05)
+            : 1.0 / 60.0;
+        _lastSidebarFrameTimestamp = timestamp;
+        _sidebarAnimElapsed += dt;
+
+        var t = _sidebarAnimDuration > 0.0
+            ? Math.Clamp(_sidebarAnimElapsed / _sidebarAnimDuration, 0.0, 1.0)
+            : 1.0;
+        var eased = SidebarSlidePanel.EaseOutCubic(t);
+        var current = _sidebarAnimStartProgress + ((_sidebarAnimTargetProgress - _sidebarAnimStartProgress) * eased);
+
+        if (t >= 1.0)
+        {
+            SyncSidebarInstant(_sidebarAnimTargetProgress > 0.5);
+            return;
+        }
+
+        ApplySidebarVisualState(current, _sidebarAnimTargetProgress > 0.5, isAnimating: true);
+        _sidebarFramePending = true;
+        RequestAnimationFrame(OnSidebarSlideFrame);
     }
 
     private void StartShellsTimer()
