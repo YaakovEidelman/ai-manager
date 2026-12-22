@@ -12,6 +12,7 @@ public sealed class ConversationBuilder
     private AssistantMessageItem? _streamingItem;
     private string _streamingBaseMarkdown = string.Empty;
     private readonly List<(int BlockIndex, StringBuilder Buffer)> _streamingBlocks = [];
+    private ResponseTimestampItem? _trailingTranscriptTimestamp;
 
     public ConversationBuilder(bool acceptSubagentEvents = false)
     {
@@ -24,6 +25,7 @@ public sealed class ConversationBuilder
     {
         _seenUuids.Clear();
         _toolEntriesById.Clear();
+        _trailingTranscriptTimestamp = null;
         FinalizeStreaming();
     }
 
@@ -37,6 +39,84 @@ public sealed class ConversationBuilder
 
         _streamingBaseMarkdown = string.Empty;
         _streamingBlocks.Clear();
+    }
+
+    public void CompletePendingTurn(
+        ObservableCollection<ConversationItem> items,
+        DateTimeOffset? overrideTimestamp = null,
+        bool markAsTrailing = false)
+    {
+        FinalizeStreaming();
+
+        if (_trailingTranscriptTimestamp is not null &&
+            items.Count > 0 &&
+            ReferenceEquals(items[^1], _trailingTranscriptTimestamp))
+        {
+            if (overrideTimestamp is { } ts)
+            {
+                _trailingTranscriptTimestamp.CompletedAt = ts;
+            }
+
+            if (!markAsTrailing)
+            {
+                _trailingTranscriptTimestamp = null;
+            }
+
+            return;
+        }
+
+        if (!TryFindPendingResponseTimestamp(items, out var lastResponseTs))
+        {
+            if (!markAsTrailing)
+            {
+                _trailingTranscriptTimestamp = null;
+            }
+
+            return;
+        }
+
+        var effectiveTs = overrideTimestamp ?? lastResponseTs;
+        var divider = new ResponseTimestampItem
+        {
+            Timestamp = effectiveTs,
+            CompletedAt = effectiveTs
+        };
+        items.Add(divider);
+        _trailingTranscriptTimestamp = markAsTrailing ? divider : null;
+    }
+
+    private void RemoveTrailingTranscriptTimestampIfPresent(ObservableCollection<ConversationItem> items)
+    {
+        if (_trailingTranscriptTimestamp is not null &&
+            items.Count > 0 &&
+            ReferenceEquals(items[^1], _trailingTranscriptTimestamp))
+        {
+            items.RemoveAt(items.Count - 1);
+            _trailingTranscriptTimestamp = null;
+        }
+    }
+
+    private static bool TryFindPendingResponseTimestamp(
+        ObservableCollection<ConversationItem> items,
+        out DateTimeOffset timestamp)
+    {
+        for (var i = items.Count - 1; i >= 0; i--)
+        {
+            var item = items[i];
+            if (item is ResponseTimestampItem or UserMessageItem or LocalShellCommandItem or SkillPromptItem or SlashCommandItem or CompactSummaryItem)
+            {
+                break;
+            }
+
+            if (item is AssistantMessageItem or ToolActivityGroupItem or AssistantAttachmentItem)
+            {
+                timestamp = item.Timestamp;
+                return true;
+            }
+        }
+
+        timestamp = default;
+        return false;
     }
 
     private string ComposeStreamingMarkdown()
@@ -88,6 +168,11 @@ public sealed class ConversationBuilder
                 }
 
                 var isNotice = userEv.Text.Trim() == "[Request interrupted by user]";
+                if (!isNotice)
+                {
+                    CompletePendingTurn(items);
+                }
+
                 items.Add(new UserMessageItem
                 {
                     Text = userEv.Text,
@@ -109,6 +194,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
+                CompletePendingTurn(items);
                 items.Add(new SkillPromptItem
                 {
                     SkillName = skillEv.SkillName,
@@ -148,6 +234,8 @@ public sealed class ConversationBuilder
                 {
                     return;
                 }
+
+                RemoveTrailingTranscriptTimestampIfPresent(items);
 
                 if (_streamingItem is null)
                 {
@@ -208,6 +296,8 @@ public sealed class ConversationBuilder
                 {
                     return;
                 }
+
+                RemoveTrailingTranscriptTimestampIfPresent(items);
 
                 if (_streamingItem is not null && items.Count > 0 && ReferenceEquals(items[^1], _streamingItem))
                 {
@@ -292,6 +382,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
+                RemoveTrailingTranscriptTimestampIfPresent(items);
                 items.Add(new AssistantAttachmentItem
                 {
                     Kind = attEv.Kind,
@@ -313,6 +404,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
+                RemoveTrailingTranscriptTimestampIfPresent(items);
                 ToolActivityGroupItem group;
                 if (items.Count > 0 && items[^1] is ToolActivityGroupItem existingGroup)
                 {
@@ -363,6 +455,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
+                CompletePendingTurn(items);
                 items.Add(new LocalShellCommandItem
                 {
                     Command = bashCmdEv.Command,
@@ -423,6 +516,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
+                CompletePendingTurn(items);
                 items.Add(new CompactSummaryItem
                 {
                     Trigger = compactEv.Trigger,
@@ -452,6 +546,7 @@ public sealed class ConversationBuilder
                 }
                 else
                 {
+                    CompletePendingTurn(items);
                     items.Add(new CompactSummaryItem
                     {
                         Trigger = "compact",
@@ -507,8 +602,8 @@ public sealed class ConversationBuilder
                 }
                 break;
 
-            case TurnResultEvent:
-                FinalizeStreaming();
+            case TurnResultEvent resEv:
+                CompletePendingTurn(items, overrideTimestamp: resEv.Timestamp, markAsTrailing: false);
                 break;
         }
     }

@@ -126,8 +126,9 @@ public sealed class SubagentSupportTests
             Assert.Empty(sub.Items);
 
             sub.EnsureTranscriptLoaded();
-            Assert.Equal(2, sub.Items.Count);
+            Assert.Equal(3, sub.Items.Count);
             Assert.Equal("Found 5 test files.", Assert.IsType<AssistantMessageItem>(sub.Items[1]).Markdown);
+            Assert.IsType<ResponseTimestampItem>(sub.Items[2]);
         }
         finally
         {

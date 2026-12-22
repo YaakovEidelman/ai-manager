@@ -44,7 +44,7 @@ public static class TranscriptLoader
                 }
             }
 
-            builder.FinalizeStreaming();
+            builder.CompletePendingTurn(targetItems, markAsTrailing: true);
         }
         finally
         {

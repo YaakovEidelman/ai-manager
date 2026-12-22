@@ -343,6 +343,11 @@ public sealed partial class SubagentViewModel : ObservableObject
         _builder.FinalizeStreaming();
     }
 
+    public void CompletePendingTurn(DateTimeOffset? overrideTimestamp = null)
+    {
+        _builder.CompletePendingTurn(Items, overrideTimestamp, markAsTrailing: false);
+    }
+
     public void ApplyCompactBoundary(CompactBoundaryEvent compactEv)
     {
         LastInputTokens = 0;

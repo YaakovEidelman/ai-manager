@@ -1906,6 +1906,7 @@ public sealed partial class AgentViewModel : ObservableObject
             _activeSlashCommandItem = null;
             _activeSlashItemIndex = -1;
             ActiveSlashCommand = null;
+            _builder.CompletePendingTurn(Items);
             Items.Add(new UserMessageItem
             {
                 Text = trimmed,
@@ -3033,6 +3034,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
                     if (updatedEv.Status is "completed" or "failed" or "stopped" or "killed")
                     {
+                        updatedSub.CompletePendingTurn(DateTimeOffset.UtcNow);
                         updatedSub.Status = AgentStatus.Done;
                     }
 
@@ -3168,10 +3170,10 @@ public sealed partial class AgentViewModel : ObservableObject
 
             case TurnResultEvent resEv:
                 CancelInterruptAckGrace();
-                _builder.FinalizeStreaming();
+                _builder.Apply(Items, resEv);
                 foreach (var liveSub in Subagents)
                 {
-                    liveSub.FinalizeStreaming();
+                    liveSub.CompletePendingTurn(resEv.Timestamp);
                 }
 
                 if (!string.IsNullOrWhiteSpace(resEv.SessionId) && SessionId != resEv.SessionId)

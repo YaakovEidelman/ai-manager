@@ -33,7 +33,7 @@ public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffs
 public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null) : ClaudeEvent;
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
 public sealed record AskUserQuestionEvent(AskUserQuestionPromptItem Prompt) : ClaudeEvent;
-public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText) : ClaudeEvent;
+public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText, DateTimeOffset? Timestamp = null) : ClaudeEvent;
 public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp, string? ParentToolUseId = null) : ClaudeEvent;
 public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null) : ClaudeEvent;
 public sealed record PermissionDenialInfo(string ToolName, string? ToolUseId, string? Target, string? Reason);
@@ -336,7 +336,8 @@ public static class ClaudeProtocol
                         GetBool(root, "is_error"),
                         GetString(root, "subtype"),
                         GetString(root, "terminal_reason"),
-                        GetString(root, "result")));
+                        GetString(root, "result"),
+                        GetTimestamp(root)));
                     break;
             }
 

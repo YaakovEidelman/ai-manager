@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -173,6 +174,24 @@ public sealed partial class AssistantMessageItem : ConversationItem
     public int RevealedLength { get; set; }
     public double RevealedHeight { get; set; }
     public DateTimeOffset LastUpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed partial class ResponseTimestampItem : ConversationItem
+{
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FormattedTime))]
+    [NotifyPropertyChangedFor(nameof(FullTooltip))]
+    private DateTimeOffset _completedAt = DateTimeOffset.UtcNow;
+
+    public string FormattedTime => FormatLocalTime(CompletedAt);
+
+    public string FullTooltip => FormatFullLocalTimestamp(CompletedAt);
+
+    public static string FormatLocalTime(DateTimeOffset timestamp, CultureInfo? culture = null) =>
+        timestamp.ToLocalTime().ToString("h:mm tt", culture ?? CultureInfo.InvariantCulture);
+
+    public static string FormatFullLocalTimestamp(DateTimeOffset timestamp, CultureInfo? culture = null) =>
+        timestamp.ToLocalTime().ToString("MMM d, yyyy \u00b7 h:mm:ss tt", culture ?? CultureInfo.InvariantCulture);
 }
 
 public enum ToolCategory

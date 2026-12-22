@@ -643,6 +643,24 @@
       </Border>
     </DataTemplate>
 
+    <DataTemplate x:DataType="m:ResponseTimestampItem">
+      <Grid ColumnDefinitions="*,Auto,*"
+            ColumnSpacing="12"
+            Classes="response-timestamp-divider"
+            ToolTip.Tip="{Binding FullTooltip}">
+        <Border Grid.Column="0"
+                Classes="response-timestamp-line"
+                VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1"
+                   Classes="response-timestamp-text"
+                   Text="{Binding FormattedTime}"
+                   VerticalAlignment="Center" />
+        <Border Grid.Column="2"
+                Classes="response-timestamp-line"
+                VerticalAlignment="Center" />
+      </Grid>
+    </DataTemplate>
+
     <DataTemplate x:DataType="m:AssistantAttachmentItem">
       <Border Classes="attachment-card">
         <StackPanel Spacing="6">

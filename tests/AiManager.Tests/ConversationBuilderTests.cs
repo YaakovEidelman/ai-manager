@@ -90,7 +90,7 @@ public sealed class ConversationBuilderTests
             var builder = new ConversationBuilder();
             TranscriptLoader.LoadFromFile(tempFile, items, builder);
 
-            Assert.Equal(3, items.Count);
+            Assert.Equal(4, items.Count);
             var userMsg = Assert.IsType<UserMessageItem>(items[0]);
             Assert.Equal("Check readme", userMsg.Text);
 
@@ -99,6 +99,86 @@ public sealed class ConversationBuilderTests
 
             var reply = Assert.IsType<AssistantMessageItem>(items[2]);
             Assert.Equal("All checked.", reply.Markdown);
+
+            var tsDivider = Assert.IsType<ResponseTimestampItem>(items[3]);
+            Assert.Equal(reply.Timestamp, tsDivider.CompletedAt);
+        }
+        finally
+        {
+            File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void TurnResultEvent_AppendsSingleResponseTimestampDividerWithCompletionTime()
+    {
+        var items = new ObservableCollection<ConversationItem>();
+        var builder = new ConversationBuilder();
+        var t0 = new DateTimeOffset(2026, 12, 22, 18, 0, 0, TimeSpan.Zero);
+        var t1 = t0.AddSeconds(12);
+        var t2 = t0.AddSeconds(25);
+        var tDone = t0.AddSeconds(41);
+
+        builder.Apply(items, new UserTextEvent("u1", "Do work", null, t0));
+        builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, t1));
+        Assert.Single(items);
+
+        builder.Apply(items, new AssistantTextEvent("a1", "Working on it", null, t1, 0));
+        builder.Apply(items, new ToolUseEvent("tu1", new ToolCallEntry
+        {
+            ToolUseId = "tool_1",
+            ToolName = "Read",
+            Category = ToolCategory.Read,
+            Target = "app.cs"
+        }, t2));
+        Assert.DoesNotContain(items, i => i is ResponseTimestampItem);
+
+        builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, tDone));
+        Assert.Equal(4, items.Count);
+        var divider = Assert.IsType<ResponseTimestampItem>(items[3]);
+        Assert.Equal(tDone, divider.CompletedAt);
+        Assert.Equal(ResponseTimestampItem.FormatLocalTime(tDone), divider.FormattedTime);
+        Assert.Equal(ResponseTimestampItem.FormatFullLocalTimestamp(tDone), divider.FullTooltip);
+
+        builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, tDone.AddSeconds(5)));
+        Assert.Equal(4, items.Count);
+        Assert.Single(items.OfType<ResponseTimestampItem>());
+    }
+
+    [Fact]
+    public void TranscriptLoader_InsertsResponseTimestampsBetweenMultiTurnResponsesAndReplacesSpeculativeOnLiveContinue()
+    {
+        var tempFile = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllLines(tempFile,
+            [
+                """{"type":"user","uuid":"u1","timestamp":"2026-12-22T18:00:00Z","message":{"role":"user","content":"First question"}}""",
+                """{"type":"assistant","uuid":"a1","timestamp":"2026-12-22T18:01:05Z","message":{"role":"assistant","content":[{"type":"text","text":"First answer"}]}}""",
+                """{"type":"user","uuid":"u2","timestamp":"2026-12-22T18:05:00Z","message":{"role":"user","content":"Second question"}}""",
+                """{"type":"assistant","uuid":"a2","timestamp":"2026-12-22T18:06:10Z","message":{"role":"assistant","content":[{"type":"text","text":"Second answer"}]}}"""
+            ]);
+
+            var items = new ObservableCollection<ConversationItem>();
+            var builder = new ConversationBuilder();
+            TranscriptLoader.LoadFromFile(tempFile, items, builder);
+
+            Assert.Equal(6, items.Count);
+            var firstDivider = Assert.IsType<ResponseTimestampItem>(items[2]);
+            var secondDivider = Assert.IsType<ResponseTimestampItem>(items[5]);
+            Assert.Equal(DateTimeOffset.Parse("2026-12-22T18:01:05Z"), firstDivider.CompletedAt);
+            Assert.Equal(DateTimeOffset.Parse("2026-12-22T18:06:10Z"), secondDivider.CompletedAt);
+
+            var liveDeltaTs = DateTimeOffset.Parse("2026-12-22T18:06:20Z");
+            var finalTurnTs = DateTimeOffset.Parse("2026-12-22T18:06:35Z");
+            builder.Apply(items, new AssistantTextDeltaEvent(" continued", 0, null, liveDeltaTs));
+            Assert.Equal(5, items.Count);
+            Assert.Single(items.OfType<ResponseTimestampItem>());
+
+            builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, finalTurnTs));
+            Assert.Equal(6, items.Count);
+            var finalDivider = Assert.IsType<ResponseTimestampItem>(items[5]);
+            Assert.Equal(finalTurnTs, finalDivider.CompletedAt);
         }
         finally
         {
