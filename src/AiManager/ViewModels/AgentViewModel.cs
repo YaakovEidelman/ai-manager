@@ -311,6 +311,90 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public ConversationScrollState ScrollState { get; } = new();
 
+    private readonly List<string> _sentPromptHistory = [];
+    private bool _promptHistorySeeded;
+
+    public void RecordSentPrompt(string prompt)
+    {
+        var trimmed = prompt.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return;
+        }
+
+        EnsurePromptHistorySeeded();
+        if (_sentPromptHistory.Count > 0 &&
+            string.Equals(_sentPromptHistory[^1], trimmed, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _sentPromptHistory.Add(trimmed);
+    }
+
+    public IReadOnlyList<string> GetPromptHistory()
+    {
+        if (!_promptHistorySeeded)
+        {
+            var collected = CollectPromptsFromItems();
+            if (collected.Count > 0)
+            {
+                return collected;
+            }
+        }
+
+        return _sentPromptHistory;
+    }
+
+    private void EnsurePromptHistorySeeded()
+    {
+        if (_promptHistorySeeded)
+        {
+            return;
+        }
+
+        _promptHistorySeeded = true;
+        foreach (var entry in CollectPromptsFromItems())
+        {
+            if (_sentPromptHistory.Count == 0 ||
+                !string.Equals(_sentPromptHistory[^1], entry, StringComparison.Ordinal))
+            {
+                _sentPromptHistory.Add(entry);
+            }
+        }
+    }
+
+    private List<string> CollectPromptsFromItems()
+    {
+        var result = new List<string>();
+        foreach (var item in Items)
+        {
+            string? text = item switch
+            {
+                UserMessageItem { IsSystemNotice: false } user => user.Text?.Trim(),
+                LocalShellCommandItem shell when !string.IsNullOrWhiteSpace(shell.Command) => "!" + shell.Command.Trim(),
+                _ => null
+            };
+            if (!string.IsNullOrEmpty(text) &&
+                (result.Count == 0 || !string.Equals(result[^1], text, StringComparison.Ordinal)))
+            {
+                result.Add(text);
+            }
+        }
+
+        foreach (var queued in QueuedMessages)
+        {
+            var text = queued.Text?.Trim();
+            if (!string.IsNullOrEmpty(text) &&
+                (result.Count == 0 || !string.Equals(result[^1], text, StringComparison.Ordinal)))
+            {
+                result.Add(text);
+            }
+        }
+
+        return result;
+    }
+
     public string DraftInput
     {
         get => _draftInput;

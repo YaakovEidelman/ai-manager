@@ -1446,7 +1446,7 @@
     <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="14" />
-    <Setter Property="Padding" Value="14,10" />
+    <Setter Property="Padding" Value="14,10,10,10" />
     <Setter Property="Margin" Value="0,6,0,0" />
     <Setter Property="HorizontalAlignment" Value="Left" />
     <Setter Property="MaxWidth" Value="680" />
@@ -1706,6 +1706,34 @@
     <Setter Property="Margin" Value="3,0,2,0" />
   </Style>
 
+  <Style Selector="Button.copy-icon-btn.bubble-copy-btn">
+    <Setter Property="Padding" Value="4,3" />
+    <Setter Property="Margin" Value="8,1,0,0" />
+    <Setter Property="Opacity" Value="0.4" />
+  </Style>
+
+  <Style Selector="Border.user-bubble:pointerover Button.copy-icon-btn.bubble-copy-btn">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
+  <Style Selector="Button.copy-icon-btn.bubble-copy-btn:pointerover">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
+  <Style Selector="Button.copy-icon-btn.response-copy-btn">
+    <Setter Property="Padding" Value="4,3" />
+    <Setter Property="Margin" Value="-4,0,0,0" />
+    <Setter Property="Opacity" Value="0.4" />
+  </Style>
+
+  <Style Selector="Border.assistant-msg-host:pointerover Button.copy-icon-btn.response-copy-btn">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
+  <Style Selector="Button.copy-icon-btn.response-copy-btn:pointerover">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
   <Style Selector="Border.queued-panel">
     <Setter Property="Background" Value="{StaticResource BgSidebar}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
@@ -1916,6 +1944,14 @@
     <Setter Property="Padding" Value="8,2" />
   </Style>
 
+  <Style Selector="Border.tag-pill-history">
+    <Setter Property="Background" Value="{StaticResource BgSidebar}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+
   <Style Selector="Border.composer-box">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
@@ -1954,6 +1990,11 @@
   <Style Selector="Border.composer-mode-bar.slash-mode">
     <Setter Property="Background" Value="{StaticResource SlashModeHeaderBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource BedrockBorder}" />
+  </Style>
+
+  <Style Selector="Border.composer-mode-bar.history-mode">
+    <Setter Property="Background" Value="{StaticResource BgUserBubble}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
   </Style>
 
   <Style Selector="TextBox.composer-input">

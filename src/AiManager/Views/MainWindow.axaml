@@ -298,10 +298,10 @@
 
   <Window.DataTemplates>
     <DataTemplate x:DataType="m:UserMessageItem">
-      <StackPanel Spacing="2" HorizontalAlignment="Stretch">
-        <Border Classes="user-bubble"
-                Classes.notice="{Binding IsSystemNotice}">
-          <StackPanel Spacing="6">
+      <Border Classes="user-bubble"
+              Classes.notice="{Binding IsSystemNotice}">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Grid.Column="0" Spacing="6">
             <Button Classes="user-bubble-toggle"
                     IsVisible="{Binding IsCollapsible}"
                     Command="{Binding ToggleExpandedCommand}"
@@ -322,14 +322,15 @@
                                           Classes.notice="{Binding IsSystemNotice}"
                                           PlainLinkText="{Binding DisplayText}" />
           </StackPanel>
-        </Border>
-        <ctrl:CopyIconButton IsVisible="{Binding !IsSystemNotice}"
-                             CopyText="{Binding Text}"
-                             CopyTooltip="copy message"
-                             IsCompact="True"
-                             HorizontalAlignment="Left"
-                             Margin="4,0,0,0" />
-      </StackPanel>
+          <ctrl:CopyIconButton Grid.Column="1"
+                               Classes="bubble-copy-btn"
+                               IsVisible="{Binding !IsSystemNotice}"
+                               CopyText="{Binding Text}"
+                               CopyTooltip="copy message"
+                               IsCompact="True"
+                               VerticalAlignment="Top" />
+        </Grid>
+      </Border>
     </DataTemplate>
 
     <DataTemplate x:DataType="m:LocalShellCommandItem">
@@ -629,14 +630,17 @@
     </DataTemplate>
 
     <DataTemplate x:DataType="m:AssistantMessageItem">
-      <StackPanel Spacing="4">
-        <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}"
-                                  SmoothReveal="{Binding IsLiveReveal}" />
-        <ctrl:CopyIconButton CopyText="{Binding Markdown}"
-                             CopyTooltip="copy response"
-                             IsCompact="True"
-                             HorizontalAlignment="Left" />
-      </StackPanel>
+      <Border Classes="assistant-msg-host" Background="Transparent">
+        <StackPanel Spacing="4">
+          <ctrl:SimpleMarkdownBlock Markdown="{Binding Markdown}"
+                                    SmoothReveal="{Binding IsLiveReveal}" />
+          <ctrl:CopyIconButton Classes="response-copy-btn"
+                               CopyText="{Binding Markdown}"
+                               CopyTooltip="copy response"
+                               IsCompact="True"
+                               HorizontalAlignment="Left" />
+        </StackPanel>
+      </Border>
     </DataTemplate>
 
     <DataTemplate x:DataType="m:AssistantAttachmentItem">
@@ -1776,6 +1780,7 @@
                           Classes="composer-mode-bar"
                           Classes.shell-mode="{Binding IsShellInputMode}"
                           Classes.slash-mode="{Binding IsSlashInputMode}"
+                          Classes.history-mode="{Binding IsPromptHistoryMode}"
                           IsVisible="{Binding IsSpecialInputMode}">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                       <Border Grid.Column="0"
@@ -1795,6 +1800,15 @@
                                    FontSize="11"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource SlashModeText}" />
+                      </Border>
+                      <Border Grid.Column="0"
+                              Classes="tag-pill-history"
+                              IsVisible="{Binding IsPromptHistoryMode}"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="{Binding InputModeBadgeText}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextDim}" />
                       </Border>
                       <TextBlock Grid.Column="1"
                                  Text="{Binding InputModeHintText}"

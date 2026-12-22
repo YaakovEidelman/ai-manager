@@ -138,7 +138,23 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public bool IsSpecialInputMode => IsShellInputMode || IsSlashInputMode;
+    private IReadOnlyList<string> _promptHistorySnapshot = [];
+    private int _promptHistoryCursor = -1;
+    private bool _isApplyingHistoryRecall;
+
+    [ObservableProperty]
+    private bool _isPromptHistoryBrowsing;
+
+    public bool IsPromptHistoryMode => IsPromptHistoryBrowsing && !IsShellInputMode && !IsSlashInputMode;
+
+    public int PromptHistoryPosition =>
+        IsPromptHistoryBrowsing && _promptHistoryCursor >= 0 && _promptHistoryCursor < _promptHistorySnapshot.Count
+            ? _promptHistorySnapshot.Count - _promptHistoryCursor
+            : 0;
+
+    public int PromptHistoryTotal => IsPromptHistoryBrowsing ? _promptHistorySnapshot.Count : 0;
+
+    public bool IsSpecialInputMode => IsShellInputMode || IsSlashInputMode || IsPromptHistoryBrowsing;
 
     public string InputModeBadgeText
     {
@@ -149,25 +165,30 @@ public sealed partial class MainViewModel : ObservableObject
                 return "! shell";
             }
 
-            if (!IsSlashInputMode)
+            if (IsSlashInputMode)
             {
-                return string.Empty;
+                var match = FindActiveSlashCommand();
+                if (match is not null)
+                {
+                    return string.IsNullOrWhiteSpace(match.Source)
+                        ? $"/{match.Name}"
+                        : $"/{match.Name} \u00b7 {match.Source}";
+                }
+
+                if (AgentViewModel.TryParseSlashCommand(InputText, out var rawCmd, out _))
+                {
+                    return $"{rawCmd} \u00b7 command";
+                }
+
+                return "/ command";
             }
 
-            var match = FindActiveSlashCommand();
-            if (match is not null)
+            if (IsPromptHistoryMode)
             {
-                return string.IsNullOrWhiteSpace(match.Source)
-                    ? $"/{match.Name}"
-                    : $"/{match.Name} \u00b7 {match.Source}";
+                return $"history {PromptHistoryPosition}/{PromptHistoryTotal}";
             }
 
-            if (AgentViewModel.TryParseSlashCommand(InputText, out var rawCmd, out _))
-            {
-                return $"{rawCmd} \u00b7 command";
-            }
-
-            return "/ command";
+            return string.Empty;
         }
     }
 
@@ -183,45 +204,71 @@ public sealed partial class MainViewModel : ObservableObject
                     : $"runs locally in {folder} \u00b7 does not send to claude";
             }
 
-            if (!IsSlashInputMode)
+            if (IsSlashInputMode)
             {
-                return string.Empty;
+                var match = FindActiveSlashCommand();
+                if (match is not null)
+                {
+                    var desc = match.Description;
+                    var hint = match.ArgumentHint;
+                    if (!string.IsNullOrWhiteSpace(desc) && !string.IsNullOrWhiteSpace(hint))
+                    {
+                        return $"{desc} ({hint})";
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(desc))
+                    {
+                        return desc;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(hint))
+                    {
+                        return $"args: {hint}";
+                    }
+
+                    return "runs slash command";
+                }
+
+                return InputText.Trim() == "/"
+                    ? "pick a command or skill \u00b7 tab to autocomplete"
+                    : "sends slash command to claude";
             }
 
-            var match = FindActiveSlashCommand();
-            if (match is not null)
+            if (IsPromptHistoryMode)
             {
-                var desc = match.Description;
-                var hint = match.ArgumentHint;
-                if (!string.IsNullOrWhiteSpace(desc) && !string.IsNullOrWhiteSpace(hint))
-                {
-                    return $"{desc} ({hint})";
-                }
-
-                if (!string.IsNullOrWhiteSpace(desc))
-                {
-                    return desc;
-                }
-
-                if (!string.IsNullOrWhiteSpace(hint))
-                {
-                    return $"args: {hint}";
-                }
-
-                return "runs slash command";
+                return PromptHistoryPosition == 1
+                    ? "last prompt \u00b7 type to edit"
+                    : "previous prompt \u00b7 type to edit";
             }
 
-            return InputText.Trim() == "/"
-                ? "pick a command or skill \u00b7 tab to autocomplete"
-                : "sends slash command to claude";
+            return string.Empty;
         }
     }
 
-    public string InputModeActionHint => IsShellInputMode
-        ? "enter to run"
-        : IsSlashInputMode
-            ? (IsSlashPopupOpen ? "tab to fill \u00b7 enter to pick" : "enter to run")
-            : string.Empty;
+    public string InputModeActionHint
+    {
+        get
+        {
+            if (IsPromptHistoryBrowsing)
+            {
+                var navHint = PromptHistoryTotal <= 1
+                    ? "\u2193 or esc to clear"
+                    : "\u2191 older \u00b7 \u2193 newer \u00b7 esc clear";
+                if (IsPromptHistoryMode)
+                {
+                    return navHint;
+                }
+
+                return $"history {PromptHistoryPosition}/{PromptHistoryTotal} \u00b7 {navHint}";
+            }
+
+            return IsShellInputMode
+                ? "enter to run"
+                : IsSlashInputMode
+                    ? (IsSlashPopupOpen ? "tab to fill \u00b7 enter to pick" : "enter to run")
+                    : string.Empty;
+        }
+    }
 
     [ObservableProperty]
     private bool _isSlashPopupOpen;
@@ -831,6 +878,21 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnInputTextChanged(string value)
     {
+        if (_isApplyingHistoryRecall)
+        {
+            _inputCaretIndex = value.Length;
+            _activeMentionSpan = null;
+            IsSlashPopupOpen = false;
+            IsMentionPopupOpen = false;
+            NotifyInputModeChanged();
+            return;
+        }
+
+        if (!_isSwappingDraft && IsPromptHistoryBrowsing)
+        {
+            ExitPromptHistoryBrowsing(persistDraft: false);
+        }
+
         if (!_isSwappingDraft)
         {
             if (SelectedSubagent is not null)
@@ -1010,6 +1072,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void LoadActiveDraft()
     {
+        ExitPromptHistoryBrowsing(persistDraft: false);
         var nextText = SelectedSubagent?.DraftInput ?? SelectedAgent?.DraftInput ?? string.Empty;
         _isSwappingDraft = true;
         try
@@ -1039,10 +1102,130 @@ public sealed partial class MainViewModel : ObservableObject
         return _allSlashCommands.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
+    public bool RecallPreviousPrompt()
+    {
+        var targetAgent = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (targetAgent is null)
+        {
+            return false;
+        }
+
+        if (!IsPromptHistoryBrowsing)
+        {
+            if (!string.IsNullOrEmpty(InputText))
+            {
+                return false;
+            }
+
+            var history = targetAgent.GetPromptHistory();
+            if (history.Count == 0)
+            {
+                return false;
+            }
+
+            _promptHistorySnapshot = history.ToList();
+            _promptHistoryCursor = _promptHistorySnapshot.Count - 1;
+            IsPromptHistoryBrowsing = true;
+            ApplyRecalledPrompt(_promptHistorySnapshot[_promptHistoryCursor]);
+            return true;
+        }
+
+        if (_promptHistoryCursor > 0)
+        {
+            _promptHistoryCursor--;
+            ApplyRecalledPrompt(_promptHistorySnapshot[_promptHistoryCursor]);
+        }
+        else
+        {
+            NotifyInputModeChanged();
+        }
+
+        return true;
+    }
+
+    public bool RecallNextPrompt()
+    {
+        if (!IsPromptHistoryBrowsing)
+        {
+            return false;
+        }
+
+        if (_promptHistoryCursor < _promptHistorySnapshot.Count - 1)
+        {
+            _promptHistoryCursor++;
+            ApplyRecalledPrompt(_promptHistorySnapshot[_promptHistoryCursor]);
+            return true;
+        }
+
+        return CancelPromptHistoryBrowsing();
+    }
+
+    public bool CancelPromptHistoryBrowsing()
+    {
+        if (!IsPromptHistoryBrowsing)
+        {
+            return false;
+        }
+
+        _promptHistorySnapshot = [];
+        _promptHistoryCursor = -1;
+        IsPromptHistoryBrowsing = false;
+        ApplyRecalledPrompt(string.Empty);
+        return true;
+    }
+
+    public void ExitPromptHistoryBrowsing(bool persistDraft = true)
+    {
+        if (!IsPromptHistoryBrowsing)
+        {
+            return;
+        }
+
+        _promptHistorySnapshot = [];
+        _promptHistoryCursor = -1;
+        IsPromptHistoryBrowsing = false;
+        if (persistDraft)
+        {
+            if (SelectedSubagent is not null)
+            {
+                SelectedSubagent.DraftInput = InputText;
+            }
+            else if (SelectedAgent is not null)
+            {
+                SelectedAgent.DraftInput = InputText;
+            }
+        }
+
+        NotifyInputModeChanged();
+    }
+
+    private void ApplyRecalledPrompt(string text)
+    {
+        _isApplyingHistoryRecall = true;
+        try
+        {
+            InputText = text;
+            _inputCaretIndex = text.Length;
+            _activeMentionSpan = null;
+            IsSlashPopupOpen = false;
+            IsMentionPopupOpen = false;
+        }
+        finally
+        {
+            _isApplyingHistoryRecall = false;
+        }
+
+        NotifyInputModeChanged();
+    }
+
     private void NotifyInputModeChanged()
     {
         OnPropertyChanged(nameof(IsShellInputMode));
         OnPropertyChanged(nameof(IsSlashInputMode));
+        OnPropertyChanged(nameof(IsPromptHistoryBrowsing));
+        OnPropertyChanged(nameof(IsPromptHistoryMode));
+        OnPropertyChanged(nameof(PromptHistoryPosition));
+        OnPropertyChanged(nameof(PromptHistoryTotal));
         OnPropertyChanged(nameof(IsSpecialInputMode));
         OnPropertyChanged(nameof(InputModeBadgeText));
         OnPropertyChanged(nameof(InputModeHintText));
@@ -2391,6 +2574,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             return;
         }
+
+        ExitPromptHistoryBrowsing(persistDraft: false);
+        targetAgent.RecordSentPrompt(text);
 
         if (text.StartsWith('!'))
         {

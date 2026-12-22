@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window
         PointerCaptureLost += OnWindowPointerCaptureLost;
         Deactivated += (_, _) => CancelSidebarAgentDrag();
         MessageInput.PropertyChanged += MessageInput_PropertyChanged;
+        MessageInput.AddHandler(PointerPressedEvent, (_, _) => ViewModel?.ExitPromptHistoryBrowsing(), RoutingStrategies.Tunnel);
         SideTerminalControl.EnvProvider = () => ViewModel?.GetMergedEnvironmentFor(ViewModel.SelectedAgent);
         DataContextChanged += OnDataContextChanged;
         Opened += OnWindowOpened;
@@ -1196,6 +1197,41 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        if (MessageInput.IsFocused && !vm.IsSlashPopupOpen && !vm.IsMentionPopupOpen)
+        {
+            if (e.KeyModifiers == KeyModifiers.None)
+            {
+                if (e.Key == Key.Up && (string.IsNullOrEmpty(vm.InputText) || vm.IsPromptHistoryBrowsing))
+                {
+                    if (vm.RecallPreviousPrompt())
+                    {
+                        MessageInput.CaretIndex = vm.InputText.Length;
+                        e.Handled = true;
+                        return;
+                    }
+                }
+                else if (e.Key == Key.Down && vm.IsPromptHistoryBrowsing)
+                {
+                    if (vm.RecallNextPrompt())
+                    {
+                        MessageInput.CaretIndex = vm.InputText.Length;
+                        e.Handled = true;
+                        return;
+                    }
+                }
+                else if (vm.IsPromptHistoryBrowsing &&
+                         e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+                {
+                    vm.ExitPromptHistoryBrowsing();
+                }
+            }
+            else if (vm.IsPromptHistoryBrowsing &&
+                     e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End)
+            {
+                vm.ExitPromptHistoryBrowsing();
+            }
+        }
+
         var focusedElement = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
         var isQuestionCustomFocused = focusedElement is TextBox { Classes: var tbClasses } && tbClasses.Contains("question-custom-input");
         var isAnyTextBoxFocused = focusedElement is TextBox;
@@ -1423,6 +1459,11 @@ public sealed partial class MainWindow : Window
         if (vm.IsMentionPopupOpen)
         {
             vm.IsMentionPopupOpen = false;
+            return true;
+        }
+
+        if (MessageInput.IsFocused && vm.CancelPromptHistoryBrowsing())
+        {
             return true;
         }
 
