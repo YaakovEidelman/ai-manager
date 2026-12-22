@@ -31,6 +31,7 @@ public sealed class App : Application
             desktop.ShutdownRequested += (_, _) => ShutdownSync();
             AppDomain.CurrentDomain.ProcessExit += (_, _) => ShutdownSync();
             _ = _mainViewModel.InitializeHostAsync();
+            _ = _mainViewModel.RefreshAvailableModelsAsync();
         }
 
         base.OnFrameworkInitializationCompleted();

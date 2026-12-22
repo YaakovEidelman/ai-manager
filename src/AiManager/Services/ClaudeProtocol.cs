@@ -909,6 +909,9 @@ public static class ClaudeProtocol
         if (m.Contains("opus-5", StringComparison.Ordinal) ||
             m.Contains("sonnet-5", StringComparison.Ordinal) ||
             m.Contains("fable-5", StringComparison.Ordinal) ||
+            m.Contains("opus-6", StringComparison.Ordinal) ||
+            m.Contains("sonnet-6", StringComparison.Ordinal) ||
+            m.Contains("fable-6", StringComparison.Ordinal) ||
             m.Contains("[1m]", StringComparison.Ordinal))
         {
             return 1_000_000;

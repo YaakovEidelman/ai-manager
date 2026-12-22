@@ -681,7 +681,7 @@
                       IsVisible="{Binding !IsResolved}"
                       VerticalAlignment="Center">
             <Button Classes="btn-primary compact"
-                    Content="Allow"
+                    Content="{Binding AllowButtonLabel}"
                     ToolTip.Tip="allow once (y)"
                     Command="{Binding AllowCommand}" />
             <Button Classes="btn-secondary compact"
@@ -2714,6 +2714,58 @@
                                 Content="Plan"
                                 Margin="0,0,6,6" />
                       </WrapPanel>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="Auto-approve permission prompts" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding SettingsAutoApprovePermissions}"
+                                Command="{Binding SetSettingsAutoApprovePermissionsCommand}"
+                                CommandParameter="true"
+                                Content="On" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsAutoApproveOff}"
+                                Command="{Binding SetSettingsAutoApprovePermissionsCommand}"
+                                CommandParameter="false"
+                                Content="Off" />
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal"
+                                  Spacing="8"
+                                  IsVisible="{Binding SettingsAutoApprovePermissions}">
+                        <TextBlock Text="Delay"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <Button Classes="btn-secondary compact"
+                                Content="&#8722;"
+                                Width="28"
+                                HorizontalContentAlignment="Center"
+                                Command="{Binding StepSettingsAutoApproveDelayCommand}"
+                                CommandParameter="-1" />
+                        <TextBox Width="64"
+                                 Text="{Binding SettingsAutoApproveDelayText, Mode=TwoWay}"
+                                 HorizontalContentAlignment="Center"
+                                 VerticalAlignment="Center"
+                                 FontSize="12"
+                                 Padding="6,4" />
+                        <Button Classes="btn-secondary compact"
+                                Content="+"
+                                Width="28"
+                                HorizontalContentAlignment="Center"
+                                Command="{Binding StepSettingsAutoApproveDelayCommand}"
+                                CommandParameter="1" />
+                        <TextBlock Text="seconds (0&#8211;60)"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                      </StackPanel>
+                      <TextBlock Text="Automatically clicks Allow after the chosen delay (0 allows immediately) whenever Claude or a subagent prompts for permission."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
                     </StackPanel>
                   </Border>
 

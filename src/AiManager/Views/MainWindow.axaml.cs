@@ -2458,6 +2458,20 @@ public sealed partial class MainWindow : Window
             flyout.Items.Add(moreItem);
         }
 
+        flyout.Items.Add(new Separator());
+        var refreshItem = new MenuItem
+        {
+            Header = vm.IsRefreshingModels ? "Refreshing models..." : "Refresh models",
+            IsEnabled = !vm.IsRefreshingModels
+        };
+        if (Math.Abs(_activeLayoutScale - 1.0) >= 0.005)
+        {
+            refreshItem.FontSize = 12.0 * _activeLayoutScale;
+        }
+
+        refreshItem.Click += (_, _) => _ = vm.RefreshAvailableModelsAsync();
+        flyout.Items.Add(refreshItem);
+
         flyout.ShowAt(ModelSwitcherButton);
     }
 
@@ -2469,9 +2483,21 @@ public sealed partial class MainWindow : Window
         {
             Header = label
         };
+        var tooltipParts = new List<string>();
         if (!string.IsNullOrWhiteSpace(option.Description))
         {
-            ToolTip.SetTip(item, option.Description);
+            tooltipParts.Add(option.Description);
+        }
+
+        if (!string.IsNullOrWhiteSpace(option.ResolvedModel) &&
+            !string.Equals(option.ResolvedModel, option.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            tooltipParts.Add(option.ResolvedModel);
+        }
+
+        if (tooltipParts.Count > 0)
+        {
+            ToolTip.SetTip(item, string.Join("\n", tooltipParts));
         }
 
         item.Click += (_, _) => _ = vm.SetSelectedModelAsync(option);

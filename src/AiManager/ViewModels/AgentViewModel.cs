@@ -19,6 +19,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Action<List<SlashCommandInfo>> _onSlashCommands;
     private readonly Action<List<ModelOptionInfo>>? _onAvailableModels;
     private readonly Func<AgentHostClient?>? _getHostClient;
+    private readonly Func<(bool Enabled, int DelaySeconds)>? _getAutoApproveSettings;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);
@@ -52,6 +53,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private CancellationTokenSource? _interruptAckGraceCts;
 
     public TimeSpan InterruptAckGraceDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+    public TimeSpan AutoApproveTickInterval { get; set; } = TimeSpan.FromSeconds(1);
     public Func<DateTimeOffset> UtcNowProvider { get; set; } = static () => DateTimeOffset.UtcNow;
     public DateTimeOffset? LastCacheActivityUtc { get; private set; }
     public TimeSpan CacheTtl { get; private set; } = PromptCacheHelper.DefaultTtl;
@@ -62,13 +64,15 @@ public sealed partial class AgentViewModel : ObservableObject
         Action<List<SlashCommandInfo>> onSlashCommands,
         Action<Action>? dispatch = null,
         Action<List<ModelOptionInfo>>? onAvailableModels = null,
-        Func<AgentHostClient?>? getHostClient = null)
+        Func<AgentHostClient?>? getHostClient = null,
+        Func<(bool Enabled, int DelaySeconds)>? getAutoApproveSettings = null)
     {
         Record = record;
         _onChanged = onChanged;
         _onSlashCommands = onSlashCommands;
         _onAvailableModels = onAvailableModels;
         _getHostClient = getHostClient;
+        _getAutoApproveSettings = getAutoApproveSettings;
         _dispatch = dispatch ?? (action => Dispatcher.UIThread.Post(action));
         _name = record.Name;
         _description = record.Description;
@@ -1720,6 +1724,7 @@ public sealed partial class AgentViewModel : ObservableObject
             ClearCompletedBackgroundTasks();
         }
 
+        CancelPendingAutoApprove();
         PendingPermission = null;
         PendingQuestion = null;
         _hasExactContextWindow = false;
@@ -1857,15 +1862,26 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
-    public async Task RespondPermissionAsync(PermissionPromptItem prompt, bool allow, bool always)
+    public void CancelPendingAutoApprove()
     {
+        PendingPermission?.CancelAutoApprove();
+    }
+
+    public Task RespondPermissionAsync(PermissionPromptItem prompt, bool allow, bool always) =>
+        RespondPermissionCoreAsync(prompt, allow, always, isAutoApproved: false);
+
+    public async Task RespondPermissionCoreAsync(PermissionPromptItem prompt, bool allow, bool always, bool isAutoApproved)
+    {
+        prompt.CancelAutoApprove();
         if (prompt.IsResolved)
         {
             return;
         }
 
         prompt.IsResolved = true;
-        prompt.ResolutionText = allow ? (always ? "always allowed" : "allowed") : "denied";
+        prompt.ResolutionText = allow
+            ? (always ? "always allowed" : (isAutoApproved ? "auto-allowed" : "allowed"))
+            : "denied";
 
         if (!allow)
         {
@@ -1986,6 +2002,54 @@ public sealed partial class AgentViewModel : ObservableObject
                 SyncRecord();
             }
         }
+    }
+
+    private void StartAutoApprovePermission(PermissionPromptItem prompt, int delaySeconds)
+    {
+        if (delaySeconds <= 0)
+        {
+            _ = RespondPermissionCoreAsync(prompt, allow: true, always: false, isAutoApproved: true);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        prompt.AttachAutoApproveCancellation(cts);
+        prompt.AutoApproveRemainingSeconds = delaySeconds;
+        var tick = AutoApproveTickInterval;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (var remaining = delaySeconds; remaining > 0; remaining--)
+                {
+                    await Task.Delay(tick, cts.Token).ConfigureAwait(false);
+                    if (remaining > 1)
+                    {
+                        var nextRemaining = remaining - 1;
+                        _dispatch(() =>
+                        {
+                            if (!cts.IsCancellationRequested && !prompt.IsResolved)
+                            {
+                                prompt.AutoApproveRemainingSeconds = nextRemaining;
+                            }
+                        });
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            _dispatch(() =>
+            {
+                if (!cts.IsCancellationRequested && !prompt.IsResolved)
+                {
+                    _ = RespondPermissionCoreAsync(prompt, allow: true, always: false, isAutoApproved: true);
+                }
+            });
+        });
     }
 
     private void ClearSubagentPendingQuestion(string? parentToolUseId)
@@ -2110,6 +2174,7 @@ public sealed partial class AgentViewModel : ObservableObject
             _activeSlashItemIndex = -1;
         }
 
+        CancelPendingAutoApprove();
         PendingPermission = null;
         PendingQuestion = null;
         foreach (var sub in Subagents)
@@ -2228,6 +2293,7 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         CancelInterruptAckGrace();
+        CancelPendingAutoApprove();
         _activeSlashCommandItem = null;
         _activeSlashItemIndex = -1;
 
@@ -2517,6 +2583,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public void DetachProcess(bool resetWorkingStatus = false)
     {
         CancelInterruptAckGrace();
+        CancelPendingAutoApprove();
         StopRunningLocalShells();
         Terminal.StopRunning();
 
@@ -2544,6 +2611,7 @@ public sealed partial class AgentViewModel : ObservableObject
         if (PendingPermission is { IsResolved: false } perm &&
             string.Equals(perm.RequestId, requestId, StringComparison.Ordinal))
         {
+            perm.CancelAutoApprove();
             perm.IsResolved = true;
             perm.ResolutionText = "resolved";
             PendingPermission = null;
@@ -2779,7 +2847,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case AvailableModelsEvent modelsEv:
-                if (modelsEv.Models.Count > 0)
+                if (!_isReplayingHostBuffer && modelsEv.Models.Count > 0)
                 {
                     _onAvailableModels?.Invoke(modelsEv.Models);
                 }
@@ -2981,6 +3049,14 @@ public sealed partial class AgentViewModel : ObservableObject
                 Status = AgentStatus.NeedsYou;
                 SyncRecord();
                 ConversationUpdated?.Invoke();
+                if (!_isReplayingHostBuffer && !_isLoadingTranscript && !permEv.Prompt.IsResolved)
+                {
+                    var (autoEnabled, delaySeconds) = _getAutoApproveSettings?.Invoke() ?? (false, 0);
+                    if (autoEnabled)
+                    {
+                        StartAutoApprovePermission(permEv.Prompt, Math.Clamp(delaySeconds, 0, 60));
+                    }
+                }
                 break;
 
             case AskUserQuestionEvent questionEv:
@@ -3047,6 +3123,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     _activeSlashItemIndex = -1;
                 }
 
+                CancelPendingAutoApprove();
                 PendingPermission = null;
                 PendingQuestion = null;
                 foreach (var sub in Subagents)

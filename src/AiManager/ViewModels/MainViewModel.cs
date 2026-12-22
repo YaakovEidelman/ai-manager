@@ -379,6 +379,16 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _settingsEnableChrome = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsAutoApproveOff))]
+    private bool _settingsAutoApprovePermissions;
+
+    [ObservableProperty]
+    private string _settingsAutoApproveDelayText = "5";
+
+    [ObservableProperty]
+    private bool _isRefreshingModels;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSettingsRcDefault))]
     [NotifyPropertyChangedFor(nameof(IsSettingsRcOn))]
     [NotifyPropertyChangedFor(nameof(IsSettingsRcOff))]
@@ -748,6 +758,9 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsDefaultModeAcceptEdits => string.Equals(SettingsPermissionMode, "acceptEdits", StringComparison.OrdinalIgnoreCase);
     public bool IsDefaultModePlan => string.Equals(SettingsPermissionMode, "plan", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsChromeOff => !SettingsEnableChrome;
+    public bool IsSettingsAutoApproveOff => !SettingsAutoApprovePermissions;
+    public bool AutoApprovePermissions => _config.AutoApprovePermissions ?? false;
+    public int AutoApprovePermissionDelaySeconds => Math.Clamp(_config.AutoApprovePermissionDelaySeconds ?? 5, 0, 60);
     public bool IsSettingsRcDefault => string.IsNullOrWhiteSpace(SettingsAutoRemoteControl);
     public bool IsSettingsRcOn => string.Equals(SettingsAutoRemoteControl, "true", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsRcOff => string.Equals(SettingsAutoRemoteControl, "false", StringComparison.OrdinalIgnoreCase);
@@ -2515,7 +2528,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = now
         };
 
-        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
+        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
         forked.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         var transcriptPath = PlatformPaths.FindTranscriptPath(source.WorkingDirectory, source.SessionId);
         if (transcriptPath is not null)
@@ -2722,7 +2735,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
         vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
 
@@ -2852,6 +2865,8 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
         SettingsBedrockEnvText = EnvVarParser.Format(_config.BedrockEnvironment);
         SettingsEnableChrome = EnableChrome;
+        SettingsAutoApprovePermissions = AutoApprovePermissions;
+        SettingsAutoApproveDelayText = AutoApprovePermissionDelaySeconds.ToString(CultureInfo.InvariantCulture);
         SettingsAutoRemoteControl = _config.AutoRemoteControl switch
         {
             true => "true",
@@ -2914,6 +2929,27 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void SetSettingsAutoApprovePermissions(string value)
+    {
+        SettingsAutoApprovePermissions = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [RelayCommand]
+    public void StepSettingsAutoApproveDelay(string delta)
+    {
+        var current = int.TryParse(SettingsAutoApproveDelayText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 5;
+        var step = int.TryParse(delta?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedDelta)
+            ? parsedDelta
+            : 0;
+        SettingsAutoApproveDelayText = Math.Clamp(current + step, 0, 60).ToString(CultureInfo.InvariantCulture);
+    }
+
+    private (bool Enabled, int DelaySeconds) GetAutoApproveSettings() =>
+        (AutoApprovePermissions, AutoApprovePermissionDelaySeconds);
+
+    [RelayCommand]
     public void SetSettingsAutoRemoteControl(string value)
     {
         SettingsAutoRemoteControl = value?.Trim() ?? string.Empty;
@@ -2940,6 +2976,22 @@ public sealed partial class MainViewModel : ObservableObject
             ? null
             : SettingsPermissionMode.Trim();
         _config.EnableChrome = SettingsEnableChrome;
+        _config.AutoApprovePermissions = SettingsAutoApprovePermissions;
+        var parsedAutoDelay = int.TryParse(SettingsAutoApproveDelayText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var delayVal)
+            ? delayVal
+            : 5;
+        var clampedAutoDelay = Math.Clamp(parsedAutoDelay, 0, 60);
+        _config.AutoApprovePermissionDelaySeconds = clampedAutoDelay;
+        SettingsAutoApproveDelayText = clampedAutoDelay.ToString(CultureInfo.InvariantCulture);
+        OnPropertyChanged(nameof(AutoApprovePermissions));
+        OnPropertyChanged(nameof(AutoApprovePermissionDelaySeconds));
+        if (!AutoApprovePermissions)
+        {
+            foreach (var agent in _allAgents)
+            {
+                agent.CancelPendingAutoApprove();
+            }
+        }
         _config.AutoRemoteControl = SettingsAutoRemoteControl switch
         {
             "true" => true,
@@ -3084,7 +3136,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
         vm.LoadTranscriptFromDisk();
         vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
@@ -4718,7 +4770,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
             else
             {
-                var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
+                var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
                 vm.LoadTranscriptFromDisk();
                 vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
                 _allAgents.Add(vm);
@@ -4753,7 +4805,7 @@ public sealed partial class MainViewModel : ObservableObject
                 record.GroupName = EnsureGroupExists(record.GroupName.Trim(), saveConfig: false);
             }
 
-            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient);
+            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
             var projectsOverride = !string.IsNullOrWhiteSpace(_userProfileOverride)
                 ? Path.Combine(_userProfileOverride, ".claude", "projects")
                 : null;
@@ -5462,6 +5514,32 @@ public sealed partial class MainViewModel : ObservableObject
         IsMentionPopupOpen = FilteredFileMentions.Count > 0;
     }
 
+    public async Task RefreshAvailableModelsAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsRefreshingModels)
+        {
+            return;
+        }
+
+        IsRefreshingModels = true;
+        try
+        {
+            _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+            var models = await ClaudeModelDiscoveryService.FetchModelsAsync(
+                _claudePath,
+                _config.Environment,
+                cancellationToken).ConfigureAwait(false);
+            if (models.Count > 0)
+            {
+                DispatchToUi(() => MergeAvailableModels(models));
+            }
+        }
+        finally
+        {
+            DispatchToUi(() => IsRefreshingModels = false);
+        }
+    }
+
     private void MergeAvailableModels(List<ModelOptionInfo> models)
     {
         if (models.Count == 0)
@@ -5507,11 +5585,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     private static List<ModelOptionInfo> CreateDefaultModels() =>
     [
-        new("default", "claude-opus-5-5", "Default (recommended)", "Opus 5.5 · Best for everyday, complex tasks"),
-        new("opus", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks"),
+        new("default", "claude-opus-5-6", "Default (recommended)", "Opus 5.6 · Best for everyday, complex tasks"),
+        new("opus", "claude-opus-5-6", "Opus 5.6", "For complex work and everyday tasks"),
         new("fable", "claude-fable-5-2", "Fable 5.2", "For your toughest challenges"),
         new("sonnet", "claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks"),
-        new("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers")
+        new("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers"),
+        new("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks", IsOverflow: true)
     ];
 
     private void RebuildPaletteItems()
@@ -5539,6 +5618,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
             new("Switch Model", Keybinds.GetDisplayShortcut(AppAction.SwitchModel), "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
+            new("Refresh Models from Claude CLI", string.Empty, "model refresh reload discover latest opus", () => _ = RefreshAvailableModelsAsync()),
             new("Toggle Remote Control", Keybinds.GetDisplayShortcut(AppAction.ToggleRemoteControl), "remote control mobile browser phone bridge", () => _ = ToggleSelectedRemoteControlAsync(announceUrl: true)),
             new("Toggle Session Notes", Keybinds.GetDisplayShortcut(AppAction.ToggleNotes), "notes memo scratchpad write", () =>
             {

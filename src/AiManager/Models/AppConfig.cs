@@ -17,4 +17,6 @@ public sealed class AppConfig
     public double? UiScale { get; set; }
     public string? LastSelectedAgentId { get; set; }
     public string? LastSelectedSubagentId { get; set; }
+    public bool? AutoApprovePermissions { get; set; }
+    public int? AutoApprovePermissionDelaySeconds { get; set; }
 }

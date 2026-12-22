@@ -477,6 +477,8 @@ public sealed partial class SlashCommandItem : ConversationItem
 
 public sealed partial class PermissionPromptItem : ConversationItem
 {
+    private CancellationTokenSource? _autoApproveCts;
+
     public required string RequestId { get; init; }
     public string? ToolUseId { get; init; }
     public required string ToolName { get; init; }
@@ -490,7 +492,55 @@ public sealed partial class PermissionPromptItem : ConversationItem
     [ObservableProperty]
     private string? _resolutionText;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAutoApproveCountdown))]
+    [NotifyPropertyChangedFor(nameof(AllowButtonLabel))]
+    private int? _autoApproveRemainingSeconds;
+
+    public bool HasAutoApproveCountdown => !IsResolved && AutoApproveRemainingSeconds.HasValue;
+
+    public string AllowButtonLabel => !IsResolved && AutoApproveRemainingSeconds is > 0
+        ? $"Allow ({AutoApproveRemainingSeconds}s)"
+        : "Allow";
+
     public Func<PermissionPromptItem, bool, bool, Task>? RespondCallback { get; set; }
+
+    partial void OnIsResolvedChanged(bool value)
+    {
+        if (value)
+        {
+            CancelAutoApprove();
+        }
+
+        OnPropertyChanged(nameof(HasAutoApproveCountdown));
+        OnPropertyChanged(nameof(AllowButtonLabel));
+    }
+
+    public void AttachAutoApproveCancellation(CancellationTokenSource cts)
+    {
+        CancelAutoApprove();
+        _autoApproveCts = cts;
+    }
+
+    public void CancelAutoApprove()
+    {
+        var cts = _autoApproveCts;
+        _autoApproveCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch
+            {
+            }
+
+            cts.Dispose();
+        }
+
+        AutoApproveRemainingSeconds = null;
+    }
 
     [RelayCommand]
     private Task AllowAsync() => RespondCallback?.Invoke(this, true, false) ?? Task.CompletedTask;
