@@ -3173,7 +3173,14 @@ public sealed partial class AgentViewModel : ObservableObject
                 _builder.Apply(Items, resEv);
                 foreach (var liveSub in Subagents)
                 {
-                    liveSub.CompletePendingTurn(resEv.Timestamp);
+                    if (!liveSub.IsBackground && liveSub.Status != AgentStatus.Done)
+                    {
+                        liveSub.CompletePendingTurn(resEv.Timestamp);
+                    }
+                    else
+                    {
+                        liveSub.FinalizeStreaming();
+                    }
                 }
 
                 if (!string.IsNullOrWhiteSpace(resEv.SessionId) && SessionId != resEv.SessionId)

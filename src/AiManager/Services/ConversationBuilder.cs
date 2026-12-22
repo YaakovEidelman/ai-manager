@@ -108,7 +108,7 @@ public sealed class ConversationBuilder
                 break;
             }
 
-            if (item is AssistantMessageItem or ToolActivityGroupItem or AssistantAttachmentItem)
+            if (item is AssistantMessageItem or AssistantAttachmentItem)
             {
                 timestamp = item.Timestamp;
                 return true;
@@ -167,7 +167,7 @@ public sealed class ConversationBuilder
                     return;
                 }
 
-                var isNotice = userEv.Text.Trim() == "[Request interrupted by user]";
+                var isNotice = userEv.Text.Trim().StartsWith("[Request interrupted by user", StringComparison.Ordinal);
                 if (!isNotice)
                 {
                     CompletePendingTurn(items);
@@ -194,7 +194,6 @@ public sealed class ConversationBuilder
                     return;
                 }
 
-                CompletePendingTurn(items);
                 items.Add(new SkillPromptItem
                 {
                     SkillName = skillEv.SkillName,
@@ -455,7 +454,6 @@ public sealed class ConversationBuilder
                     return;
                 }
 
-                CompletePendingTurn(items);
                 items.Add(new LocalShellCommandItem
                 {
                     Command = bashCmdEv.Command,

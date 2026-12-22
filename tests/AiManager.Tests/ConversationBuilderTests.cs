@@ -146,6 +146,57 @@ public sealed class ConversationBuilderTests
     }
 
     [Fact]
+    public void ResponseTimestamp_SkipsToolOnlyTurnsSkillsLocalShellAndToolInterrupts()
+    {
+        var items = new ObservableCollection<ConversationItem>();
+        var builder = new ConversationBuilder();
+        var t0 = new DateTimeOffset(2026, 12, 22, 18, 0, 0, TimeSpan.Zero);
+
+        builder.Apply(items, new UserTextEvent("u1", "Run check", null, t0));
+        builder.Apply(items, new ToolUseEvent("tu1", new ToolCallEntry
+        {
+            ToolUseId = "tool_1",
+            ToolName = "Bash",
+            Category = ToolCategory.Command,
+            Target = "dotnet test"
+        }, t0.AddSeconds(2)));
+        builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, t0.AddSeconds(5)));
+        Assert.Empty(items.OfType<ResponseTimestampItem>());
+
+        builder.Apply(items, new AssistantTextEvent("a1", "Starting", null, t0.AddSeconds(6), 0));
+        builder.Apply(items, new SkillPromptEvent("sk1", "review", "skill body", null, t0.AddSeconds(7)));
+        builder.Apply(items, new ToolUseEvent("tu2", new ToolCallEntry
+        {
+            ToolUseId = "tool_2",
+            ToolName = "Read",
+            Category = ToolCategory.Read,
+            Target = "file.cs"
+        }, t0.AddSeconds(8)));
+        builder.Apply(items, new UserTextEvent("u-int", "[Request interrupted by user for tool use]", null, t0.AddSeconds(9)));
+        builder.Apply(items, new LocalShellCommandEvent("sh1", "git status", null, t0.AddSeconds(10)));
+        builder.Apply(items, new AssistantTextEvent("a2", "Finished", null, t0.AddSeconds(12), 0));
+        Assert.Empty(items.OfType<ResponseTimestampItem>());
+
+        var finalTs = t0.AddSeconds(15);
+        builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, finalTs));
+        var divider = Assert.Single(items.OfType<ResponseTimestampItem>());
+        Assert.Equal(finalTs, divider.CompletedAt);
+
+        var parent = new ViewModels.AgentViewModel(
+            new AgentRecord { Id = "p1", Name = "parent", WorkingDirectory = "/repo" },
+            _ => { },
+            _ => { },
+            a => a());
+        parent.ApplyStreamEventForTesting(new SubagentStartedEvent("bg-1", "tool-bg", "BG Runner", "general", "watch", 1, true, t0));
+        parent.ApplyStreamEventForTesting(new AssistantTextEvent("bg-a1", "step 1", "tool-bg", t0.AddSeconds(5), 0));
+        parent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "success", "end_turn", null, t0.AddSeconds(10)));
+
+        var bgSub = Assert.Single(parent.Subagents);
+        Assert.True(bgSub.IsBackground);
+        Assert.Empty(bgSub.Items.OfType<ResponseTimestampItem>());
+    }
+
+    [Fact]
     public void TranscriptLoader_InsertsResponseTimestampsBetweenMultiTurnResponsesAndReplacesSpeculativeOnLiveContinue()
     {
         var tempFile = Path.GetTempFileName();
