@@ -1215,7 +1215,6 @@
                                IsVisible="{Binding HasBlockedPermissions}"
                                VerticalAlignment="Center" />
                     <TextBlock Text="tools"
-                               FontSize="11.5"
                                VerticalAlignment="Center" />
                     <TextBlock Text="&#9662;"
                                FontSize="10"
@@ -1269,7 +1268,6 @@
                     </TextBlock.IsVisible>
                   </TextBlock>
                   <TextBlock Text="{Binding SubagentsPanelButtonText}"
-                             FontSize="11.5"
                              VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
@@ -1295,7 +1293,7 @@
               <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0" VerticalAlignment="Center">
                 <Button Classes="flat-action"
                         Click="BackToParent_Click">
-                  <TextBlock Text="&#8592; parent" Foreground="{StaticResource TextDim}" />
+                  <TextBlock Text="&#8592; parent" />
                 </Button>
                 <Border Classes="tag-pill-accent" VerticalAlignment="Center">
                   <TextBlock Text="subagent"
@@ -1340,7 +1338,7 @@
             <Button Classes="header-tools-btn"
                     Click="OpenRawJson_Click"
                     ToolTip.Tip="inspect raw JSON responses">
-              <TextBlock Text="{Binding RawJsonButtonLabel}" FontSize="11.5" />
+              <TextBlock Text="{Binding RawJsonButtonLabel}" />
             </Button>
             <Button Classes="danger-action"
                     IsVisible="{Binding IsWorking}"
@@ -1376,7 +1374,6 @@
                     </TextBlock.IsVisible>
                   </TextBlock>
                   <TextBlock Text="{Binding SubagentsPanelButtonText}"
-                             FontSize="11.5"
                              VerticalAlignment="Center" />
                 </StackPanel>
               </Button>

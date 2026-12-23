@@ -27,6 +27,8 @@
     <SolidColorBrush x:Key="BgSurfaceHover">#F3F5F9</SolidColorBrush>
     <SolidColorBrush x:Key="BgCode">#F6F8FA</SolidColorBrush>
     <SolidColorBrush x:Key="BgHover">#E6EBF3</SolidColorBrush>
+    <SolidColorBrush x:Key="BgPressed">#DCE3EE</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSurfacePressed">#E9EEF5</SolidColorBrush>
     <SolidColorBrush x:Key="BgSelected">#E7F0FF</SolidColorBrush>
     <SolidColorBrush x:Key="BgUserBubble">#F3F6FA</SolidColorBrush>
     <SolidColorBrush x:Key="BgBackdrop">#4D0F172A</SolidColorBrush>
@@ -39,6 +41,8 @@
     <SolidColorBrush x:Key="BorderFocus">#2563EB</SolidColorBrush>
 
     <SolidColorBrush x:Key="AccentPrimary">#2563EB</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentPrimaryHover">#1D4ED8</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentPrimaryPressed">#1E40AF</SolidColorBrush>
     <SolidColorBrush x:Key="AccentPrimaryBg">#EFF6FF</SolidColorBrush>
     <SolidColorBrush x:Key="AccentPrimaryBorder">#BFDBFE</SolidColorBrush>
 
@@ -51,6 +55,19 @@
     <SolidColorBrush x:Key="AccentNeedsYou">#D97706</SolidColorBrush>
     <SolidColorBrush x:Key="AccentNeedsYouBg">#FFFBEB</SolidColorBrush>
     <SolidColorBrush x:Key="AccentNeedsYouBorder">#F6C96E</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningHoverBg">#FEF3C7</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningHoverBorder">#F59E0B</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningPressedBg">#FDE68A</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningHoverText">#B45309</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningPressedText">#92400E</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerBg">#FEF2F2</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerBorder">#FECACA</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerHoverBg">#FEE2E2</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerHoverBorder">#FCA5A5</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerPressedBg">#FECACA</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerText">#DC2626</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerHoverText">#B91C1C</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerPressedText">#991B1B</SolidColorBrush>
     <SolidColorBrush x:Key="BedrockBg">#EFF6FF</SolidColorBrush>
     <SolidColorBrush x:Key="BedrockBorder">#BFDBFE</SolidColorBrush>
     <SolidColorBrush x:Key="RemoteOnText">#15803D</SolidColorBrush>
@@ -83,6 +100,7 @@
     <SolidColorBrush x:Key="TermHeaderBg">#1E293B</SolidColorBrush>
     <SolidColorBrush x:Key="TermBorder">#334155</SolidColorBrush>
     <SolidColorBrush x:Key="TermHoverBg">#283548</SolidColorBrush>
+    <SolidColorBrush x:Key="TermPressedBg">#334155</SolidColorBrush>
     <SolidColorBrush x:Key="TermActiveTabBg">#0F172A</SolidColorBrush>
     <SolidColorBrush x:Key="TermTextPrimary">#F1F5F9</SolidColorBrush>
     <SolidColorBrush x:Key="TermTextCode">#E2E8F0</SolidColorBrush>
@@ -91,6 +109,43 @@
     <SolidColorBrush x:Key="TermAccentBlue">#38BDF8</SolidColorBrush>
     <SolidColorBrush x:Key="TermAccentGreen">#4ADE80</SolidColorBrush>
     <SolidColorBrush x:Key="TermAccentAmber">#FBBF24</SolidColorBrush>
+
+    <ControlTheme x:Key="ModernButtonTheme" TargetType="Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="FontFamily" Value="{StaticResource AppUiFont}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="PART_Border"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.11" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.11" />
+              </Transitions>
+            </Border.Transitions>
+            <ContentPresenter x:Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              RecognizesAccessKey="True"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.42" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
   </Styles.Resources>
 
   <Style Selector="Window">
@@ -156,80 +211,138 @@
     <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
   </Style>
 
+  <Style Selector="Button.btn-primary, Button.btn-secondary, Button.btn-subtle, Button.btn-danger, Button.btn-warning, Button.header-tools-btn, Button.flat-action, Button.tool-group, Button.question-tab, Button.question-option, Button.question-review-row, Button.sidebar-icon-btn, Button.sidebar-new-group-btn, Button.sidebar-nav-btn, Button.filter-tab, Button.danger-action, Button.subagent-toggle, Button.row-delete-btn, Button.row-menu-btn, Button.shell-badge, Button.shell-tab, Button.term-action, Button.term-danger-action, Button.term-row-delete-btn, Button.prompt-source-row, Button.message-nav-btn, Button.json-filter-chip, Button.message-counter-btn, Button.message-dot, Button.jump-popover-row, Button.user-bubble-toggle, Button.group-header-btn, Button.group-add-btn, Button.copy-icon-btn, Button.queued-icon-btn, Button.subagent-drawer-toggle, Button.remote-btn, Button.sidebar-toggle-btn, Button.shortcut-key-btn, Button.settings-nav-item, Button.sidebar-crew-chip, Button.thread-pill, Button.thread-pill-action, Button.thread-pill-subtle, Button.branch-pill, Button.deck-toggle-btn">
+    <Setter Property="Theme" Value="{StaticResource ModernButtonTheme}" />
+  </Style>
+
   <Style Selector="Button.btn-primary">
     <Setter Property="Background" Value="{StaticResource AccentPrimary}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimary}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryHover}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Foreground" Value="#FFFFFF" />
-    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="14,7" />
+    <Setter Property="MinHeight" Value="30" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.btn-primary:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#1D4ED8" />
-    <Setter Property="BorderBrush" Value="#1D4ED8" />
-    <Setter Property="Foreground" Value="#FFFFFF" />
+  <Style Selector="Button.btn-primary /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #281D4ED8" />
   </Style>
 
-  <Style Selector="Button.btn-primary:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="#1E40AF" />
+  <Style Selector="Button.btn-primary:pointerover">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryHover}" />
     <Setter Property="BorderBrush" Value="#1E40AF" />
     <Setter Property="Foreground" Value="#FFFFFF" />
   </Style>
 
+  <Style Selector="Button.btn-primary:pointerover /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 2 6 0 #361D4ED8" />
+  </Style>
+
+  <Style Selector="Button.btn-primary:pressed">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryPressed}" />
+    <Setter Property="BorderBrush" Value="#1E3A8A" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.btn-primary:pressed /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
   <Style Selector="Button.btn-secondary">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="Padding" Value="13,7" />
+    <Setter Property="MinHeight" Value="30" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.btn-secondary:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgCode}" />
-    <Setter Property="BorderBrush" Value="#94A3B8" />
+  <Style Selector="Button.btn-secondary /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #0D0F172A" />
+  </Style>
+
+  <Style Selector="Button.btn-secondary:pointerover">
+    <Setter Property="Background" Value="#F8FAFC" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.btn-secondary:pointerover /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 2 4 0 #120F172A" />
+  </Style>
+
+  <Style Selector="Button.btn-secondary:pressed">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="BorderBrush" Value="#B8C4D4" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.btn-secondary:pressed /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
   </Style>
 
   <Style Selector="Button.btn-subtle">
     <Setter Property="Background" Value="{StaticResource BgCode}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="Padding" Value="11,6" />
+    <Setter Property="MinHeight" Value="28" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.btn-subtle:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.btn-subtle:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.btn-subtle:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
   <Style Selector="Button.btn-danger">
-    <Setter Property="Background" Value="#FEF2F2" />
-    <Setter Property="BorderBrush" Value="#FECACA" />
+    <Setter Property="Background" Value="{StaticResource DangerBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource DangerBorder}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Foreground" Value="#DC2626" />
+    <Setter Property="Foreground" Value="{StaticResource DangerText}" />
     <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="Padding" Value="13,7" />
+    <Setter Property="MinHeight" Value="30" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.btn-danger:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#FEE2E2" />
-    <Setter Property="BorderBrush" Value="#FCA5A5" />
-    <Setter Property="Foreground" Value="#B91C1C" />
+  <Style Selector="Button.btn-danger /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #0DDC2626" />
+  </Style>
+
+  <Style Selector="Button.btn-danger:pointerover">
+    <Setter Property="Background" Value="{StaticResource DangerHoverBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource DangerHoverBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerHoverText}" />
+  </Style>
+
+  <Style Selector="Button.btn-danger:pressed">
+    <Setter Property="Background" Value="{StaticResource DangerPressedBg}" />
+    <Setter Property="BorderBrush" Value="#F87171" />
+    <Setter Property="Foreground" Value="{StaticResource DangerPressedText}" />
+  </Style>
+
+  <Style Selector="Button.btn-danger:pressed /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
   </Style>
 
   <Style Selector="Button.btn-warning">
@@ -240,20 +353,35 @@
     <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="Padding" Value="13,7" />
+    <Setter Property="MinHeight" Value="30" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.btn-warning:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#FEF3C7" />
-    <Setter Property="BorderBrush" Value="#F59E0B" />
-    <Setter Property="Foreground" Value="#B45309" />
+  <Style Selector="Button.btn-warning /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #0DD97706" />
+  </Style>
+
+  <Style Selector="Button.btn-warning:pointerover">
+    <Setter Property="Background" Value="{StaticResource WarningHoverBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource WarningHoverBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningHoverText}" />
+  </Style>
+
+  <Style Selector="Button.btn-warning:pressed">
+    <Setter Property="Background" Value="{StaticResource WarningPressedBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningPressedText}" />
+  </Style>
+
+  <Style Selector="Button.btn-warning:pressed /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
   </Style>
 
   <Style Selector="Button.btn-primary.compact, Button.btn-secondary.compact, Button.btn-subtle.compact, Button.btn-danger.compact, Button.btn-warning.compact">
     <Setter Property="Padding" Value="10,5" />
     <Setter Property="FontSize" Value="11.5" />
-    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinHeight" Value="26" />
   </Style>
 
   <Style Selector="Border.modal-header">
@@ -337,19 +465,36 @@
     <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="Padding" Value="11,5" />
+    <Setter Property="MinHeight" Value="28" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FontSize" Value="11.5" />
-    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="#334155" />
   </Style>
 
-  <Style Selector="Button.header-tools-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSurfaceHover}" />
+  <Style Selector="Button.header-tools-btn /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #0D0F172A" />
   </Style>
 
   <Style Selector="Button.header-tools-btn:pointerover">
+    <Setter Property="Background" Value="#F8FAFC" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.header-tools-btn:pointerover /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 2 5 0 #140F172A" />
+  </Style>
+
+  <Style Selector="Button.header-tools-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="BorderBrush" Value="#B8C4D4" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.header-tools-btn:pressed /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
   </Style>
 
   <Style Selector="Button.header-tools-btn.has-alert">
@@ -358,21 +503,43 @@
     <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
   </Style>
 
+  <Style Selector="Button.header-tools-btn.has-alert:pointerover">
+    <Setter Property="Background" Value="{StaticResource WarningHoverBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource WarningHoverBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningHoverText}" />
+  </Style>
+
+  <Style Selector="Button.header-tools-btn.has-alert:pressed">
+    <Setter Property="Background" Value="{StaticResource WarningPressedBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningPressedText}" />
+  </Style>
+
   <Style Selector="Button.flat-action">
     <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="6,3" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.flat-action:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.flat-action:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.flat-action.active /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.flat-action:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.flat-action.active">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
   </Style>
 
   <Style Selector="Button.tool-group">
@@ -384,11 +551,15 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.tool-group:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.tool-group:pointerover">
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
-  <Style Selector="Button.tool-group:focus /template/ ContentPresenter">
+  <Style Selector="Button.tool-group:pressed">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Button.tool-group:focus">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
@@ -427,26 +598,31 @@
 
   <Style Selector="Button.question-tab">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="Padding" Value="9,4" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="10,4" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.question-tab:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.question-tab:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgSurfaceHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.question-tab:pressed">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
   <Style Selector="Button.question-tab.active">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
     <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
-  </Style>
-
-  <Style Selector="Button.question-tab.active /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <Style Selector="Button.question-option">
@@ -460,16 +636,18 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.question-option:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.question-option:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgSurfaceHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+  </Style>
+
+  <Style Selector="Button.question-option:pressed">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
   <Style Selector="Button.question-option.selected">
-    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
-  </Style>
-
-  <Style Selector="Button.question-option.selected /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
   </Style>
 
   <Style Selector="Border.question-preview">
@@ -491,7 +669,12 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.question-review-row:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.question-review-row:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgSurfaceHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+  </Style>
+
+  <Style Selector="Button.question-review-row:pressed">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
@@ -694,18 +877,22 @@
   <Style Selector="Button.sidebar-icon-btn">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Padding" Value="7,4" />
-    <Setter Property="MinWidth" Value="0" />
-    <Setter Property="MinHeight" Value="0" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6,4" />
+    <Setter Property="MinWidth" Value="26" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.sidebar-icon-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.sidebar-icon-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.sidebar-icon-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
@@ -713,25 +900,39 @@
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="Foreground" Value="#334155" />
     <Setter Property="FontSize" Value="11.5" />
     <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="9,4" />
+    <Setter Property="Padding" Value="10,4" />
     <Setter Property="MinWidth" Value="0" />
-    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinHeight" Value="26" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.sidebar-new-group-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.sidebar-new-group-btn /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #0B0F172A" />
+  </Style>
+
+  <Style Selector="Button.sidebar-new-group-btn:pointerover">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
     <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
   </Style>
 
+  <Style Selector="Button.sidebar-new-group-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="#93C5FD" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryHover}" />
+  </Style>
+
+  <Style Selector="Button.sidebar-new-group-btn:pressed /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
   <Style Selector="Border.sidebar-bottom-dock">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
     <Setter Property="Margin" Value="4,6,4,0" />
     <Setter Property="Padding" Value="0,8,0,0" />
@@ -742,20 +943,27 @@
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="Padding" Value="10,6" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="30" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.sidebar-nav-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+  <Style Selector="Button.sidebar-nav-btn:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.sidebar-nav-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
@@ -764,9 +972,14 @@
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="Padding" Value="10,6" />
     <Setter Property="MinHeight" Value="30" />
     <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.11" />
+      </Transitions>
+    </Setter>
   </Style>
 
   <Style Selector="Border.sidebar-host-status:pointerover">
@@ -811,33 +1024,48 @@
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Padding" Value="10,5" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="FontWeight" Value="Medium" />
   </Style>
 
-  <Style Selector="Button.filter-tab:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.filter-tab:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.filter-tab:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
   <Style Selector="Button.filter-tab.active">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
     <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <Style Selector="Button.danger-action">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="6,3" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="FontWeight" Value="Medium" />
   </Style>
 
-  <Style Selector="Button.danger-action:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.danger-action:pointerover">
     <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningHoverText}" />
+  </Style>
+
+  <Style Selector="Button.danger-action:pressed">
+    <Setter Property="Background" Value="{StaticResource WarningHoverBg}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningPressedText}" />
   </Style>
 
   <Style Selector="Border.confirm-bar">
@@ -858,8 +1086,14 @@
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.subagent-toggle:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.subagent-toggle:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.subagent-toggle:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
   <Style Selector="Border.subagent-tree">
@@ -906,19 +1140,21 @@
   <Style Selector="Button.row-delete-btn">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="5,1" />
+    <Setter Property="Padding" Value="5,2" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="11.5" />
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
   </Style>
 
-  <Style Selector="Button.row-delete-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.row-delete-btn:pointerover">
+    <Setter Property="Background" Value="{StaticResource DangerHoverBg}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerText}" />
   </Style>
 
-  <Style Selector="Button.row-delete-btn:pointerover">
-    <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
+  <Style Selector="Button.row-delete-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource DangerPressedBg}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerHoverText}" />
   </Style>
 
   <Style Selector="Border.fork-tree">
@@ -989,11 +1225,13 @@
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
   </Style>
 
-  <Style Selector="Button.row-menu-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.row-menu-btn:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.row-menu-btn:pointerover">
+  <Style Selector="Button.row-menu-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
@@ -1004,6 +1242,7 @@
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
@@ -1011,8 +1250,13 @@
     <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
   </Style>
 
-  <Style Selector="Button.shell-badge:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.shell-badge:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.shell-badge:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="MenuFlyoutPresenter">
@@ -1055,16 +1299,17 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.shell-tab:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.shell-tab:pointerover">
     <Setter Property="Background" Value="{StaticResource TermHoverBg}" />
   </Style>
 
-  <Style Selector="Button.shell-tab.active">
-    <Setter Property="BorderBrush" Value="{StaticResource TermBorder}" />
+  <Style Selector="Button.shell-tab:pressed">
+    <Setter Property="Background" Value="{StaticResource TermPressedBg}" />
   </Style>
 
-  <Style Selector="Button.shell-tab.active /template/ ContentPresenter">
+  <Style Selector="Button.shell-tab.active">
     <Setter Property="Background" Value="{StaticResource TermActiveTabBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource TermBorder}" />
   </Style>
 
   <Style Selector="Button.shell-tab.done">
@@ -1106,14 +1351,17 @@
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TermTextDim}" />
   </Style>
 
-  <Style Selector="Button.term-action:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.term-action:pointerover">
     <Setter Property="Background" Value="{StaticResource TermHoverBg}" />
+    <Setter Property="Foreground" Value="{StaticResource TermTextPrimary}" />
   </Style>
 
-  <Style Selector="Button.term-action:pointerover">
+  <Style Selector="Button.term-action:pressed">
+    <Setter Property="Background" Value="{StaticResource TermPressedBg}" />
     <Setter Property="Foreground" Value="{StaticResource TermTextPrimary}" />
   </Style>
 
@@ -1124,11 +1372,16 @@
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TermAccentAmber}" />
   </Style>
 
-  <Style Selector="Button.term-danger-action:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.term-danger-action:pointerover">
     <Setter Property="Background" Value="#2D2315" />
+  </Style>
+
+  <Style Selector="Button.term-danger-action:pressed">
+    <Setter Property="Background" Value="#3A2C19" />
   </Style>
 
   <Style Selector="Button.term-row-delete-btn">
@@ -1141,11 +1394,13 @@
     <Setter Property="Foreground" Value="{StaticResource TermTextMuted}" />
   </Style>
 
-  <Style Selector="Button.term-row-delete-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.term-row-delete-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource TermHoverBg}" />
+    <Setter Property="Foreground" Value="{StaticResource TermAccentAmber}" />
   </Style>
 
-  <Style Selector="Button.term-row-delete-btn:pointerover">
+  <Style Selector="Button.term-row-delete-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource TermPressedBg}" />
     <Setter Property="Foreground" Value="{StaticResource TermAccentAmber}" />
   </Style>
 
@@ -1161,23 +1416,24 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="8,7" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.prompt-source-row:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.prompt-source-row:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
-  <Style Selector="Button.prompt-source-row.selected">
-    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
+  <Style Selector="Button.prompt-source-row:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
-  <Style Selector="Button.prompt-source-row.selected /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.prompt-source-row.selected">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
   </Style>
 
   <Style Selector="Border.prompt-content-pane">
@@ -1220,12 +1476,14 @@
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.message-nav-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.message-nav-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
   </Style>
 
-  <Style Selector="Button.message-nav-btn:pointerover">
-    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  <Style Selector="Button.message-nav-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryHover}" />
   </Style>
 
   <Style Selector="Border.raw-json-rail">
@@ -1260,26 +1518,32 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+    <Setter Property="Padding" Value="10,4" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.json-filter-chip:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.json-filter-chip:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.json-filter-chip:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
   <Style Selector="Button.json-filter-chip.active">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
     <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
-  </Style>
-
-  <Style Selector="Button.json-filter-chip.active /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <Style Selector="Button.message-counter-btn">
@@ -1295,8 +1559,13 @@
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.message-counter-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.message-counter-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.message-counter-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="Button.message-dot">
@@ -1312,7 +1581,11 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.message-dot:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.message-dot:pointerover">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Button.message-dot:pressed">
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
@@ -1370,18 +1643,22 @@
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Padding" Value="9,6" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.jump-popover-row:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.jump-popover-row:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
-  <Style Selector="Button.jump-popover-row.active /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.jump-popover-row:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+  </Style>
+
+  <Style Selector="Button.jump-popover-row.active">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
   </Style>
 
   <Style Selector="Border.context-bar-track">
@@ -1482,8 +1759,12 @@
     <Setter Property="HorizontalContentAlignment" Value="Left" />
   </Style>
 
-  <Style Selector="Button.user-bubble-toggle:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.user-bubble-toggle:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.user-bubble-toggle:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="SelectableTextBlock.user-bubble-text.notice">
@@ -1594,7 +1875,11 @@
     <Setter Property="HorizontalContentAlignment" Value="Left" />
   </Style>
 
-  <Style Selector="Button.group-header-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.group-header-btn:pointerover">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Button.group-header-btn:pressed">
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
@@ -1603,19 +1888,24 @@
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="4,0" />
-    <Setter Property="MinWidth" Value="20" />
-    <Setter Property="MinHeight" Value="20" />
+    <Setter Property="MinWidth" Value="22" />
+    <Setter Property="MinHeight" Value="22" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="12.5" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.group-add-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.group-add-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.group-add-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
@@ -1699,11 +1989,13 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
-  <Style Selector="Button.copy-icon-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.copy-icon-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.copy-icon-btn:pointerover">
+  <Style Selector="Button.copy-icon-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
@@ -1777,12 +2069,14 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.queued-icon-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn:pointerover">
+  <Style Selector="Button.queued-icon-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
@@ -1794,38 +2088,44 @@
     <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn.send:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.queued-icon-btn.send:pointerover">
     <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn.send:pointerover">
-    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  <Style Selector="Button.queued-icon-btn.send:pressed">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryHover}" />
   </Style>
 
   <Style Selector="Button.queued-icon-btn.danger">
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn.danger:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource DiffRemoveBg}" />
-    <Setter Property="BorderBrush" Value="{StaticResource DiffRemoveBg}" />
+  <Style Selector="Button.queued-icon-btn.danger:pointerover">
+    <Setter Property="Background" Value="{StaticResource DangerHoverBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource DangerBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerText}" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn.danger:pointerover">
-    <Setter Property="Foreground" Value="{StaticResource DiffRemoveText}" />
+  <Style Selector="Button.queued-icon-btn.danger:pressed">
+    <Setter Property="Background" Value="{StaticResource DangerPressedBg}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerHoverText}" />
   </Style>
 
   <Style Selector="Button.queued-icon-btn.save">
     <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn.save:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.queued-icon-btn.save:pointerover">
     <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource RemoteOnBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
   </Style>
 
-  <Style Selector="Button.queued-icon-btn.save:pointerover">
+  <Style Selector="Button.queued-icon-btn.save:pressed">
+    <Setter Property="Background" Value="#DCFCE7" />
     <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
   </Style>
 
@@ -1837,15 +2137,19 @@
   <Style Selector="Button.subagent-drawer-toggle">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="5,1" />
+    <Setter Property="Padding" Value="5,2" />
     <Setter Property="Margin" Value="20,0,8,1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="HorizontalAlignment" Value="Left" />
   </Style>
 
-  <Style Selector="Button.subagent-drawer-toggle:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.subagent-drawer-toggle:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Button.subagent-drawer-toggle:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="Border.fork-tree Button.subagent-drawer-toggle, Border.subagent-tree Button.subagent-drawer-toggle">
@@ -1860,15 +2164,21 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Padding" Value="7,3" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.remote-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.remote-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.remote-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="Button.remote-btn.connected">
@@ -1877,12 +2187,14 @@
     <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
   </Style>
 
-  <Style Selector="Button.remote-btn.connected /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
+  <Style Selector="Button.remote-btn.connected:pointerover">
+    <Setter Property="Background" Value="#DCFCE7" />
+    <Setter Property="BorderBrush" Value="#86EFAC" />
+    <Setter Property="Foreground" Value="{StaticResource RemoteOnText}" />
   </Style>
 
-  <Style Selector="Button.remote-btn.connected:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource RemoteOnBg}" />
+  <Style Selector="Button.remote-btn.connected:pressed">
+    <Setter Property="Background" Value="#BBF7D0" />
   </Style>
 
   <Style Selector="Border.skill-prompt-body">
@@ -2091,19 +2403,21 @@
   <Style Selector="Button.sidebar-toggle-btn">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="6,3" />
-    <Setter Property="MinWidth" Value="0" />
-    <Setter Property="MinHeight" Value="0" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="6,4" />
+    <Setter Property="MinWidth" Value="26" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.sidebar-toggle-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.sidebar-toggle-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.sidebar-toggle-btn:pointerover">
+  <Style Selector="Button.sidebar-toggle-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
@@ -2142,32 +2456,48 @@
   </Style>
 
   <Style Selector="Button.shortcut-key-btn">
-    <Setter Property="Background" Value="{StaticResource BgCode}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderFocus}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+    <Setter Property="BorderThickness" Value="1,1,1,2" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="Padding" Value="9,3" />
     <Setter Property="MinWidth" Value="44" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.shortcut-key-btn /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 1 0 #0F0F172A" />
   </Style>
 
   <Style Selector="Button.shortcut-key-btn TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
   </Style>
 
-  <Style Selector="Button.shortcut-key-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  <Style Selector="Button.shortcut-key-btn:pointerover">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.shortcut-key-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="#93C5FD" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryHover}" />
   </Style>
 
   <Style Selector="Button.shortcut-key-btn.unassigned">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
   </Style>
 
   <Style Selector="Button.shortcut-key-btn.capturing">
     <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYou}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningHoverText}" />
   </Style>
 
   <Style Selector="Border.perm-conflict-card">
@@ -2191,27 +2521,34 @@
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="Padding" Value="11,8" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Left" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.settings-nav-item:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.settings-nav-item:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.settings-nav-item.active /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
-    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  <Style Selector="Button.settings-nav-item:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
   <Style Selector="Button.settings-nav-item.active">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
     <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.settings-nav-item.active /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #0B0F172A" />
   </Style>
 
   <Style Selector="Border.settings-pane-header">
@@ -2241,14 +2578,20 @@
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
-    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="Padding" Value="7,2" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.sidebar-crew-chip:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.sidebar-crew-chip:pointerover">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.sidebar-crew-chip:pressed">
     <Setter Property="Background" Value="{StaticResource BgSelected}" />
   </Style>
 
@@ -2256,6 +2599,16 @@
     <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
     <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
+  </Style>
+
+  <Style Selector="Button.sidebar-crew-chip.needs-you:pointerover">
+    <Setter Property="Background" Value="{StaticResource WarningHoverBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource WarningHoverBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningHoverText}" />
+  </Style>
+
+  <Style Selector="Button.sidebar-crew-chip.needs-you:pressed">
+    <Setter Property="Background" Value="{StaticResource WarningPressedBg}" />
   </Style>
 
   <Style Selector="Button.sidebar-crew-chip.working">
@@ -2282,16 +2635,18 @@
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.thread-pill:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.thread-pill:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.thread-pill.active /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+  <Style Selector="Button.thread-pill:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="Button.thread-pill.active">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
@@ -2325,20 +2680,31 @@
   <Style Selector="Button.thread-pill-action">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="3,0" />
-    <Setter Property="MinWidth" Value="16" />
-    <Setter Property="MinHeight" Value="16" />
+    <Setter Property="Padding" Value="4,1" />
+    <Setter Property="MinWidth" Value="18" />
+    <Setter Property="MinHeight" Value="18" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
   </Style>
 
-  <Style Selector="Button.thread-pill-action:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.thread-pill-action:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.thread-pill-action:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="Button.thread-pill-action.danger:pointerover">
-    <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
+    <Setter Property="Background" Value="{StaticResource DangerHoverBg}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerText}" />
+  </Style>
+
+  <Style Selector="Button.thread-pill-action.danger:pressed">
+    <Setter Property="Background" Value="{StaticResource DangerPressedBg}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerHoverText}" />
   </Style>
 
   <Style Selector="Button.thread-pill-subtle">
@@ -2353,13 +2719,18 @@
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
   </Style>
 
-  <Style Selector="Button.thread-pill-subtle:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.thread-pill-subtle:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.thread-pill-subtle:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
   </Style>
 
   <Style Selector="Button.branch-pill">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
     <Setter Property="Padding" Value="9,4" />
@@ -2369,20 +2740,27 @@
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.branch-pill:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.branch-pill:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgSurfaceHover}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.branch-pill:pressed">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
   </Style>
 
-  <Style Selector="Button.branch-pill.has-alert /template/ ContentPresenter">
+  <Style Selector="Button.branch-pill.has-alert">
     <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
     <Setter Property="Background" Value="{StaticResource AccentNeedsYouBg}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
   </Style>
 
   <Style Selector="Button.deck-toggle-btn">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="8,4" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
@@ -2390,12 +2768,19 @@
     <Setter Property="Foreground" Value="{StaticResource TextDim}" />
   </Style>
 
-  <Style Selector="Button.deck-toggle-btn:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.deck-toggle-btn:pointerover">
     <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
-  <Style Selector="Button.deck-toggle-btn.open /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.deck-toggle-btn:pressed">
+    <Setter Property="Background" Value="{StaticResource BgPressed}" />
+  </Style>
+
+  <Style Selector="Button.deck-toggle-btn.open">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
   </Style>
 
   <Style Selector="Border.thread-deck">
@@ -2496,8 +2881,31 @@
     <Setter Property="Opacity" Value="0.82" />
   </Style>
 
-  <Style Selector="Button.subagents-header-btn.open /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+  <Style Selector="Button.subagents-header-btn.open">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.subagents-header-btn.open /template/ Border#PART_Border">
+    <Setter Property="BoxShadow" Value="0 1 2 0 #142563EB" />
+  </Style>
+
+  <Style Selector="Button.subagents-header-btn.open:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="#93C5FD" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryHover}" />
+  </Style>
+
+  <Style Selector="Button.subagents-header-btn.open:pressed">
+    <Setter Property="Background" Value="#DBEAFE" />
+    <Setter Property="BorderBrush" Value="#60A5FA" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryPressed}" />
+  </Style>
+
+  <Style Selector="Button.subagents-header-btn.open.has-alert">
+    <Setter Property="Background" Value="{StaticResource WarningHoverBg}" />
+    <Setter Property="BorderBrush" Value="{StaticResource WarningHoverBorder}" />
+    <Setter Property="Foreground" Value="{StaticResource WarningHoverText}" />
   </Style>
 </Styles>
