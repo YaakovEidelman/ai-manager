@@ -731,8 +731,10 @@
 
   <Style Selector="Border.sidebar-bottom-dock">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="2,8,2,0" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="Margin" Value="4,6,4,0" />
+    <Setter Property="Padding" Value="0,8,0,0" />
   </Style>
 
   <Style Selector="Button.sidebar-nav-btn">
@@ -1038,15 +1040,18 @@
     <Setter Property="BorderBrush" Value="{StaticResource TermBorder}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
     <Setter Property="CornerRadius" Value="15,15,0,0" />
-    <Setter Property="Padding" Value="14,10" />
+    <Setter Property="Padding" Value="10,7" />
   </Style>
 
   <Style Selector="Button.shell-tab">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Padding" Value="7,4" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MaxWidth" Value="165" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
@@ -1063,7 +1068,8 @@
   </Style>
 
   <Style Selector="Button.shell-tab.done">
-    <Setter Property="Padding" Value="7,3" />
+    <Setter Property="Padding" Value="6,3" />
+    <Setter Property="MaxWidth" Value="135" />
     <Setter Property="Opacity" Value="0.72" />
   </Style>
 
@@ -1082,7 +1088,7 @@
     <Setter Property="BorderBrush" Value="{StaticResource TermBorder}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
-    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="Padding" Value="4,0" />
   </Style>
 
   <Style Selector="Border.term-pill-running">
@@ -2454,5 +2460,44 @@
 
   <Style Selector="Border.branch-card.needs-you">
     <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+  </Style>
+
+  <Style Selector="Border.right-sidebar">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4,8,6,8" />
+  </Style>
+
+  <Style Selector="Border.right-subagent-row">
+    <Setter Property="Margin" Value="3,1" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Border.right-subagent-row:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+  </Style>
+
+  <Style Selector="Border.right-subagent-row.selected">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
+  </Style>
+
+  <Style Selector="Border.right-subagent-row.needs-you">
+    <Setter Property="BorderBrush" Value="{StaticResource AccentNeedsYouBorder}" />
+  </Style>
+
+  <Style Selector="Border.right-subagent-row.done">
+    <Setter Property="Opacity" Value="0.82" />
+  </Style>
+
+  <Style Selector="Button.subagents-header-btn.open /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPrimaryBorder}" />
   </Style>
 </Styles>

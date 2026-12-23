@@ -121,6 +121,11 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsThreadDeckVisible => IsThreadRibbonVisible && IsThreadDeckOpen;
     public string ThreadDeckToggleLabel => IsThreadDeckVisible ? "hide crew" : "crew";
     public string ThreadDeckChevron => IsThreadDeckVisible ? "\u25b4" : "\u25be";
+    public string SubagentsPanelButtonText => SelectedAgent is { HasSubagents: true } a
+        ? $"subagents ({a.Subagents.Count})"
+        : HasActiveForkFamily
+            ? $"forks ({ActiveForkFamily.Count})"
+            : "subagents";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
@@ -2511,6 +2516,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsThreadDeckVisible));
         OnPropertyChanged(nameof(ThreadDeckToggleLabel));
         OnPropertyChanged(nameof(ThreadDeckChevron));
+        OnPropertyChanged(nameof(SubagentsPanelButtonText));
         if (!IsThreadRibbonVisible && IsThreadDeckOpen)
         {
             IsThreadDeckOpen = false;

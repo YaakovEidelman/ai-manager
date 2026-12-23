@@ -11,10 +11,13 @@ public sealed class SidebarSlidePanel : Decorator
     public static readonly StyledProperty<double> RevealProgressProperty =
         AvaloniaProperty.Register<SidebarSlidePanel, double>(nameof(RevealProgress), 1.0);
 
+    public static readonly StyledProperty<bool> SlideFromRightProperty =
+        AvaloniaProperty.Register<SidebarSlidePanel, bool>(nameof(SlideFromRight), false);
+
     static SidebarSlidePanel()
     {
         AffectsMeasure<SidebarSlidePanel>(PanelWidthProperty, RevealProgressProperty);
-        AffectsArrange<SidebarSlidePanel>(PanelWidthProperty, RevealProgressProperty);
+        AffectsArrange<SidebarSlidePanel>(PanelWidthProperty, RevealProgressProperty, SlideFromRightProperty);
     }
 
     public SidebarSlidePanel()
@@ -32,6 +35,12 @@ public sealed class SidebarSlidePanel : Decorator
     {
         get => GetValue(RevealProgressProperty);
         set => SetValue(RevealProgressProperty, value);
+    }
+
+    public bool SlideFromRight
+    {
+        get => GetValue(SlideFromRightProperty);
+        set => SetValue(SlideFromRightProperty, value);
     }
 
     public static double EaseOutCubic(double t)
@@ -78,7 +87,8 @@ public sealed class SidebarSlidePanel : Decorator
         var progress = Math.Clamp(RevealProgress, 0.0, 1.0);
         var visibleWidth = fullWidth * progress;
 
-        Child?.Arrange(new Rect(visibleWidth - fullWidth, 0.0, fullWidth, finalSize.Height));
+        var childX = SlideFromRight ? 0.0 : visibleWidth - fullWidth;
+        Child?.Arrange(new Rect(childX, 0.0, fullWidth, finalSize.Height));
         return new Size(visibleWidth, finalSize.Height);
     }
 }

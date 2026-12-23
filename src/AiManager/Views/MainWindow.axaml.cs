@@ -44,6 +44,14 @@ public sealed partial class MainWindow : Window
     private bool _sidebarAnimActive;
     private bool _sidebarFramePending;
     private TimeSpan? _lastSidebarFrameTimestamp;
+    private double _rightPanelVisualProgress;
+    private double _rightPanelAnimStartProgress;
+    private double _rightPanelAnimTargetProgress;
+    private double _rightPanelAnimDuration;
+    private double _rightPanelAnimElapsed;
+    private bool _rightPanelAnimActive;
+    private bool _rightPanelFramePending;
+    private TimeSpan? _lastRightPanelFrameTimestamp;
     private Action? _pendingColdSwitchAction;
     private bool _scrollQueued;
     private bool _forceScroll;
@@ -113,6 +121,7 @@ public sealed partial class MainWindow : Window
         StopSmoothScroll();
         StopKeyboardScroll();
         StopSidebarAnimation();
+        StopRightPanelAnimation();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
 
@@ -134,6 +143,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
         SyncSidebarInstant(_subscribedViewModel.IsSidebarOpen);
+        SyncRightPanelInstant(_subscribedViewModel.IsThreadDeckVisible);
         ApplyUiScale();
         _initialScrollDone = false;
         if (IsLoaded)
@@ -145,6 +155,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowOpened(object? sender, EventArgs e)
     {
         SyncSidebarInstant(ViewModel?.IsSidebarOpen ?? true);
+        SyncRightPanelInstant(ViewModel?.IsThreadDeckVisible ?? false);
         ApplyUiScale();
         ScheduleInitialScrollToBottom();
         StartCacheClockTimer();
@@ -293,6 +304,7 @@ public sealed partial class MainWindow : Window
         StopSmoothScroll();
         StopKeyboardScroll();
         StopSidebarAnimation();
+        StopRightPanelAnimation();
         ClearAllConversationSlots();
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
@@ -356,6 +368,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (e.PropertyName == nameof(MainViewModel.IsThreadDeckVisible))
+        {
+            AnimateRightPanelTo(ViewModel.IsThreadDeckVisible);
+            return;
+        }
+
         if (e.PropertyName == nameof(MainViewModel.ConfiguredUiScale))
         {
             ApplyUiScale();
@@ -410,7 +428,95 @@ public sealed partial class MainWindow : Window
         SidebarSlideHost.IsHitTestVisible = isOpenTarget && showHost;
         SidebarSlideHost.RevealProgress = clamped;
         SidebarContent.Opacity = SidebarSlidePanel.ComputeSlideOpacity(clamped);
-        WorkspaceStage.Margin = new Thickness(SidebarSlidePanel.ComputeWorkspaceLeftMargin(clamped), 8, 10, 10);
+        UpdateWorkspaceStageMargin();
+    }
+
+    private void UpdateWorkspaceStageMargin()
+    {
+        WorkspaceStage.Margin = new Thickness(
+            SidebarSlidePanel.ComputeWorkspaceLeftMargin(_sidebarVisualProgress),
+            8,
+            SidebarSlidePanel.ComputeWorkspaceLeftMargin(_rightPanelVisualProgress),
+            10);
+    }
+
+    private void ApplyRightPanelVisualState(double progress, bool isOpenTarget, bool isAnimating)
+    {
+        var clamped = Math.Clamp(progress, 0.0, 1.0);
+        _rightPanelVisualProgress = clamped;
+        var showHost = isAnimating || isOpenTarget || clamped > 0.001;
+        SubagentsSlideHost.IsVisible = showHost;
+        SubagentsSlideHost.IsHitTestVisible = isOpenTarget && showHost;
+        SubagentsSlideHost.RevealProgress = clamped;
+        SubagentsPanelContent.Opacity = SidebarSlidePanel.ComputeSlideOpacity(clamped);
+        UpdateWorkspaceStageMargin();
+    }
+
+    private void SyncRightPanelInstant(bool isOpen)
+    {
+        StopRightPanelAnimation();
+        ApplyRightPanelVisualState(isOpen ? 1.0 : 0.0, isOpen, isAnimating: false);
+    }
+
+    private void StopRightPanelAnimation()
+    {
+        _rightPanelAnimActive = false;
+        _lastRightPanelFrameTimestamp = null;
+    }
+
+    private void AnimateRightPanelTo(bool isOpen)
+    {
+        var target = isOpen ? 1.0 : 0.0;
+        if (Math.Abs(target - _rightPanelVisualProgress) <= 0.001)
+        {
+            SyncRightPanelInstant(isOpen);
+            return;
+        }
+
+        _rightPanelAnimStartProgress = _rightPanelVisualProgress;
+        _rightPanelAnimTargetProgress = target;
+        _rightPanelAnimDuration = Math.Max(0.05, SidebarSlideDurationSeconds * Math.Abs(target - _rightPanelVisualProgress));
+        _rightPanelAnimElapsed = 0.0;
+        _lastRightPanelFrameTimestamp = null;
+        _rightPanelAnimActive = true;
+        ApplyRightPanelVisualState(_rightPanelVisualProgress, isOpen, isAnimating: true);
+
+        if (!_rightPanelFramePending)
+        {
+            _rightPanelFramePending = true;
+            RequestAnimationFrame(OnRightPanelSlideFrame);
+        }
+    }
+
+    private void OnRightPanelSlideFrame(TimeSpan timestamp)
+    {
+        _rightPanelFramePending = false;
+        if (!_rightPanelAnimActive)
+        {
+            return;
+        }
+
+        var dt = _lastRightPanelFrameTimestamp is { } prev
+            ? Math.Clamp((timestamp - prev).TotalSeconds, 0.004, 0.05)
+            : 1.0 / 60.0;
+        _lastRightPanelFrameTimestamp = timestamp;
+        _rightPanelAnimElapsed += dt;
+
+        var t = _rightPanelAnimDuration > 0.0
+            ? Math.Clamp(_rightPanelAnimElapsed / _rightPanelAnimDuration, 0.0, 1.0)
+            : 1.0;
+        var eased = SidebarSlidePanel.EaseOutCubic(t);
+        var current = _rightPanelAnimStartProgress + ((_rightPanelAnimTargetProgress - _rightPanelAnimStartProgress) * eased);
+
+        if (t >= 1.0)
+        {
+            SyncRightPanelInstant(_rightPanelAnimTargetProgress > 0.5);
+            return;
+        }
+
+        ApplyRightPanelVisualState(current, _rightPanelAnimTargetProgress > 0.5, isAnimating: true);
+        _rightPanelFramePending = true;
+        RequestAnimationFrame(OnRightPanelSlideFrame);
     }
 
     private void SyncSidebarInstant(bool isOpen)

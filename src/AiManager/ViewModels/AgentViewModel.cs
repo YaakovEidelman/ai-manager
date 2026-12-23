@@ -113,6 +113,8 @@ public sealed partial class AgentViewModel : ObservableObject
     public ObservableCollection<SubagentViewModel> Subagents { get; } = [];
     public ObservableCollection<SubagentViewModel> VisibleSubagents { get; } = [];
     public ObservableCollection<SubagentViewModel> FlatVisibleSubagents { get; } = [];
+    public ObservableCollection<SubagentViewModel> ActiveFlatSubagents { get; } = [];
+    public ObservableCollection<SubagentViewModel> CompletedFlatSubagents { get; } = [];
     public ObservableCollection<AgentViewModel> Forks { get; } = [];
     public ObservableCollection<BackgroundTaskViewModel> BackgroundTasks { get; } = [];
     public ObservableCollection<BackgroundTaskViewModel> VisibleBackgroundTasks { get; } = [];
@@ -482,7 +484,10 @@ public sealed partial class AgentViewModel : ObservableObject
     public string PermissionModeLabel => FormatPermissionMode(PermissionMode);
     public bool HasSubagents => Subagents.Count > 0;
     public int ActiveSubagentsCount => Subagents.Count(s => !s.IsDone);
+    public bool HasActiveSubagents => ActiveFlatSubagents.Count > 0;
+    public string ActiveSubagentsCountText => ActiveFlatSubagents.Count.ToString();
     public int CompletedSubagentsCount => Subagents.Count(s => s.IsDone);
+    public string CompletedSubagentsCountText => CompletedFlatSubagents.Count.ToString();
     public bool HasCompletedSubagents => CompletedSubagentsCount > 0;
     public bool HasVisibleSubagents => VisibleSubagents.Count > 0;
     public bool HasExpandedSubagents => VisibleSubagents.Count > 0 && IsSubagentsExpanded;
@@ -1448,6 +1453,8 @@ public sealed partial class AgentViewModel : ObservableObject
         Subagents.Clear();
         VisibleSubagents.Clear();
         FlatVisibleSubagents.Clear();
+        ActiveFlatSubagents.Clear();
+        CompletedFlatSubagents.Clear();
         ShowCompletedTasks = false;
         ShowCompletedSubagents = false;
         IsSubagentsExpanded = false;
@@ -1871,6 +1878,8 @@ public sealed partial class AgentViewModel : ObservableObject
         Subagents.Clear();
         VisibleSubagents.Clear();
         FlatVisibleSubagents.Clear();
+        ActiveFlatSubagents.Clear();
+        CompletedFlatSubagents.Clear();
         NotifySubagentsSummaryChanged();
         if (clearAllBackgroundTasks)
         {
@@ -3759,6 +3768,11 @@ public sealed partial class AgentViewModel : ObservableObject
         var desiredFlat = new List<SubagentViewModel>();
         AppendFlatSubagents(VisibleSubagents, desiredFlat);
         SyncFilteredCollection(FlatVisibleSubagents, desiredFlat);
+        var allOrdered = new List<SubagentViewModel>();
+        var seenAll = new HashSet<SubagentViewModel>();
+        AppendAllFlatSubagents(Subagents.Where(s => s.ParentSubagent is null), allOrdered, seenAll);
+        SyncFilteredCollection(ActiveFlatSubagents, allOrdered.Where(s => !s.IsDone).ToList());
+        SyncFilteredCollection(CompletedFlatSubagents, allOrdered.Where(s => s.IsDone).ToList());
         if (VisibleSubagents.Count > 0 && _restoreExpandedWhenSubagentsAppear && !IsSubagentsExpanded)
         {
             _restoreExpandedWhenSubagentsAppear = false;
@@ -3851,7 +3865,10 @@ public sealed partial class AgentViewModel : ObservableObject
         RefreshVisibleSubagents();
         OnPropertyChanged(nameof(HasSubagents));
         OnPropertyChanged(nameof(ActiveSubagentsCount));
+        OnPropertyChanged(nameof(HasActiveSubagents));
+        OnPropertyChanged(nameof(ActiveSubagentsCountText));
         OnPropertyChanged(nameof(CompletedSubagentsCount));
+        OnPropertyChanged(nameof(CompletedSubagentsCountText));
         OnPropertyChanged(nameof(HasCompletedSubagents));
         OnPropertyChanged(nameof(HasVisibleSubagents));
         OnPropertyChanged(nameof(HasExpandedSubagents));
@@ -3877,6 +3894,26 @@ public sealed partial class AgentViewModel : ObservableObject
             if (node.VisibleChildSubagents.Count > 0)
             {
                 AppendFlatSubagents(node.VisibleChildSubagents, target);
+            }
+        }
+    }
+
+    private static void AppendAllFlatSubagents(
+        IEnumerable<SubagentViewModel> nodes,
+        List<SubagentViewModel> target,
+        HashSet<SubagentViewModel> seen)
+    {
+        foreach (var node in nodes)
+        {
+            if (!seen.Add(node))
+            {
+                continue;
+            }
+
+            target.Add(node);
+            if (node.ChildSubagents.Count > 0)
+            {
+                AppendAllFlatSubagents(node.ChildSubagents, target, seen);
             }
         }
     }

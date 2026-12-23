@@ -195,4 +195,47 @@ public sealed class ThreadRibbonAndDeckTests
             return Task.CompletedTask;
         });
     }
+
+    [Fact]
+    public async Task ActiveAndCompletedFlatSubagents_SeparateWorkingAndDoneAndUpdateLive()
+    {
+        await WithTestHostAsync((vm, _, root) =>
+        {
+            var agent = new AgentViewModel(new AgentRecord
+            {
+                Id = "a-split",
+                Name = "Split Host",
+                WorkingDirectory = root
+            }, _ => { }, _ => { }, a => a());
+            vm.UngroupedAgents.Add(agent);
+            vm.SelectAgent(agent);
+
+            agent.ApplyStreamEventForTesting(new SubagentStartedEvent("t1", "tool-1", "Worker Root", "Explore", "scanning", 1, false, DateTimeOffset.UtcNow));
+            agent.ApplyStreamEventForTesting(new SubagentStartedEvent("t2", "tool-2", "Worker Child", "general", "checking", 2, false, DateTimeOffset.UtcNow, "tool-1"));
+            agent.ApplyStreamEventForTesting(new SubagentStartedEvent("t3", "tool-3", "Finished One", "Explore", "done", 1, false, DateTimeOffset.UtcNow));
+            agent.ApplyStreamEventForTesting(new SubagentUpdatedEvent("t3", "tool-3", "completed", "All clear"));
+
+            Assert.Equal(["Worker Root", "Worker Child"], agent.ActiveFlatSubagents.Select(s => s.Name).ToArray());
+            Assert.Equal(["Finished One"], agent.CompletedFlatSubagents.Select(s => s.Name).ToArray());
+            Assert.True(agent.HasActiveSubagents);
+            Assert.Equal("2", agent.ActiveSubagentsCountText);
+            Assert.Equal("1", agent.CompletedSubagentsCountText);
+            Assert.Equal("subagents (3)", vm.SubagentsPanelButtonText);
+
+            agent.ApplyStreamEventForTesting(new SubagentUpdatedEvent("t2", "tool-2", "completed", "Child done"));
+
+            Assert.Equal(["Worker Root"], agent.ActiveFlatSubagents.Select(s => s.Name).ToArray());
+            Assert.Equal(["Worker Child", "Finished One"], agent.CompletedFlatSubagents.Select(s => s.Name).ToArray());
+            Assert.Equal("1", agent.ActiveSubagentsCountText);
+            Assert.Equal("2", agent.CompletedSubagentsCountText);
+
+            vm.DismissAllCompletedSubagentsForSelected();
+
+            Assert.Equal(["Worker Root"], agent.ActiveFlatSubagents.Select(s => s.Name).ToArray());
+            Assert.Empty(agent.CompletedFlatSubagents);
+            Assert.Equal("subagents (1)", vm.SubagentsPanelButtonText);
+
+            return Task.CompletedTask;
+        });
+    }
 }

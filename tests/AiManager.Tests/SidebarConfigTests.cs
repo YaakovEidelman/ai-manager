@@ -144,4 +144,31 @@ public sealed class SidebarConfigTests
         Assert.Equal(252.0, child.Bounds.Width, 3);
         Assert.Equal(600.0, child.Bounds.Height, 3);
     }
+
+    [Theory]
+    [InlineData(1.0, 264.0)]
+    [InlineData(0.5, 132.0)]
+    [InlineData(0.0, 0.0)]
+    public void SidebarSlidePanel_SlideFromRight_KeepsChildAnchoredAtZeroWithFixedWidth(
+        double progress,
+        double expectedVisibleWidth)
+    {
+        var child = new Border();
+        var panel = new SidebarSlidePanel
+        {
+            PanelWidth = 264.0,
+            RevealProgress = progress,
+            SlideFromRight = true,
+            Child = child
+        };
+
+        panel.Measure(new Size(1000.0, 600.0));
+        Assert.Equal(expectedVisibleWidth, panel.DesiredSize.Width, 3);
+
+        panel.Arrange(new Rect(0.0, 0.0, panel.DesiredSize.Width, 600.0));
+        Assert.Equal(0.0, child.Bounds.X, 3);
+        Assert.Equal(0.0, child.Bounds.Y, 3);
+        Assert.Equal(264.0, child.Bounds.Width, 3);
+        Assert.Equal(600.0, child.Bounds.Height, 3);
+    }
 }
