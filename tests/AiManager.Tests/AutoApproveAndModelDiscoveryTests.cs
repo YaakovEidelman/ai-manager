@@ -417,4 +417,136 @@ public sealed class AutoApproveAndModelDiscoveryTests
         Assert.Equal("claude-opus-5-6", models[0].ResolvedModel);
         Assert.Equal("Opus 5.6", models[1].DisplayName);
     }
+
+    [Fact]
+    public void ClaudeSettingsReader_ReadsEffortLevelAcrossLayers()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"aim-effort-settings-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var workDir = Path.Combine(root, "proj");
+        var projClaude = Path.Combine(workDir, ".claude");
+        Directory.CreateDirectory(claudeRoot);
+        Directory.CreateDirectory(projClaude);
+        try
+        {
+            File.WriteAllText(Path.Combine(claudeRoot, "settings.json"), """{"effortLevel":"medium"}""");
+            var userOnly = ClaudeSettingsReader.Read(workDir, claudeRoot);
+            Assert.Equal("medium", userOnly.EffortLevel);
+
+            File.WriteAllText(Path.Combine(projClaude, "settings.json"), """{"effortLevel":"high"}""");
+            var projOverride = ClaudeSettingsReader.Read(workDir, claudeRoot);
+            Assert.Equal("high", projOverride.EffortLevel);
+
+            File.WriteAllText(Path.Combine(projClaude, "settings.local.json"), """{"effortLevel":"low"}""");
+            var localOverride = ClaudeSettingsReader.Read(workDir, claudeRoot);
+            Assert.Equal("low", localOverride.EffortLevel);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ClaudeProtocol_ParsesModelEffortCapabilitiesAndSyntheticEffortReplies()
+    {
+        var initLine = """{"type":"control_response","response":{"subtype":"success","request_id":"init_1","response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6","description":"Latest","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},{"value":"haiku-old","resolvedModel":"claude-haiku-4-5","displayName":"Haiku 4.5","description":"Fast","supportsThinkingOff":true}]}}}""";
+        var modelsEv = Assert.Single(ClaudeProtocol.ParseStreamLine(initLine).OfType<AvailableModelsEvent>());
+        Assert.True(modelsEv.Models[0].SupportsEffort);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], modelsEv.Models[0].SupportedEffortLevels);
+        Assert.False(modelsEv.Models[1].SupportsEffort);
+        Assert.Null(modelsEv.Models[1].SupportedEffortLevels);
+
+        var setHigh = """{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Set effort level to high (this session only): Comprehensive implementation"}]}}""";
+        var highEv = Assert.Single(ClaudeProtocol.ParseStreamLine(setHigh).OfType<EffortLevelChangedEvent>());
+        Assert.Equal("high", highEv.EffortLevel);
+
+        var setAuto = """{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Effort level set to auto (this session only)"}]}}""";
+        var autoEv = Assert.Single(ClaudeProtocol.ParseStreamLine(setAuto).OfType<EffortLevelChangedEvent>());
+        Assert.Equal("auto", autoEv.EffortLevel);
+
+        var nonSynthetic = """{"type":"assistant","message":{"model":"claude-opus-5-6","content":[{"type":"text","text":"Set effort level to low"}]}}""";
+        Assert.Empty(ClaudeProtocol.ParseStreamLine(nonSynthetic).OfType<EffortLevelChangedEvent>());
+    }
+
+    [Fact]
+    public void AgentViewModel_ResolvesEffortPrecedenceAndFormatsLabel()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"aim-effort-prec-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        Directory.CreateDirectory(claudeRoot);
+        try
+        {
+            File.WriteAllText(Path.Combine(claudeRoot, "settings.json"), """{"effortLevel":"medium"}""");
+
+            var fromSettings = new AgentViewModel(
+                new AgentRecord { Id = "e1", Name = "s", WorkingDirectory = root },
+                _ => { },
+                _ => { },
+                a => a());
+            fromSettings.ApplyStartupInfo(null, null, null, claudeRoot, getProcessEnv: _ => null);
+            Assert.Equal("medium", fromSettings.EffortLevel);
+            Assert.Equal("thinking: medium", fromSettings.EffortLevelLabel);
+
+            var fromEnv = new AgentViewModel(
+                new AgentRecord { Id = "e2", Name = "e", WorkingDirectory = root },
+                _ => { },
+                _ => { },
+                a => a());
+            fromEnv.ApplyStartupInfo(new Dictionary<string, string> { ["CLAUDE_CODE_EFFORT_LEVEL"] = "low" }, null, null, claudeRoot, getProcessEnv: _ => null);
+            Assert.Equal("low", fromEnv.EffortLevel);
+            Assert.Equal("thinking: low", fromEnv.EffortLevelLabel);
+
+            var fromRecord = new AgentViewModel(
+                new AgentRecord { Id = "e3", Name = "r", EffortLevel = "high", WorkingDirectory = root },
+                _ => { },
+                _ => { },
+                a => a());
+            fromRecord.ApplyStartupInfo(new Dictionary<string, string> { ["CLAUDE_CODE_EFFORT_LEVEL"] = "low" }, null, null, claudeRoot, getProcessEnv: _ => null);
+            Assert.Equal("high", fromRecord.EffortLevel);
+            Assert.Equal("thinking: high", fromRecord.EffortLevelLabel);
+
+            File.Delete(Path.Combine(claudeRoot, "settings.json"));
+            var defaultAuto = new AgentViewModel(
+                new AgentRecord { Id = "e4", Name = "a", WorkingDirectory = root },
+                _ => { },
+                _ => { },
+                a => a());
+            defaultAuto.ApplyStartupInfo(null, null, null, claudeRoot, getProcessEnv: _ => null);
+            Assert.Equal("auto", defaultAuto.EffortLevel);
+            Assert.Equal("thinking: auto", defaultAuto.EffortLevelLabel);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AgentViewModel_SetEffortLevelUpdatesStateAndPersistsChanges()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "e-live", Name = "live-effort", SessionId = "sess-e", WorkingDirectory = Environment.CurrentDirectory },
+            _ => { },
+            _ => { },
+            a => a());
+
+        await agent.SetEffortLevelAsync("high");
+        Assert.Equal("high", agent.EffortLevel);
+        Assert.Equal("high", agent.Record.EffortLevel);
+        Assert.Equal("thinking: high", agent.EffortLevelLabel);
+
+        agent.ApplyStreamEventForTesting(new EffortLevelChangedEvent("low"));
+        Assert.Equal("low", agent.EffortLevel);
+        Assert.Equal("low", agent.Record.EffortLevel);
+        Assert.Equal("thinking: low", agent.EffortLevelLabel);
+
+        Assert.Contains("thinking: low", agent.ContextTooltip);
+    }
 }

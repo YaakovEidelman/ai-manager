@@ -5,4 +5,6 @@ public sealed record ModelOptionInfo(
     string ResolvedModel,
     string DisplayName,
     string Description,
-    bool IsOverflow = false);
+    bool IsOverflow = false,
+    bool SupportsEffort = true,
+    List<string>? SupportedEffortLevels = null);

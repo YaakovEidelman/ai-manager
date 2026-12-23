@@ -33,6 +33,7 @@ public sealed class HostStartSessionArgs
     public Dictionary<string, string>? ExtraEnvironment { get; set; }
     public bool EnableChrome { get; set; } = true;
     public string? Model { get; set; }
+    public string? EffortLevel { get; set; }
     public List<string>? RawCommandArgs { get; set; }
 }
 

@@ -1885,6 +1885,22 @@
                                    VerticalAlignment="Center" />
                       </StackPanel>
                     </Button>
+                    <Button x:Name="EffortSwitcherButton"
+                            Classes="flat-action"
+                            IsVisible="{Binding SupportsEffort}"
+                            ToolTip.Tip="thinking effort level"
+                            Click="EffortSwitcherButton_Click">
+                      <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="{Binding EffortLevelLabel}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="&#9662;"
+                                   FontSize="10"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
                     <Border Classes="tag-pill-bedrock"
                             IsVisible="{Binding IsBedrock}"
                             ToolTip.Tip="{Binding BedrockLabel}"

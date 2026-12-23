@@ -13,6 +13,7 @@ public sealed class AgentRecord
     public string? WorktreePath { get; set; }
     public string? PermissionMode { get; set; }
     public string? Model { get; set; }
+    public string? EffortLevel { get; set; }
     public string? GroupName { get; set; }
     public string? Notes { get; set; }
     public string? DraftInput { get; set; }

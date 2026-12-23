@@ -110,6 +110,16 @@ public sealed class HostedClaudeSession : IAsyncDisposable
                 psi.ArgumentList.Add(args.Model.Trim());
             }
 
+            if (!string.IsNullOrWhiteSpace(args.EffortLevel))
+            {
+                var normalizedEffort = args.EffortLevel.Trim().ToLowerInvariant();
+                if (normalizedEffort is not ("auto" or "default"))
+                {
+                    psi.ArgumentList.Add("--effort");
+                    psi.ArgumentList.Add(normalizedEffort);
+                }
+            }
+
             psi.ArgumentList.Add("--forward-subagent-text");
 
             if (args.DisableHooks)

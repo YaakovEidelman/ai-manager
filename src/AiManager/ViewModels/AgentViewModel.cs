@@ -22,6 +22,8 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Func<(bool Enabled, int DelaySeconds)>? _getAutoApproveSettings;
     private readonly Func<AgentViewModel, Task>? _onModelSwitchNeedsRestart;
     private string? _pendingExpectedResolvedModel;
+    private int _pendingSilentEffortTurns;
+    private string? _queuedSilentEffortLevel;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);
@@ -83,6 +85,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _sessionId = record.SessionId;
         _permissionMode = record.PermissionMode;
         _modelName = record.Model;
+        _effortLevel = NormalizeEffortLevel(record.EffortLevel);
         _notes = record.Notes ?? string.Empty;
         _draftInput = record.DraftInput ?? string.Empty;
         _isViewed = record.IsViewed;
@@ -234,6 +237,16 @@ public sealed partial class AgentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShortModelLabel))]
     [NotifyPropertyChangedFor(nameof(ContextTooltip))]
     private string? _modelName;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffortLevelLabel))]
+    [NotifyPropertyChangedFor(nameof(ContextTooltip))]
+    private string? _effortLevel;
+
+    [ObservableProperty]
+    private bool _supportsEffort = true;
+
+    public string EffortLevelLabel => FormatEffortLabel(EffortLevel);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ContextTooltip))]
@@ -702,6 +715,8 @@ public sealed partial class AgentViewModel : ObservableObject
                 lines.Add($"model: {ModelName}");
             }
 
+            lines.Add($"thinking: {NormalizeEffortLevel(EffortLevel) ?? "auto"}");
+
             if (TotalCostUsd > 0)
             {
                 lines.Add($"cost: ${TotalCostUsd:0.0000}");
@@ -832,6 +847,53 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
             }
         }
+
+        if (string.IsNullOrWhiteSpace(EffortLevel))
+        {
+            EffortLevel = NormalizeEffortLevel(Record.EffortLevel)
+                ?? NormalizeEffortLevel(BedrockHelper.GetEffectiveEnvValue("CLAUDE_CODE_EFFORT_LEVEL", Record.Environment, globalEnvironment, settings.Env, getProcessEnv))
+                ?? NormalizeEffortLevel(settings.EffortLevel)
+                ?? "auto";
+        }
+
+        if (availableModels is not null)
+        {
+            var matchedModel = availableModels.FirstOrDefault(m =>
+                (!string.IsNullOrWhiteSpace(ModelName) &&
+                 (string.Equals(m.ResolvedModel, ModelName.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(m.Value, ModelName.Trim(), StringComparison.OrdinalIgnoreCase))) ||
+                (!string.IsNullOrWhiteSpace(Record.Model) &&
+                 (string.Equals(m.ResolvedModel, Record.Model.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(m.Value, Record.Model.Trim(), StringComparison.OrdinalIgnoreCase))));
+            if (matchedModel is not null)
+            {
+                SupportsEffort = matchedModel.SupportsEffort;
+            }
+        }
+    }
+
+    public static string? NormalizeEffortLevel(string? level)
+    {
+        if (string.IsNullOrWhiteSpace(level))
+        {
+            return null;
+        }
+
+        return level.Trim().ToLowerInvariant() switch
+        {
+            "low" => "low",
+            "medium" => "medium",
+            "high" => "high",
+            "xhigh" => "xhigh",
+            "max" => "max",
+            "auto" => "auto",
+            _ => null
+        };
+    }
+
+    public static string FormatEffortLabel(string? level)
+    {
+        return $"thinking: {NormalizeEffortLevel(level) ?? "auto"}";
     }
 
     internal static bool IsModelAlias(string model)
@@ -1167,7 +1229,7 @@ public sealed partial class AgentViewModel : ObservableObject
             : defaultPermissionMode;
         var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv, enableChrome, Record.Model);
+        await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv, enableChrome, Record.Model, Record.EffortLevel);
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
@@ -1203,7 +1265,7 @@ public sealed partial class AgentViewModel : ObservableObject
             : defaultPermissionMode;
         var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv, enableChrome, Record.Model);
+        await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv, enableChrome, Record.Model, Record.EffortLevel);
         OnPropertyChanged(nameof(IsProcessRunning));
     }
 
@@ -1266,6 +1328,49 @@ public sealed partial class AgentViewModel : ObservableObject
         else
         {
             _pendingExpectedResolvedModel = null;
+        }
+    }
+
+    public async Task SetEffortLevelAsync(string effortLevel)
+    {
+        var normalized = NormalizeEffortLevel(effortLevel);
+        if (normalized is null)
+        {
+            return;
+        }
+
+        Record.EffortLevel = normalized;
+        EffortLevel = normalized;
+        SyncRecord();
+
+        if (_process is { IsRunning: true })
+        {
+            if (Status == AgentStatus.Working)
+            {
+                _queuedSilentEffortLevel = normalized;
+                return;
+            }
+
+            await SendSilentEffortSafeAsync(normalized);
+        }
+    }
+
+    private async Task SendSilentEffortSafeAsync(string normalized)
+    {
+        if (_process is not { IsRunning: true })
+        {
+            return;
+        }
+
+        _pendingSilentEffortTurns++;
+        try
+        {
+            await _process.SendSilentEffortAsync(normalized);
+        }
+        catch (Exception ex)
+        {
+            _pendingSilentEffortTurns = Math.Max(0, _pendingSilentEffortTurns - 1);
+            ErrorMessage = ex.Message;
         }
     }
 
@@ -3055,6 +3160,19 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
                 break;
 
+            case EffortLevelChangedEvent effortEv:
+                var normalizedEffort = NormalizeEffortLevel(effortEv.EffortLevel);
+                if (normalizedEffort is not null)
+                {
+                    EffortLevel = normalizedEffort;
+                    if (!_isReplayingHostBuffer)
+                    {
+                        Record.EffortLevel = normalizedEffort;
+                        SyncRecord();
+                    }
+                }
+                break;
+
             case AvailableModelsEvent modelsEv:
                 if (!_isReplayingHostBuffer && modelsEv.Models.Count > 0)
                 {
@@ -3293,6 +3411,12 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case TurnResultEvent resEv:
+                if (!_isReplayingHostBuffer && _pendingSilentEffortTurns > 0)
+                {
+                    _pendingSilentEffortTurns--;
+                    break;
+                }
+
                 CancelInterruptAckGrace();
                 _builder.Apply(Items, resEv);
                 foreach (var liveSub in Subagents)
@@ -3404,6 +3528,15 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     _sendNextQueuedOnTurnEnd = false;
                     _deferredAutoDequeue = false;
+                    if (!_isReplayingHostBuffer &&
+                        Status != AgentStatus.Working &&
+                        !string.IsNullOrWhiteSpace(_queuedSilentEffortLevel) &&
+                        _process is { IsRunning: true })
+                    {
+                        var queuedEffort = _queuedSilentEffortLevel;
+                        _queuedSilentEffortLevel = null;
+                        _ = SendSilentEffortSafeAsync(queuedEffort);
+                    }
                 }
                 break;
 
@@ -3564,6 +3697,19 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case AssistantTextEvent textEv:
+                if (textEv.ParentToolUseId is null &&
+                    _pendingSilentEffortTurns > 0 &&
+                    ClaudeProtocol.TryParseEffortLevelFromOutput(textEv.Text, out var silentEffort))
+                {
+                    var normSilent = NormalizeEffortLevel(silentEffort);
+                    if (normSilent is not null)
+                    {
+                        EffortLevel = normSilent;
+                    }
+
+                    break;
+                }
+
                 if (textEv.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
                     Status = AgentStatus.Working;

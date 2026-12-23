@@ -9,6 +9,7 @@ public sealed record SessionInitEvent(string SessionId, string? Model, string? C
 public sealed record PermissionModeChangedEvent(string Mode) : ClaudeEvent;
 public sealed record ModelChangedEvent(string Model) : ClaudeEvent;
 public sealed record ModelChangeFailedEvent(string RequestId, string Error) : ClaudeEvent;
+public sealed record EffortLevelChangedEvent(string EffortLevel) : ClaudeEvent;
 public sealed record AvailableModelsEvent(List<ModelOptionInfo> Models) : ClaudeEvent;
 public sealed record RemoteControlCapabilitiesEvent(bool Available, bool AutoEnable) : ClaudeEvent;
 public sealed record RemoteControlStateEvent(string RequestId, bool? IsConnected, string? State, string? SessionUrl, string? ErrorMessage = null) : ClaudeEvent;
@@ -440,7 +441,48 @@ public static class ClaudeProtocol
                 var displayName = GetString(item, "displayName") ?? value;
                 var description = GetString(item, "description") ?? string.Empty;
                 var isOverflow = GetBool(item, "overflow");
-                models.Add(new ModelOptionInfo(value, resolvedModel, displayName, description, isOverflow));
+                List<string>? supportedLevels = null;
+                if (item.TryGetProperty("supportedEffortLevels", out var levelsEl) &&
+                    levelsEl.ValueKind == JsonValueKind.Array)
+                {
+                    var parsedLevels = new List<string>();
+                    foreach (var levelEl in levelsEl.EnumerateArray())
+                    {
+                        if (levelEl.ValueKind == JsonValueKind.String)
+                        {
+                            var lvl = levelEl.GetString()?.Trim().ToLowerInvariant();
+                            if (!string.IsNullOrWhiteSpace(lvl))
+                            {
+                                parsedLevels.Add(lvl);
+                            }
+                        }
+                    }
+
+                    if (parsedLevels.Count > 0)
+                    {
+                        supportedLevels = parsedLevels;
+                    }
+                }
+
+                bool supportsEffort;
+                if (item.TryGetProperty("supportsEffort", out var seEl))
+                {
+                    supportsEffort = seEl.ValueKind == JsonValueKind.True;
+                }
+                else if (supportedLevels is { Count: > 0 })
+                {
+                    supportsEffort = true;
+                }
+                else if (item.TryGetProperty("supportsThinkingOff", out _))
+                {
+                    supportsEffort = false;
+                }
+                else
+                {
+                    supportsEffort = true;
+                }
+
+                models.Add(new ModelOptionInfo(value, resolvedModel, displayName, description, isOverflow, supportsEffort, supportedLevels));
             }
 
             if (models.Count > 0)
@@ -984,7 +1026,8 @@ public static class ClaudeProtocol
         var isSidechain = GetBool(root, "isSidechain") || GetBool(root, "is_sidechain");
         var timestamp = GetTimestamp(root);
         var model = GetString(msg, "model");
-        if (string.Equals(model?.Trim(), "<synthetic>", StringComparison.OrdinalIgnoreCase))
+        var isSynthetic = string.Equals(model?.Trim(), "<synthetic>", StringComparison.OrdinalIgnoreCase);
+        if (isSynthetic)
         {
             model = null;
         }
@@ -1069,6 +1112,11 @@ public static class ClaudeProtocol
                 var text = GetString(block, "text");
                 if (!string.IsNullOrWhiteSpace(text))
                 {
+                    if (isSynthetic && TryParseEffortLevelFromOutput(text, out var parsedEffort))
+                    {
+                        events.Add(new EffortLevelChangedEvent(parsedEffort));
+                    }
+
                     events.Add(new AssistantTextEvent($"{uuid}:text:{index}", text, parentToolUseId, timestamp, index));
                 }
             }
@@ -1664,6 +1712,61 @@ public static class ClaudeProtocol
         }
 
         return true;
+    }
+
+    public static bool TryParseEffortLevelFromOutput(string? text, out string effortLevel)
+    {
+        effortLevel = string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = rawLine.Trim();
+            string? candidate = null;
+            const string prefixA = "Set effort level to ";
+            const string prefixB = "Effort level set to ";
+            if (line.StartsWith(prefixA, StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = line[prefixA.Length..];
+            }
+            else if (line.StartsWith(prefixB, StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = line[prefixB.Length..];
+            }
+
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var end = 0;
+            while (end < candidate.Length && char.IsLetter(candidate[end]))
+            {
+                end++;
+            }
+
+            if (end == 0)
+            {
+                continue;
+            }
+
+            if (end < candidate.Length && candidate[end] is not (' ' or '(' or ':' or '.'))
+            {
+                continue;
+            }
+
+            var token = candidate[..end].ToLowerInvariant();
+            if (token is "low" or "medium" or "high" or "xhigh" or "max" or "auto")
+            {
+                effortLevel = token;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsIgnoredUserText(string? text)

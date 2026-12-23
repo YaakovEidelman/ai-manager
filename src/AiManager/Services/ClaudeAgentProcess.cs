@@ -53,7 +53,8 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         string? permissionMode = null,
         IReadOnlyDictionary<string, string>? extraEnvironment = null,
         bool enableChrome = true,
-        string? model = null)
+        string? model = null,
+        string? effortLevel = null)
     {
         if (IsRunning)
         {
@@ -77,7 +78,8 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
                     ? new Dictionary<string, string>(extraEnvironment, StringComparer.Ordinal)
                     : null,
                 EnableChrome = enableChrome,
-                Model = model
+                Model = model,
+                EffortLevel = effortLevel
             };
             var payload = await _hostClient.StartSessionAsync(args).ConfigureAwait(false);
             _isHostedRunning = payload.IsRunning;
@@ -123,6 +125,16 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         {
             psi.ArgumentList.Add("--model");
             psi.ArgumentList.Add(model.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(effortLevel))
+        {
+            var normalizedEffort = effortLevel.Trim().ToLowerInvariant();
+            if (normalizedEffort is not ("auto" or "default"))
+            {
+                psi.ArgumentList.Add("--effort");
+                psi.ArgumentList.Add(normalizedEffort);
+            }
         }
 
         psi.ArgumentList.Add("--forward-subagent-text");
@@ -256,6 +268,12 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
     {
         var reqId = $"mdl_{Guid.NewGuid():N}";
         return SendLineAsync(ClaudeProtocol.BuildSetModelRequest(reqId, model.Trim()));
+    }
+
+    public Task SendSilentEffortAsync(string effortLevel)
+    {
+        var payload = ClaudeProtocol.BuildUserMessage($"/effort {effortLevel.Trim().ToLowerInvariant()}");
+        return SendLineAsync(payload);
     }
 
     public Task SendRemoteControlAsync(bool enabled)

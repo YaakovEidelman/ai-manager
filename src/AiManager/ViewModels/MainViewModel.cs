@@ -899,6 +899,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action<bool>? ScrollToBottomRequested;
     public event Action<ConversationItem, bool>? ScrollToConversationItemRequested;
     public event Action? OpenModelSwitcherRequested;
+    public event Action? OpenEffortSwitcherRequested;
     public event Action? FocusGroupModalRequested;
     public event Action? FocusNotesRequested;
     public event Action? FocusTerminalRequested;
@@ -2600,7 +2601,44 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        target.SupportsEffort = option.SupportsEffort;
         await target.SetModelAsync(option.Value, option.ResolvedModel);
+    }
+
+    public async Task SetSelectedEffortLevelAsync(string effortLevel)
+    {
+        var target = SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return;
+        }
+
+        await target.SetEffortLevelAsync(effortLevel);
+    }
+
+    public IReadOnlyList<string> GetSupportedEffortLevelsFor(AgentViewModel? agent)
+    {
+        if (agent is not null)
+        {
+            var candidates = new[] { agent.ModelName, agent.Record.Model };
+            foreach (var candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate))
+                {
+                    continue;
+                }
+
+                var match = _availableModels.FirstOrDefault(m =>
+                    string.Equals(m.ResolvedModel, candidate.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(m.Value, candidate.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (match?.SupportedEffortLevels is { Count: > 0 })
+                {
+                    return match.SupportedEffortLevels;
+                }
+            }
+        }
+
+        return ["low", "medium", "high", "xhigh", "max"];
     }
 
     public async Task SetSelectedRemoteControlAsync(bool enabled, bool announceUrl = false)
@@ -2852,6 +2890,7 @@ public sealed partial class MainViewModel : ObservableObject
             ParentAgentId = source.Id,
             PermissionMode = source.Record.PermissionMode,
             Model = source.Record.Model,
+            EffortLevel = source.Record.EffortLevel,
             Environment = source.Record.Environment is { Count: > 0 }
                 ? new Dictionary<string, string>(source.Record.Environment, StringComparer.Ordinal)
                 : null,
@@ -6006,16 +6045,20 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private static List<ModelOptionInfo> CreateDefaultModels() =>
-    [
-        new("default", "claude-opus-5-5", "Default (recommended)", "Opus 5.5 · For complex work and everyday tasks"),
-        new("opus", "claude-opus-5-6", "Opus 5.6", "For complex work and everyday tasks"),
-        new("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks"),
-        new("fable", "claude-fable-5-2", "Fable 5.2", "For your toughest challenges"),
-        new("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", "Most efficient for simpler tasks"),
-        new("claude-sonnet-5-5", "claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks"),
-        new("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers")
-    ];
+    private static List<ModelOptionInfo> CreateDefaultModels()
+    {
+        List<string> levels = ["low", "medium", "high", "xhigh", "max"];
+        return
+        [
+            new("default", "claude-opus-5-5", "Default (recommended)", "Opus 5.5 · For complex work and everyday tasks", SupportedEffortLevels: levels),
+            new("opus", "claude-opus-5-6", "Opus 5.6", "For complex work and everyday tasks", SupportedEffortLevels: levels),
+            new("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks", SupportedEffortLevels: levels),
+            new("fable", "claude-fable-5-2", "Fable 5.2", "For your toughest challenges", SupportedEffortLevels: levels),
+            new("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", "Most efficient for simpler tasks", SupportedEffortLevels: levels),
+            new("claude-sonnet-5-5", "claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks", SupportedEffortLevels: levels),
+            new("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers", SupportedEffortLevels: levels)
+        ];
+    }
 
     private void RebuildPaletteItems()
     {
@@ -6042,6 +6085,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Settings & Environment Variables", Keybinds.GetDisplayShortcut(AppAction.OpenSettings), "settings env environment auto mode permission", OpenSettings),
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
             new("Switch Model", Keybinds.GetDisplayShortcut(AppAction.SwitchModel), "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
+            new("Switch Thinking Effort Level", string.Empty, "thinking effort low medium high xhigh max auto reasoning", () => OpenEffortSwitcherRequested?.Invoke()),
             new("Refresh Models from Claude CLI", string.Empty, "model refresh reload discover latest opus", () => _ = RefreshAvailableModelsAsync()),
             new("Toggle Remote Control", Keybinds.GetDisplayShortcut(AppAction.ToggleRemoteControl), "remote control mobile browser phone bridge", () => _ = ToggleSelectedRemoteControlAsync(announceUrl: true)),
             new("Toggle Session Notes", Keybinds.GetDisplayShortcut(AppAction.ToggleNotes), "notes memo scratchpad write", () =>

@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
             _subscribedViewModel.ScrollToConversationItemRequested -= OnScrollToConversationItemRequested;
             _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
+            _subscribedViewModel.OpenEffortSwitcherRequested -= OnOpenEffortSwitcherRequested;
             _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
             _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
             _subscribedViewModel.FocusTerminalRequested -= OnFocusTerminalRequested;
@@ -137,6 +138,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
         _subscribedViewModel.ScrollToConversationItemRequested += OnScrollToConversationItemRequested;
         _subscribedViewModel.OpenModelSwitcherRequested += OnOpenModelSwitcherRequested;
+        _subscribedViewModel.OpenEffortSwitcherRequested += OnOpenEffortSwitcherRequested;
         _subscribedViewModel.FocusGroupModalRequested += OnFocusGroupModalRequested;
         _subscribedViewModel.FocusNotesRequested += OnFocusNotesRequested;
         _subscribedViewModel.FocusTerminalRequested += OnFocusTerminalRequested;
@@ -210,6 +212,11 @@ public sealed partial class MainWindow : Window
     private void OnOpenModelSwitcherRequested()
     {
         Dispatcher.UIThread.Post(ShowModelSwitcherFlyout, DispatcherPriority.Background);
+    }
+
+    private void OnOpenEffortSwitcherRequested()
+    {
+        Dispatcher.UIThread.Post(ShowEffortSwitcherFlyout, DispatcherPriority.Background);
     }
 
     private void OnFocusGroupModalRequested()
@@ -2814,6 +2821,81 @@ public sealed partial class MainWindow : Window
     {
         ShowModelSwitcherFlyout();
     }
+
+    private void EffortSwitcherButton_Click(object? sender, RoutedEventArgs e)
+    {
+        ShowEffortSwitcherFlyout();
+    }
+
+    private void ShowEffortSwitcherFlyout()
+    {
+        var vm = ViewModel;
+        var target = vm?.SelectedSubagent?.Parent ?? vm?.SelectedAgent;
+        if (vm is null || target is null)
+        {
+            return;
+        }
+
+        var flyout = new MenuFlyout
+        {
+            Placement = PlacementMode.TopEdgeAlignedLeft
+        };
+
+        var activeLevel = AgentViewModel.NormalizeEffortLevel(target.EffortLevel) ?? "auto";
+        var supported = vm.GetSupportedEffortLevelsFor(target);
+        var options = new List<string> { "auto" };
+        foreach (var level in supported)
+        {
+            var normalized = AgentViewModel.NormalizeEffortLevel(level);
+            if (normalized is not null && !options.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+            {
+                options.Add(normalized);
+            }
+        }
+
+        foreach (var level in options)
+        {
+            var isActive = string.Equals(activeLevel, level, StringComparison.OrdinalIgnoreCase);
+            var display = FormatEffortDisplayName(level);
+            var item = new MenuItem
+            {
+                Header = isActive ? $"\u2713 {display}" : $"  {display}"
+            };
+            if (Math.Abs(_activeLayoutScale - 1.0) >= 0.005)
+            {
+                item.FontSize = 12.0 * _activeLayoutScale;
+            }
+
+            ToolTip.SetTip(item, GetEffortDescription(level));
+            var chosen = level;
+            item.Click += (_, _) => _ = vm.SetSelectedEffortLevelAsync(chosen);
+            flyout.Items.Add(item);
+        }
+
+        flyout.ShowAt(EffortSwitcherButton);
+    }
+
+    private static string FormatEffortDisplayName(string level) => level.ToLowerInvariant() switch
+    {
+        "auto" => "Auto",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra High",
+        "max" => "Max",
+        _ => level
+    };
+
+    private static string GetEffortDescription(string level) => level.ToLowerInvariant() switch
+    {
+        "auto" => "Let Claude decide thinking effort for the session",
+        "low" => "Quick, straightforward responses with minimal overhead",
+        "medium" => "Balanced thinking depth and speed",
+        "high" => "Thorough reasoning and implementation",
+        "xhigh" => "Deeper reasoning than high, just below max",
+        "max" => "Maximum reasoning depth; uses more tokens and time",
+        _ => string.Empty
+    };
 
     private void ShowModelSwitcherFlyout()
     {

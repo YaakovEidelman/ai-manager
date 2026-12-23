@@ -6,7 +6,8 @@ public sealed record ClaudeUserSettings(
     string? DefaultModel,
     string? DefaultPermissionMode,
     IReadOnlyDictionary<string, string> Env,
-    bool RemoteControlAtStartup = false);
+    bool RemoteControlAtStartup = false,
+    string? EffortLevel = null);
 
 public static class ClaudeSettingsReader
 {
@@ -14,6 +15,7 @@ public static class ClaudeSettingsReader
     {
         string? defaultModel = null;
         string? defaultMode = null;
+        string? effortLevel = null;
         var remoteControlAtStartup = false;
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -21,22 +23,23 @@ public static class ClaudeSettingsReader
             ? PlatformPaths.GetClaudeRootDirectory()
             : claudeRootOverride;
 
-        ReadLayer(Path.Combine(claudeRoot, "settings.json"), ref defaultModel, ref defaultMode, ref remoteControlAtStartup, env);
+        ReadLayer(Path.Combine(claudeRoot, "settings.json"), ref defaultModel, ref defaultMode, ref effortLevel, ref remoteControlAtStartup, env);
 
         if (!string.IsNullOrWhiteSpace(workingDirectory))
         {
             var projectClaudeDir = Path.Combine(workingDirectory, ".claude");
-            ReadLayer(Path.Combine(projectClaudeDir, "settings.json"), ref defaultModel, ref defaultMode, ref remoteControlAtStartup, env);
-            ReadLayer(Path.Combine(projectClaudeDir, "settings.local.json"), ref defaultModel, ref defaultMode, ref remoteControlAtStartup, env);
+            ReadLayer(Path.Combine(projectClaudeDir, "settings.json"), ref defaultModel, ref defaultMode, ref effortLevel, ref remoteControlAtStartup, env);
+            ReadLayer(Path.Combine(projectClaudeDir, "settings.local.json"), ref defaultModel, ref defaultMode, ref effortLevel, ref remoteControlAtStartup, env);
         }
 
-        return new ClaudeUserSettings(defaultModel, defaultMode, env, remoteControlAtStartup);
+        return new ClaudeUserSettings(defaultModel, defaultMode, env, remoteControlAtStartup, effortLevel);
     }
 
     private static void ReadLayer(
         string path,
         ref string? defaultModel,
         ref string? defaultMode,
+        ref string? effortLevel,
         ref bool remoteControlAtStartup,
         Dictionary<string, string> env)
     {
@@ -62,6 +65,16 @@ public static class ClaudeSettingsReader
                 if (!string.IsNullOrWhiteSpace(model))
                 {
                     defaultModel = model.Trim();
+                }
+            }
+
+            if (root.TryGetProperty("effortLevel", out var effortEl) &&
+                effortEl.ValueKind == JsonValueKind.String)
+            {
+                var effort = effortEl.GetString();
+                if (!string.IsNullOrWhiteSpace(effort))
+                {
+                    effortLevel = effort.Trim();
                 }
             }
 
