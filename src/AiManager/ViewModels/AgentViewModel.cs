@@ -20,6 +20,8 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Action<List<ModelOptionInfo>>? _onAvailableModels;
     private readonly Func<AgentHostClient?>? _getHostClient;
     private readonly Func<(bool Enabled, int DelaySeconds)>? _getAutoApproveSettings;
+    private readonly Func<AgentViewModel, Task>? _onModelSwitchNeedsRestart;
+    private string? _pendingExpectedResolvedModel;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);
@@ -65,7 +67,8 @@ public sealed partial class AgentViewModel : ObservableObject
         Action<Action>? dispatch = null,
         Action<List<ModelOptionInfo>>? onAvailableModels = null,
         Func<AgentHostClient?>? getHostClient = null,
-        Func<(bool Enabled, int DelaySeconds)>? getAutoApproveSettings = null)
+        Func<(bool Enabled, int DelaySeconds)>? getAutoApproveSettings = null,
+        Func<AgentViewModel, Task>? onModelSwitchNeedsRestart = null)
     {
         Record = record;
         _onChanged = onChanged;
@@ -73,6 +76,7 @@ public sealed partial class AgentViewModel : ObservableObject
         _onAvailableModels = onAvailableModels;
         _getHostClient = getHostClient;
         _getAutoApproveSettings = getAutoApproveSettings;
+        _onModelSwitchNeedsRestart = onModelSwitchNeedsRestart;
         _dispatch = dispatch ?? (action => Dispatcher.UIThread.Post(action));
         _name = record.Name;
         _description = record.Description;
@@ -830,7 +834,7 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
-    private static bool IsModelAlias(string model)
+    internal static bool IsModelAlias(string model)
     {
         var m = model.Trim().ToLowerInvariant();
         return m is "default" or "opus" or "sonnet" or "haiku" or "fable";
@@ -1247,6 +1251,9 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (_process is { IsRunning: true })
         {
+            _pendingExpectedResolvedModel = !isDefault && !string.IsNullOrWhiteSpace(resolvedModel)
+                ? resolvedModel.Trim()
+                : null;
             try
             {
                 await _process.SendSetModelAsync(cleanValue);
@@ -1255,6 +1262,10 @@ public sealed partial class AgentViewModel : ObservableObject
             {
                 ErrorMessage = ex.Message;
             }
+        }
+        else
+        {
+            _pendingExpectedResolvedModel = null;
         }
     }
 
@@ -3013,6 +3024,35 @@ public sealed partial class AgentViewModel : ObservableObject
                 ModelName = modelEv.Model;
                 _hasExactContextWindow = false;
                 ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(modelEv.Model);
+                if (!_isReplayingHostBuffer && !string.IsNullOrWhiteSpace(_pendingExpectedResolvedModel))
+                {
+                    var expected = _pendingExpectedResolvedModel;
+                    _pendingExpectedResolvedModel = null;
+                    if (!string.Equals(modelEv.Model?.Trim(), expected, StringComparison.OrdinalIgnoreCase) &&
+                        Status != AgentStatus.Working &&
+                        !string.IsNullOrWhiteSpace(SessionId) &&
+                        _onModelSwitchNeedsRestart is not null)
+                    {
+                        _ = _onModelSwitchNeedsRestart(this);
+                    }
+                }
+                break;
+
+            case ModelChangeFailedEvent failedEv:
+                if (!_isReplayingHostBuffer && !string.IsNullOrWhiteSpace(_pendingExpectedResolvedModel))
+                {
+                    _pendingExpectedResolvedModel = null;
+                    if (Status != AgentStatus.Working &&
+                        !string.IsNullOrWhiteSpace(SessionId) &&
+                        _onModelSwitchNeedsRestart is not null)
+                    {
+                        _ = _onModelSwitchNeedsRestart(this);
+                    }
+                    else
+                    {
+                        ErrorMessage = failedEv.Error;
+                    }
+                }
                 break;
 
             case AvailableModelsEvent modelsEv:

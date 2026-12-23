@@ -79,6 +79,7 @@ public sealed partial class MainWindow : Window
     private long _lastSwitchTickMs;
     private int _agentSwitchVersion;
     private int _subagentSwitchVersion;
+    private MenuFlyout? _activeModelFlyout;
 
     public MainWindow()
     {
@@ -2823,9 +2824,19 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var isStale = vm.SyncModelsCacheFromDiskAndCheckIfStale();
+
         var flyout = new MenuFlyout
         {
             Placement = PlacementMode.TopEdgeAlignedLeft
+        };
+        _activeModelFlyout = flyout;
+        flyout.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeModelFlyout, flyout))
+            {
+                _activeModelFlyout = null;
+            }
         };
 
         var primary = vm.AvailableModels.Where(m => !m.IsOverflow).ToList();
@@ -2876,10 +2887,43 @@ public sealed partial class MainWindow : Window
             refreshItem.FontSize = 12.0 * _activeLayoutScale;
         }
 
-        refreshItem.Click += (_, _) => _ = vm.RefreshAvailableModelsAsync();
+        refreshItem.Click += (_, _) => _ = RefreshModelsAndReopenFlyoutAsync(reopenIfClosed: true);
         flyout.Items.Add(refreshItem);
 
         flyout.ShowAt(ModelSwitcherButton);
+
+        if (isStale && !vm.IsRefreshingModels)
+        {
+            _ = RefreshModelsAndReopenFlyoutAsync(reopenIfClosed: false);
+        }
+    }
+
+    private async Task RefreshModelsAndReopenFlyoutAsync(bool reopenIfClosed)
+    {
+        var vm = ViewModel;
+        if (vm is null)
+        {
+            return;
+        }
+
+        await vm.RefreshAvailableModelsAsync();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ViewModel != vm || !ModelSwitcherButton.IsEffectivelyVisible || vm.HasAnyOverlayModalOpen)
+            {
+                return;
+            }
+
+            if (_activeModelFlyout is not null)
+            {
+                _activeModelFlyout.Hide();
+                ShowModelSwitcherFlyout();
+            }
+            else if (reopenIfClosed)
+            {
+                ShowModelSwitcherFlyout();
+            }
+        }, DispatcherPriority.Background);
     }
 
     private static MenuItem CreateModelMenuItem(MainViewModel vm, AgentViewModel agent, ModelOptionInfo option)
@@ -2914,19 +2958,24 @@ public sealed partial class MainWindow : Window
     private static bool IsActiveModel(AgentViewModel agent, ModelOptionInfo option)
     {
         var configured = agent.Record.Model;
-        if (string.IsNullOrWhiteSpace(configured))
+        if (string.Equals(option.Value, "default", StringComparison.OrdinalIgnoreCase))
         {
-            if (string.Equals(option.Value, "default", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            return !string.IsNullOrWhiteSpace(agent.ModelName) &&
-                   string.Equals(agent.ModelName, option.ResolvedModel, StringComparison.OrdinalIgnoreCase);
+            return string.IsNullOrWhiteSpace(configured) ||
+                   string.Equals(configured, "default", StringComparison.OrdinalIgnoreCase);
         }
 
-        return string.Equals(configured, option.Value, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(configured, option.ResolvedModel, StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(agent.ModelName) && !AgentViewModel.IsModelAlias(agent.ModelName))
+        {
+            return string.Equals(agent.ModelName, option.ResolvedModel, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return string.Equals(configured, option.Value, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(configured, option.ResolvedModel, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
     }
 
     private void AgentMenuEdit_Click(object? sender, RoutedEventArgs e)

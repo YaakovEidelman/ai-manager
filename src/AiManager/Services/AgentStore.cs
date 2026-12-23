@@ -70,6 +70,20 @@ public sealed class AgentStore
         SaveJsonAtomic(_modelsCacheFilePath, models);
     }
 
+    public DateTime? GetModelsCacheLastWriteUtc()
+    {
+        try
+        {
+            return File.Exists(_modelsCacheFilePath)
+                ? File.GetLastWriteTimeUtc(_modelsCacheFilePath)
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static T? LoadJson<T>(string path)
     {
         if (!File.Exists(path))

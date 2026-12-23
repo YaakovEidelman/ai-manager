@@ -197,8 +197,197 @@ public sealed class AutoApproveAndModelDiscoveryTests
     public void Opus56_DefaultsContextWindowAndShortLabelWork()
     {
         Assert.Equal(1_000_000, ClaudeProtocol.InferContextWindowFromModel("claude-opus-5-6"));
+        Assert.Equal(1_000_000, ClaudeProtocol.InferContextWindowFromModel("claude-sonnet-5-6"));
         Assert.Equal(1_000_000, ClaudeProtocol.InferContextWindowFromModel("claude-opus-6-0"));
         Assert.Equal("opus 5.6", AgentViewModel.FormatShortModel("claude-opus-5-6"));
+        Assert.Equal("sonnet 5.6", AgentViewModel.FormatShortModel("claude-sonnet-5-6"));
+
+        var root = Path.Combine(Path.GetTempPath(), $"aim-defaults-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        Directory.CreateDirectory(claudeRoot);
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                Path.Combine(root, "models.json"));
+            var catalog = new ClaudeSessionCatalog(
+                claudeRoot,
+                Path.Combine(root, "archive"),
+                Path.Combine(root, "meta.json"),
+                Path.Combine(root, "cache.json"));
+
+            var vm = new MainViewModel(store, catalog);
+            Assert.Contains(vm.AvailableModels, m => m.DisplayName == "Opus 5.6" && m.ResolvedModel == "claude-opus-5-6");
+            Assert.Contains(vm.AvailableModels, m => m.DisplayName == "Sonnet 5.6" && m.ResolvedModel == "claude-sonnet-5-6");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void MergeAvailableModels_OlderSessionCannotOverwriteAuthoritativeDiscovery()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"aim-merge-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        Directory.CreateDirectory(claudeRoot);
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                Path.Combine(root, "models.json"));
+            var catalog = new ClaudeSessionCatalog(
+                claudeRoot,
+                Path.Combine(root, "archive"),
+                Path.Combine(root, "meta.json"),
+                Path.Combine(root, "cache.json"));
+
+            var vm = new MainViewModel(store, catalog);
+            var fresh = new List<ModelOptionInfo>
+            {
+                new("opus", "claude-opus-5-6", "Opus 5.6", "Latest Opus"),
+                new("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", "Latest Sonnet"),
+                new("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "Previous Opus")
+            };
+            var older = new List<ModelOptionInfo>
+            {
+                new("opus", "claude-opus-5-5", "Opus 5.5", "Older Opus")
+            };
+
+            vm.MergeAvailableModels(fresh, fromAuthoritativeDiscovery: true, claudeWriteUtc: DateTime.UtcNow);
+            vm.MergeAvailableModels(older, fromAuthoritativeDiscovery: false);
+
+            Assert.Contains(vm.AvailableModels, m => m.ResolvedModel == "claude-opus-5-6");
+            Assert.Contains(vm.AvailableModels, m => m.ResolvedModel == "claude-sonnet-5-6");
+            Assert.Equal(3, vm.AvailableModels.Count);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void SyncModelsCacheFromDiskAndCheckIfStale_ReloadsCacheAndDetectsCliUpdate()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"aim-stale-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var fakeClaude = Path.Combine(root, "claude.exe");
+        var modelsPath = Path.Combine(root, "models.json");
+        Directory.CreateDirectory(claudeRoot);
+        File.WriteAllText(fakeClaude, "v1");
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                modelsPath);
+            var catalog = new ClaudeSessionCatalog(
+                claudeRoot,
+                Path.Combine(root, "archive"),
+                Path.Combine(root, "meta.json"),
+                Path.Combine(root, "cache.json"));
+
+            var vm = new MainViewModel(store, catalog);
+            var t1 = DateTime.UtcNow.AddMinutes(-5);
+            File.SetLastWriteTimeUtc(fakeClaude, t1);
+
+            Assert.True(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+
+            var diskModels = new List<ModelOptionInfo>
+            {
+                new("opus", "claude-opus-5-6", "Opus 5.6", "Latest Opus"),
+                new("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", "Latest Sonnet")
+            };
+            store.SaveCachedModels(diskModels);
+            File.SetLastWriteTimeUtc(modelsPath, DateTime.UtcNow.AddSeconds(2));
+
+            Assert.True(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+            Assert.Equal(2, vm.AvailableModels.Count);
+            Assert.Contains(vm.AvailableModels, m => m.ResolvedModel == "claude-sonnet-5-6");
+
+            vm.MergeAvailableModels(diskModels, fromAuthoritativeDiscovery: true, claudeWriteUtc: t1);
+            Assert.False(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+
+            File.SetLastWriteTimeUtc(fakeClaude, t1.AddMinutes(2));
+            Assert.True(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ClaudeProtocol_ParsesModelChangeErrorIntoModelChangeFailedEvent()
+    {
+        var line = """{"type":"control_response","response":{"subtype":"error","request_id":"mdl_123","error":"Unknown model"}}""";
+        var events = ClaudeProtocol.ParseStreamLine(line);
+        var failed = Assert.Single(events.OfType<ModelChangeFailedEvent>());
+        Assert.Equal("mdl_123", failed.RequestId);
+        Assert.Equal("Unknown model", failed.Error);
+    }
+
+    [Fact]
+    public async Task AgentViewModel_RestartsOnModelMismatchOrFailureOnlyWhenIdle()
+    {
+        var restartCount = 0;
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a-mdl", Name = "model-test", SessionId = "sess-1", WorkingDirectory = Environment.CurrentDirectory },
+            _ => { },
+            _ => { },
+            a => a(),
+            onModelSwitchNeedsRestart: _ =>
+            {
+                restartCount++;
+                return Task.CompletedTask;
+            });
+
+        await agent.SetModelAsync("opus", "claude-opus-5-6");
+        agent.ApplyStreamEventForTesting(new ModelChangedEvent("claude-opus-5-5"));
+        Assert.Equal(0, restartCount);
+
+        await using var hostClient = new AgentHostClient();
+        agent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-mdl",
+            IsRunning = true,
+            BufferedLines = [],
+            BufferedStdinEvents = []
+        });
+
+        agent.Status = AgentStatus.Working;
+        await agent.SetModelAsync("opus", "claude-opus-5-6");
+        agent.ApplyStreamEventForTesting(new ModelChangedEvent("claude-opus-5-5"));
+        Assert.Equal(0, restartCount);
+
+        agent.Status = AgentStatus.Done;
+        await agent.SetModelAsync("opus", "claude-opus-5-6");
+        agent.ApplyStreamEventForTesting(new ModelChangedEvent("claude-opus-5-6"));
+        Assert.Equal(0, restartCount);
+
+        await agent.SetModelAsync("opus", "claude-opus-5-6");
+        agent.ApplyStreamEventForTesting(new ModelChangedEvent("claude-opus-5-5"));
+        Assert.Equal(1, restartCount);
+
+        await agent.SetModelAsync("sonnet", "claude-sonnet-5-6");
+        agent.ApplyStreamEventForTesting(new ModelChangeFailedEvent("mdl_9", "Unsupported model"));
+        Assert.Equal(2, restartCount);
     }
 
     [Fact]

@@ -8,6 +8,7 @@ public abstract record ClaudeEvent;
 public sealed record SessionInitEvent(string SessionId, string? Model, string? Cwd, string? PermissionMode = null) : ClaudeEvent;
 public sealed record PermissionModeChangedEvent(string Mode) : ClaudeEvent;
 public sealed record ModelChangedEvent(string Model) : ClaudeEvent;
+public sealed record ModelChangeFailedEvent(string RequestId, string Error) : ClaudeEvent;
 public sealed record AvailableModelsEvent(List<ModelOptionInfo> Models) : ClaudeEvent;
 public sealed record RemoteControlCapabilitiesEvent(bool Available, bool AutoEnable) : ClaudeEvent;
 public sealed record RemoteControlStateEvent(string RequestId, bool? IsConnected, string? State, string? SessionUrl, string? ErrorMessage = null) : ClaudeEvent;
@@ -368,6 +369,10 @@ public static class ClaudeProtocol
             else if (requestId.StartsWith("int_", StringComparison.Ordinal))
             {
                 events.Add(new InterruptAcknowledgedEvent(requestId, true, GetString(respEnvelope, "error")));
+            }
+            else if (requestId.StartsWith("mdl_", StringComparison.Ordinal))
+            {
+                events.Add(new ModelChangeFailedEvent(requestId, GetString(respEnvelope, "error") ?? "Model change failed"));
             }
 
             return;

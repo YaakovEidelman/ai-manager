@@ -24,6 +24,9 @@ public sealed partial class MainViewModel : ObservableObject
     private List<SlashCommandInfo> _projectSkills = [];
     private List<SlashCommandInfo> _allSlashCommands = [];
     private List<ModelOptionInfo> _availableModels = [];
+    private DateTime? _lastModelsRefreshClaudeWriteUtc;
+    private DateTime? _lastLoadedModelsCacheWriteUtc;
+    private bool _hasAuthoritativeLiveModels;
     private static readonly TimeSpan ProjectSkillsCacheTtl = TimeSpan.FromSeconds(60);
     private readonly Dictionary<string, (DateTimeOffset LoadedAt, List<SlashCommandInfo> Skills)> _projectSkillsCache = new(StringComparer.OrdinalIgnoreCase);
     private int _projectSkillsRequestVersion;
@@ -77,6 +80,7 @@ public sealed partial class MainViewModel : ObservableObject
         _liveSlashCommands = _store.LoadCachedSlashCommands();
         _userSkills = SkillDiscoveryService.DiscoverUserSkills();
         var cachedModels = _store.LoadCachedModels();
+        _lastLoadedModelsCacheWriteUtc = _store.GetModelsCacheLastWriteUtc();
         _availableModels = cachedModels.Count > 0 ? cachedModels : CreateDefaultModels();
         _newAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
             ? _config.LastFolder
@@ -2856,7 +2860,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = now
         };
 
-        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
+        var forked = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings, onModelSwitchNeedsRestart: RestartAgentForUpdatedCliAsync);
         forked.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         var transcriptPath = PlatformPaths.FindTranscriptPath(source.WorkingDirectory, source.SessionId);
         if (transcriptPath is not null)
@@ -3063,7 +3067,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings, onModelSwitchNeedsRestart: RestartAgentForUpdatedCliAsync);
         vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
 
@@ -3464,7 +3468,7 @@ public sealed partial class MainViewModel : ObservableObject
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
+        var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings, onModelSwitchNeedsRestart: RestartAgentForUpdatedCliAsync);
         vm.LoadTranscriptFromDisk();
         vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
         _allAgents.Add(vm);
@@ -5098,7 +5102,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
             else
             {
-                var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
+                var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings, onModelSwitchNeedsRestart: RestartAgentForUpdatedCliAsync);
                 vm.LoadTranscriptFromDisk();
                 vm.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
                 _allAgents.Add(vm);
@@ -5133,7 +5137,7 @@ public sealed partial class MainViewModel : ObservableObject
                 record.GroupName = EnsureGroupExists(record.GroupName.Trim(), saveConfig: false);
             }
 
-            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings);
+            var vm = new AgentViewModel(record, OnAgentChanged, MergeSlashCommands, onAvailableModels: MergeAvailableModels, getHostClient: () => _hostClient, getAutoApproveSettings: GetAutoApproveSettings, onModelSwitchNeedsRestart: RestartAgentForUpdatedCliAsync);
             var projectsOverride = !string.IsNullOrWhiteSpace(_userProfileOverride)
                 ? Path.Combine(_userProfileOverride, ".claude", "projects")
                 : null;
@@ -5856,6 +5860,28 @@ public sealed partial class MainViewModel : ObservableObject
         IsMentionPopupOpen = FilteredFileMentions.Count > 0;
     }
 
+    public bool SyncModelsCacheFromDiskAndCheckIfStale(string? claudePathOverride = null)
+    {
+        var diskCacheWrite = _store.GetModelsCacheLastWriteUtc();
+        if (diskCacheWrite.HasValue &&
+            (!_lastLoadedModelsCacheWriteUtc.HasValue || diskCacheWrite.Value > _lastLoadedModelsCacheWriteUtc.Value))
+        {
+            var diskModels = _store.LoadCachedModels();
+            if (diskModels.Count > 0)
+            {
+                _availableModels = diskModels;
+                _lastLoadedModelsCacheWriteUtc = diskCacheWrite;
+                OnPropertyChanged(nameof(AvailableModels));
+                RefreshAllAgentsStartupInfo();
+            }
+        }
+
+        var claudePath = claudePathOverride ?? (_claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath));
+        var claudeWrite = TryGetFileLastWriteUtc(claudePath);
+        return _lastModelsRefreshClaudeWriteUtc is null ||
+               (claudeWrite.HasValue && claudeWrite.Value > _lastModelsRefreshClaudeWriteUtc.Value);
+    }
+
     public async Task RefreshAvailableModelsAsync(CancellationToken cancellationToken = default)
     {
         if (IsRefreshingModels)
@@ -5867,13 +5893,14 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+            var claudeWriteUtc = TryGetFileLastWriteUtc(_claudePath);
             var models = await ClaudeModelDiscoveryService.FetchModelsAsync(
                 _claudePath,
                 _config.Environment,
                 cancellationToken).ConfigureAwait(false);
             if (models.Count > 0)
             {
-                DispatchToUi(() => MergeAvailableModels(models));
+                DispatchToUi(() => MergeAvailableModels(models, fromAuthoritativeDiscovery: true, claudeWriteUtc: claudeWriteUtc));
             }
         }
         finally
@@ -5884,12 +5911,36 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void MergeAvailableModels(List<ModelOptionInfo> models)
     {
+        MergeAvailableModels(models, fromAuthoritativeDiscovery: false);
+    }
+
+    public void MergeAvailableModels(List<ModelOptionInfo> models, bool fromAuthoritativeDiscovery, DateTime? claudeWriteUtc = null)
+    {
         if (models.Count == 0)
         {
             return;
         }
 
+        if (!fromAuthoritativeDiscovery && _hasAuthoritativeLiveModels)
+        {
+            var existingResolved = new HashSet<string>(
+                _availableModels.Select(m => m.ResolvedModel).Where(s => !string.IsNullOrWhiteSpace(s)),
+                StringComparer.OrdinalIgnoreCase);
+            var hasNewerModel = models.Any(m =>
+                !string.IsNullOrWhiteSpace(m.ResolvedModel) && !existingResolved.Contains(m.ResolvedModel));
+            if (!hasNewerModel)
+            {
+                return;
+            }
+        }
+
         _availableModels = models;
+        if (fromAuthoritativeDiscovery)
+        {
+            _hasAuthoritativeLiveModels = true;
+            _lastModelsRefreshClaudeWriteUtc = claudeWriteUtc ?? TryGetFileLastWriteUtc(_claudePath);
+        }
+
         OnPropertyChanged(nameof(AvailableModels));
         RefreshAllAgentsStartupInfo();
         var snapshot = models.ToList();
@@ -5898,11 +5949,41 @@ public sealed partial class MainViewModel : ObservableObject
             try
             {
                 _store.SaveCachedModels(snapshot);
+                _lastLoadedModelsCacheWriteUtc = _store.GetModelsCacheLastWriteUtc();
             }
             catch
             {
             }
         });
+    }
+
+    private Task RestartAgentForUpdatedCliAsync(AgentViewModel agent)
+    {
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        return agent.RestartProcessAsync(
+            _claudePath,
+            DisableHooks,
+            _config.PermissionMode,
+            _config.Environment,
+            EnableChrome,
+            _config.AutoRemoteControl);
+    }
+
+    private static DateTime? TryGetFileLastWriteUtc(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return File.Exists(path) ? File.GetLastWriteTimeUtc(path) : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void RefreshAllAgentsStartupInfo()
@@ -5927,12 +6008,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     private static List<ModelOptionInfo> CreateDefaultModels() =>
     [
-        new("default", "claude-opus-5-6", "Default (recommended)", "Opus 5.6 · Best for everyday, complex tasks"),
+        new("default", "claude-opus-5-5", "Default (recommended)", "Opus 5.5 · For complex work and everyday tasks"),
         new("opus", "claude-opus-5-6", "Opus 5.6", "For complex work and everyday tasks"),
+        new("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks"),
         new("fable", "claude-fable-5-2", "Fable 5.2", "For your toughest challenges"),
-        new("sonnet", "claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks"),
-        new("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers"),
-        new("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks", IsOverflow: true)
+        new("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", "Most efficient for simpler tasks"),
+        new("claude-sonnet-5-5", "claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks"),
+        new("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers")
     ];
 
     private void RebuildPaletteItems()
