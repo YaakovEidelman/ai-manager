@@ -28,6 +28,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);
     private readonly List<RunningShellHandle> _activeLocalShells = [];
+    private readonly List<PermissionPromptItem> _pendingPermissions = [];
     private const int MaxLocalShellOutputChars = 64 * 1024;
     private const int MaxRawJsonEntries = 500;
     private int _rawJsonSequence;
@@ -2009,6 +2010,7 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         CancelPendingAutoApprove();
+        _pendingPermissions.Clear();
         PendingPermission = null;
         PendingQuestion = null;
         _hasExactContextWindow = false;
@@ -2149,7 +2151,82 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public void CancelPendingAutoApprove()
     {
+        foreach (var pending in _pendingPermissions)
+        {
+            pending.CancelAutoApprove();
+        }
+
         PendingPermission?.CancelAutoApprove();
+    }
+
+    private bool HasAnyUnresolvedPermission() => _pendingPermissions.Any(p => !p.IsResolved);
+
+    private void SyncPendingPermissionSlot()
+    {
+        _pendingPermissions.RemoveAll(p => p.IsResolved);
+        if (PendingPermission is null || PendingPermission.IsResolved || !_pendingPermissions.Contains(PendingPermission))
+        {
+            PendingPermission = _pendingPermissions.FirstOrDefault();
+        }
+    }
+
+    private bool ShouldKeepPermissionOnTurnEnd(PermissionPromptItem prompt)
+    {
+        if (prompt.IsResolved || string.IsNullOrWhiteSpace(prompt.ParentToolUseId))
+        {
+            return false;
+        }
+
+        var sub = FindSubagent(prompt.ParentToolUseId);
+        return sub is null || (sub.IsBackground && sub.Status != AgentStatus.Done);
+    }
+
+    private void CancelParentTurnAutoApproveAndPrune()
+    {
+        foreach (var prompt in _pendingPermissions.ToList())
+        {
+            if (!ShouldKeepPermissionOnTurnEnd(prompt))
+            {
+                prompt.CancelAutoApprove();
+                _pendingPermissions.Remove(prompt);
+            }
+        }
+
+        if (PendingPermission is not null && !ShouldKeepPermissionOnTurnEnd(PendingPermission))
+        {
+            PendingPermission.CancelAutoApprove();
+            PendingPermission = null;
+        }
+
+        SyncPendingPermissionSlot();
+    }
+
+    private void ClearSubagentPendingPermissions(string? subagentKey)
+    {
+        if (string.IsNullOrWhiteSpace(subagentKey))
+        {
+            return;
+        }
+
+        foreach (var prompt in _pendingPermissions.ToList())
+        {
+            if (string.Equals(prompt.ParentToolUseId, subagentKey, StringComparison.Ordinal))
+            {
+                prompt.CancelAutoApprove();
+                _pendingPermissions.Remove(prompt);
+            }
+        }
+
+        SyncPendingPermissionSlot();
+    }
+
+    private bool SubagentHasUnresolvedPermission(SubagentViewModel sub)
+    {
+        return _pendingPermissions.Any(p =>
+            !p.IsResolved &&
+            !string.IsNullOrWhiteSpace(p.ParentToolUseId) &&
+            (string.Equals(p.ParentToolUseId, sub.ToolUseId, StringComparison.Ordinal) ||
+             (!string.IsNullOrWhiteSpace(sub.TaskId) && string.Equals(p.ParentToolUseId, sub.TaskId, StringComparison.Ordinal))));
     }
 
     public Task RespondPermissionAsync(PermissionPromptItem prompt, bool allow, bool always) =>
@@ -2174,22 +2251,25 @@ public sealed partial class AgentViewModel : ObservableObject
             RecordBlockedPermission(prompt.ToolName, deniedTarget, "denied by user", prompt.ToolUseId, DateTimeOffset.UtcNow);
         }
 
-        if (ReferenceEquals(PendingPermission, prompt))
-        {
-            PendingPermission = null;
-        }
+        _pendingPermissions.Remove(prompt);
+        SyncPendingPermissionSlot();
 
         if (!string.IsNullOrWhiteSpace(prompt.ParentToolUseId))
         {
             var sub = FindSubagent(prompt.ParentToolUseId);
-            if (sub is not null && sub.Status == AgentStatus.NeedsYou)
+            if (sub is not null &&
+                sub.Status == AgentStatus.NeedsYou &&
+                !sub.HasPendingQuestion &&
+                !SubagentHasUnresolvedPermission(sub))
             {
                 sub.Status = AgentStatus.Working;
                 NotifySubagentsSummaryChanged();
             }
         }
 
-        Status = AgentStatus.Working;
+        Status = HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false }
+            ? AgentStatus.NeedsYou
+            : AgentStatus.Working;
         IsViewed = false;
         SyncRecord();
 
@@ -2298,6 +2378,7 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         prompt.AttachAutoApproveCancellation(cts);
         prompt.AutoApproveRemainingSeconds = delaySeconds;
         var tick = AutoApproveTickInterval;
@@ -2308,13 +2389,13 @@ public sealed partial class AgentViewModel : ObservableObject
             {
                 for (var remaining = delaySeconds; remaining > 0; remaining--)
                 {
-                    await Task.Delay(tick, cts.Token).ConfigureAwait(false);
+                    await Task.Delay(tick, token).ConfigureAwait(false);
                     if (remaining > 1)
                     {
                         var nextRemaining = remaining - 1;
                         _dispatch(() =>
                         {
-                            if (!cts.IsCancellationRequested && !prompt.IsResolved)
+                            if (!token.IsCancellationRequested && !prompt.IsResolved)
                             {
                                 prompt.AutoApproveRemainingSeconds = nextRemaining;
                             }
@@ -2329,7 +2410,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
             _dispatch(() =>
             {
-                if (!cts.IsCancellationRequested && !prompt.IsResolved)
+                if (!token.IsCancellationRequested && !prompt.IsResolved)
                 {
                     _ = RespondPermissionCoreAsync(prompt, allow: true, always: false, isAutoApproved: true);
                 }
@@ -2459,8 +2540,7 @@ public sealed partial class AgentViewModel : ObservableObject
             _activeSlashItemIndex = -1;
         }
 
-        CancelPendingAutoApprove();
-        PendingPermission = null;
+        CancelParentTurnAutoApproveAndPrune();
         PendingQuestion = null;
         foreach (var sub in Subagents)
         {
@@ -2472,7 +2552,9 @@ public sealed partial class AgentViewModel : ObservableObject
 
         NotifySubagentsSummaryChanged();
         ErrorMessage = null;
-        Status = AgentStatus.Done;
+        Status = HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false }
+            ? AgentStatus.NeedsYou
+            : AgentStatus.Done;
         IsViewed = IsSelected;
         SyncRecord();
         ConversationUpdated?.Invoke();
@@ -2746,7 +2828,22 @@ public sealed partial class AgentViewModel : ObservableObject
             ResolvePromptByRequestId(reqId);
         }
 
-        if (PendingPermission is { IsResolved: false } || PendingQuestion is { IsResolved: false })
+        SyncPendingPermissionSlot();
+
+        if (payload.IsRunning && HasAnyUnresolvedPermission())
+        {
+            var (autoEnabled, delaySeconds) = _getAutoApproveSettings?.Invoke() ?? (false, 0);
+            if (autoEnabled)
+            {
+                var clampedDelay = Math.Clamp(delaySeconds, 0, 60);
+                foreach (var pending in _pendingPermissions.Where(p => !p.IsResolved).ToList())
+                {
+                    StartAutoApprovePermission(pending, clampedDelay);
+                }
+            }
+        }
+
+        if (HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false })
         {
             Status = AgentStatus.NeedsYou;
         }
@@ -2893,6 +2990,17 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void ResolvePromptByRequestId(string requestId)
     {
+        foreach (var p in _pendingPermissions.ToList())
+        {
+            if (!p.IsResolved && string.Equals(p.RequestId, requestId, StringComparison.Ordinal))
+            {
+                p.CancelAutoApprove();
+                p.IsResolved = true;
+                p.ResolutionText = "resolved";
+                _pendingPermissions.Remove(p);
+            }
+        }
+
         if (PendingPermission is { IsResolved: false } perm &&
             string.Equals(perm.RequestId, requestId, StringComparison.Ordinal))
         {
@@ -2901,6 +3009,8 @@ public sealed partial class AgentViewModel : ObservableObject
             perm.ResolutionText = "resolved";
             PendingPermission = null;
         }
+
+        SyncPendingPermissionSlot();
 
         if (PendingQuestion is { IsResolved: false } question &&
             string.Equals(question.RequestId, requestId, StringComparison.Ordinal))
@@ -2925,7 +3035,7 @@ public sealed partial class AgentViewModel : ObservableObject
             }
         }
 
-        if (PendingPermission is null && PendingQuestion is null && Status == AgentStatus.NeedsYou)
+        if (!HasAnyUnresolvedPermission() && PendingQuestion is not { IsResolved: false } && Status == AgentStatus.NeedsYou)
         {
             Status = AgentStatus.Working;
         }
@@ -3278,6 +3388,11 @@ public sealed partial class AgentViewModel : ObservableObject
                     {
                         updatedSub.CompletePendingTurn(DateTimeOffset.UtcNow);
                         updatedSub.Status = AgentStatus.Done;
+                        ClearSubagentPendingPermissions(updatedSub.ToolUseId);
+                        if (!string.Equals(updatedSub.TaskId, updatedSub.ToolUseId, StringComparison.Ordinal))
+                        {
+                            ClearSubagentPendingPermissions(updatedSub.TaskId);
+                        }
                     }
 
                     NotifySubagentsSummaryChanged();
@@ -3373,6 +3488,8 @@ public sealed partial class AgentViewModel : ObservableObject
                     }
                 }
 
+                _pendingPermissions.RemoveAll(p => string.Equals(p.RequestId, permEv.Prompt.RequestId, StringComparison.Ordinal));
+                _pendingPermissions.Add(permEv.Prompt);
                 PendingPermission = permEv.Prompt;
                 Status = AgentStatus.NeedsYou;
                 SyncRecord();
@@ -3464,8 +3581,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     _activeSlashItemIndex = -1;
                 }
 
-                CancelPendingAutoApprove();
-                PendingPermission = null;
+                CancelParentTurnAutoApproveAndPrune();
                 PendingQuestion = null;
                 foreach (var sub in Subagents)
                 {
@@ -3481,6 +3597,11 @@ public sealed partial class AgentViewModel : ObservableObject
                     ErrorMessage = string.IsNullOrWhiteSpace(resEv.ResultText)
                         ? "Turn ended with an error"
                         : resEv.ResultText;
+                    Status = AgentStatus.NeedsYou;
+                }
+                else if (HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false })
+                {
+                    ErrorMessage = null;
                     Status = AgentStatus.NeedsYou;
                 }
                 else

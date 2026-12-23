@@ -1,5 +1,6 @@
 using AiManager.Controls;
 using AiManager.Models;
+using AiManager.Services;
 using Xunit;
 
 namespace AiManager.Tests;
@@ -124,5 +125,34 @@ public sealed class UserBubbleTests
     {
         Assert.Equal(string.Empty, LinkSelectableTextBlock.NormalizeLineEndings(string.Empty));
         Assert.Equal("a\nb\nc\nd", LinkSelectableTextBlock.NormalizeLineEndings("a\r\nb\rc\nd"));
+    }
+
+    [Fact]
+    public void LinkSelectableTextBlock_AddsCompactCopyButtonAfterMarkdownAndPlainLinks()
+    {
+        var mdBlock = new LinkSelectableTextBlock();
+        mdBlock.SetInlineRuns(
+            [new InlineSegment(InlineSegmentKind.Link, "Docs", "https://example.com/docs")],
+            Avalonia.Media.Brushes.Black,
+            Avalonia.Media.Brushes.LightGray,
+            Avalonia.Media.Brushes.Gray,
+            Avalonia.Media.Brushes.Blue);
+
+        var mdCopy = Assert.Single(mdBlock.Inlines!.OfType<Avalonia.Controls.Documents.InlineUIContainer>());
+        var mdBtn = Assert.IsType<CopyIconButton>(mdCopy.Child);
+        Assert.Equal("https://example.com/docs", mdBtn.CopyText);
+        Assert.Equal("copy link", mdBtn.CopyTooltip);
+        Assert.True(mdBtn.IsCompact);
+
+        var plainBlock = new LinkSelectableTextBlock
+        {
+            PlainLinkText = "Visit https://example.com/path for details"
+        };
+
+        var plainCopy = Assert.Single(plainBlock.Inlines!.OfType<Avalonia.Controls.Documents.InlineUIContainer>());
+        var plainBtn = Assert.IsType<CopyIconButton>(plainCopy.Child);
+        Assert.Equal("https://example.com/path", plainBtn.CopyText);
+        Assert.Equal("copy link", plainBtn.CopyTooltip);
+        Assert.True(plainBtn.IsCompact);
     }
 }

@@ -14,8 +14,8 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
     public static readonly StyledProperty<string> PlainLinkTextProperty =
         AvaloniaProperty.Register<LinkSelectableTextBlock, string>(nameof(PlainLinkText), string.Empty);
 
-    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
-    private static readonly Cursor IBeamCursor = new(StandardCursorType.Ibeam);
+    private static Cursor? _handCursor;
+    private static Cursor? _iBeamCursor;
     private static readonly FontFamily MonoFont = new("avares://ai-manager/Assets/Fonts#JetBrains Mono");
 
     private readonly List<(int Start, int Length, string Target)> _links = [];
@@ -110,8 +110,13 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
             inlines.Add(run);
             offset += segment.Text.Length;
 
-            if (segment.Kind == InlineSegmentKind.Code &&
-                CommandDetector.LooksLikeCommand(segment.Text))
+            if (segment.Kind == InlineSegmentKind.Link && !string.IsNullOrWhiteSpace(segment.Target))
+            {
+                inlines.Add(CreateLinkCopyContainer(segment.Target));
+                offset += 1;
+            }
+            else if (segment.Kind == InlineSegmentKind.Code &&
+                     CommandDetector.LooksLikeCommand(segment.Text))
             {
                 inlines.Add(new InlineUIContainer
                 {
@@ -212,10 +217,46 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
 
                 offset += part.Length;
             }
+
+            if (isLink && !string.IsNullOrWhiteSpace(segment.Target))
+            {
+                inlines.Add(CreateLinkCopyContainer(segment.Target));
+                offset += 1;
+            }
         }
 
         InvalidateMeasure();
         InvalidateVisual();
+    }
+
+    private static InlineUIContainer CreateLinkCopyContainer(string target)
+    {
+        return new InlineUIContainer
+        {
+            BaselineAlignment = BaselineAlignment.Center,
+            Child = new CopyIconButton
+            {
+                CopyText = target.Trim(),
+                CopyTooltip = "copy link",
+                IsCompact = true
+            }
+        };
+    }
+
+    private static bool IsInsideButton(Visual? source, Visual stopAt)
+    {
+        var current = source;
+        while (current is not null && !ReferenceEquals(current, stopAt))
+        {
+            if (current is Button)
+            {
+                return true;
+            }
+
+            current = current.GetVisualParent();
+        }
+
+        return false;
     }
 
     internal string? HitTestLinkAt(Point point) => HitTestLink(point);
@@ -226,12 +267,12 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
         var target = HitTestLink(e.GetPosition(this));
         if (target is not null)
         {
-            Cursor = HandCursor;
+            Cursor = _handCursor ??= new Cursor(StandardCursorType.Hand);
             ToolTip.SetTip(this, target);
         }
         else
         {
-            Cursor = IBeamCursor;
+            Cursor = _iBeamCursor ??= new Cursor(StandardCursorType.Ibeam);
             ToolTip.SetTip(this, null);
         }
     }
@@ -239,12 +280,19 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
-        Cursor = IBeamCursor;
+        Cursor = _iBeamCursor ??= new Cursor(StandardCursorType.Ibeam);
         ToolTip.SetTip(this, null);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        if (e.Source is Visual src && IsInsideButton(src, this))
+        {
+            _pressedLinkTarget = null;
+            base.OnPointerPressed(e);
+            return;
+        }
+
         if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
             _pressPoint = e.GetPosition(this);

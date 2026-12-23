@@ -176,21 +176,132 @@ public sealed class AutoApproveAndModelDiscoveryTests
             getAutoApproveSettings: () => (true, 0));
 
         var modelsLine = """{"type":"control_response","response":{"subtype":"success","request_id":"init_1","response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"older"}]}}}""";
-        var permLine = """{"type":"control_request","request_id":"perm_replay_1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}""";
+        var permResolvedLine = """{"type":"control_request","request_id":"perm_replay_resolved","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}""";
+        var permStoppedLine = """{"type":"control_request","request_id":"perm_replay_stopped","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"pwd"}}}""";
 
         await using var hostClient = new AgentHostClient();
         agent.AttachToHostSession(hostClient, new HostAttachPayload
         {
             AgentId = "a3",
-            IsRunning = true,
-            BufferedLines = [modelsLine, permLine],
-            BufferedStdinEvents = []
+            IsRunning = false,
+            BufferedLines = [modelsLine, permResolvedLine, permStoppedLine],
+            BufferedStdinEvents = [new HostBufferedStdinEvent { Kind = "perm", ResolvedRequestId = "perm_replay_resolved" }]
         });
 
         await Task.Delay(40);
         Assert.False(modelEventReceived);
         var prompt = Assert.Single(agent.Items.OfType<PermissionPromptItem>());
+        Assert.Equal("perm_replay_stopped", prompt.RequestId);
         Assert.False(prompt.IsResolved);
+
+        var runningAgent = new AgentViewModel(
+            new AgentRecord { Id = "a3-run", Name = "replay-run", WorkingDirectory = Environment.CurrentDirectory },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 0));
+
+        var permLiveLine = """{"type":"control_request","request_id":"perm_replay_live","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo ok"}}}""";
+        runningAgent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a3-run",
+            IsRunning = true,
+            BufferedLines = [permResolvedLine, permLiveLine],
+            BufferedStdinEvents = [new HostBufferedStdinEvent { Kind = "perm", ResolvedRequestId = "perm_replay_resolved" }]
+        });
+
+        await Task.Delay(40);
+        var livePrompt = Assert.Single(runningAgent.Items.OfType<PermissionPromptItem>());
+        Assert.Equal("perm_replay_live", livePrompt.RequestId);
+        Assert.True(livePrompt.IsResolved);
+        Assert.Equal("auto-allowed", livePrompt.ResolutionText);
+    }
+
+    [Fact]
+    public async Task AgentViewModel_TurnResultDoesNotCancelBackgroundSubagentAutoApprove()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a-bg", Name = "bg-parent", SessionId = "s-bg", WorkingDirectory = Environment.CurrentDirectory },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 1))
+        {
+            AutoApproveTickInterval = TimeSpan.FromMilliseconds(35)
+        };
+
+        agent.ApplyStreamEventForTesting(new SubagentStartedEvent("task-bg-1", "sub_bg_1", "bg worker", "Explore", "work", 1, true, DateTimeOffset.UtcNow));
+        var bgPerm = CreatePermissionEvent("req_bg_1", "sub_bg_1");
+        agent.ApplyStreamEventForTesting(bgPerm);
+
+        Assert.False(bgPerm.Prompt.IsResolved);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s-bg", false, "success", null, "done", DateTimeOffset.UtcNow));
+        Assert.False(bgPerm.Prompt.IsResolved);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+
+        await Task.Delay(120);
+        Assert.True(bgPerm.Prompt.IsResolved);
+        Assert.Equal("auto-allowed", bgPerm.Prompt.ResolutionText);
+        Assert.Equal(AgentStatus.Working, agent.Status);
+    }
+
+    [Fact]
+    public async Task AgentViewModel_TracksMultipleSimultaneousSubagentPermissions()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a-multi", Name = "multi-parent", SessionId = "s-m", WorkingDirectory = Environment.CurrentDirectory },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 1))
+        {
+            AutoApproveTickInterval = TimeSpan.FromMilliseconds(35)
+        };
+
+        agent.ApplyStreamEventForTesting(new SubagentStartedEvent("t-1", "sub_1", "worker 1", "Explore", "p1", 1, true, DateTimeOffset.UtcNow));
+        agent.ApplyStreamEventForTesting(new SubagentStartedEvent("t-2", "sub_2", "worker 2", "Explore", "p2", 1, true, DateTimeOffset.UtcNow));
+
+        var perm1 = CreatePermissionEvent("req_m1", "sub_1");
+        var perm2 = CreatePermissionEvent("req_m2", "sub_2");
+        agent.ApplyStreamEventForTesting(perm1);
+        agent.ApplyStreamEventForTesting(perm2);
+
+        await agent.RespondPermissionAsync(perm1.Prompt, allow: true, always: false);
+        Assert.True(perm1.Prompt.IsResolved);
+        Assert.False(perm2.Prompt.IsResolved);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+        Assert.Same(perm2.Prompt, agent.PendingPermission);
+
+        await Task.Delay(120);
+        Assert.True(perm2.Prompt.IsResolved);
+        Assert.Equal("auto-allowed", perm2.Prompt.ResolutionText);
+        Assert.Null(agent.PendingPermission);
+        Assert.Equal(AgentStatus.Working, agent.Status);
+    }
+
+    [Fact]
+    public async Task AgentViewModel_CancellingAutoApproveDuringCountdownDoesNotThrow()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a-cancel", Name = "cancel-race", WorkingDirectory = Environment.CurrentDirectory },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 1))
+        {
+            AutoApproveTickInterval = TimeSpan.FromMilliseconds(40)
+        };
+
+        var ev = CreatePermissionEvent("req_race");
+        agent.ApplyStreamEventForTesting(ev);
+        await Task.Delay(25);
+        agent.CancelPendingAutoApprove();
+        await Task.Delay(90);
+
+        Assert.False(ev.Prompt.IsResolved);
+        Assert.Null(ev.Prompt.AutoApproveRemainingSeconds);
     }
 
     [Fact]
