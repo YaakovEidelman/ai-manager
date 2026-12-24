@@ -1228,7 +1228,10 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedSubagent?.NotifyCacheClockChanged();
     }
 
-    private void PersistSelectedChatToConfig()
+    private readonly object _configSaveLock = new();
+    private CancellationTokenSource? _configSaveDebounceCts;
+
+    private void PersistSelectedChatToConfig(bool immediate = false)
     {
         if (_isRestoringPersistedState || _isBatchSelecting)
         {
@@ -1245,7 +1248,70 @@ public sealed partial class MainViewModel : ObservableObject
 
         _config.LastSelectedAgentId = agentId;
         _config.LastSelectedSubagentId = subId;
-        _store.SaveConfig(_config);
+
+        if (immediate || Avalonia.Application.Current is null)
+        {
+            CancelDebouncedConfigSave();
+            lock (_configSaveLock)
+            {
+                _store.SaveConfig(_config);
+            }
+
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _configSaveDebounceCts, cts);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch
+            {
+            }
+
+            prev.Dispose();
+        }
+
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                lock (_configSaveLock)
+                {
+                    _store.SaveConfig(_config);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private void CancelDebouncedConfigSave()
+    {
+        var prev = Interlocked.Exchange(ref _configSaveDebounceCts, null);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch
+            {
+            }
+
+            prev.Dispose();
+        }
     }
 
     private static void ExpandSubagentAncestors(SubagentViewModel subagent)

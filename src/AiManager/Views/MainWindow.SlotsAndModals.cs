@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using AiManager.Controls;
 using AiManager.Models;
@@ -44,6 +45,7 @@ public sealed partial class MainWindow : Window
 
     private static void DisposeSlot(ConversationViewSlot slot, Grid host)
     {
+        slot.DisplayWindow.Dispose();
         slot.Selection.Dispose();
         slot.ItemsControl.ItemsSource = null;
         host.Children.Remove(slot.Scroll);
@@ -124,7 +126,7 @@ public sealed partial class MainWindow : Window
 
     private void ActivateConversationSlot<TOwner>(
         TOwner? owner,
-        System.Collections.IEnumerable? itemsSource,
+        ObservableCollection<ConversationItem>? itemsSource,
         ConversationScrollState? scrollState,
         bool isSubagent,
         int version,
@@ -227,7 +229,7 @@ public sealed partial class MainWindow : Window
                 EvictLruSlot(cache, hostGrid, getActiveSlot());
             }
 
-            var newSlot = CreateConversationSlot(owner, isSubagent, itemsSource);
+            var newSlot = CreateConversationSlot(owner, isSubagent, itemsSource, scrollState);
             cache[owner] = newSlot;
             hostGrid.Children.Add(newSlot.Scroll);
 
@@ -256,19 +258,76 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private static string FormatLoadEarlierLabel(int hiddenCount) =>
+        hiddenCount == 1
+            ? "show 1 earlier message"
+            : $"show earlier messages ({hiddenCount} hidden)";
+
+    private static void UpdateLoadEarlierButton(ConversationViewSlot slot)
+    {
+        slot.LoadEarlierButton.IsVisible = slot.DisplayWindow.HasHiddenItems;
+        if (slot.DisplayWindow.HasHiddenItems)
+        {
+            slot.LoadEarlierButton.Content = FormatLoadEarlierLabel(slot.DisplayWindow.HiddenCount);
+        }
+    }
+
+    private void PrependOlderMessagesPreservingScroll(
+        ConversationViewSlot slot,
+        int batchSize = ConversationDisplayWindow.DefaultLoadMoreBatchSize)
+    {
+        if (slot.IsLoadingEarlier || !slot.DisplayWindow.HasHiddenItems)
+        {
+            return;
+        }
+
+        slot.IsLoadingEarlier = true;
+        _programmaticScrollDepth++;
+        try
+        {
+            var oldExtent = slot.Scroll.Extent.Height;
+            var oldOffset = slot.Scroll.Offset.Y;
+            var added = slot.DisplayWindow.LoadMore(batchSize);
+            if (added > 0)
+            {
+                UpdateLoadEarlierButton(slot);
+                slot.Scroll.UpdateLayout();
+                var delta = Math.Max(0, slot.Scroll.Extent.Height - oldExtent);
+                slot.Scroll.Offset = new Vector(slot.Scroll.Offset.X, oldOffset + delta);
+                if (GetOwnerScrollState(slot.Owner) is { } state && !state.IsPinnedToBottom)
+                {
+                    state.UnpinAt(slot.Scroll.Offset.Y, slot.BottomSpacer.Height);
+                    state.SavedWindowStartIndex = slot.DisplayWindow.StartIndex;
+                }
+            }
+        }
+        finally
+        {
+            _programmaticScrollDepth--;
+            slot.IsLoadingEarlier = false;
+        }
+    }
+
     private ConversationViewSlot CreateConversationSlot(
         object owner,
         bool isSubagent,
-        System.Collections.IEnumerable itemsSource)
+        ObservableCollection<ConversationItem> itemsSource,
+        ConversationScrollState scrollState)
     {
         var itemsPanelTemplate = this.TryFindResource("ConversationItemsPanel", out var resource) &&
                                  resource is ITemplate<Panel?> panelTemplate
             ? panelTemplate
             : null;
 
+        int? initialStart = !scrollState.IsPinnedToBottom ? scrollState.SavedWindowStartIndex : null;
+        var displayWindow = new ConversationDisplayWindow(
+            itemsSource,
+            ConversationDisplayWindow.DefaultInitialTailCount,
+            initialStart);
+
         var itemsControl = new ItemsControl
         {
-            ItemsSource = itemsSource,
+            ItemsSource = displayWindow.VisibleItems,
             Margin = new Thickness(44, 22, 52, 22),
             MaxWidth = 820,
             HorizontalAlignment = HorizontalAlignment.Stretch
@@ -278,6 +337,16 @@ public sealed partial class MainWindow : Window
             itemsControl.ItemsPanel = itemsPanelTemplate;
         }
 
+        var loadEarlierBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 14, 0, 0),
+            FontSize = 11.5,
+            IsVisible = displayWindow.HasHiddenItems,
+            Content = FormatLoadEarlierLabel(displayWindow.HiddenCount)
+        };
+        loadEarlierBtn.Classes.Add("btn-subtle");
+
         var bottomSpacer = new Border
         {
             Height = 0,
@@ -285,6 +354,7 @@ public sealed partial class MainWindow : Window
         };
 
         var stack = new StackPanel();
+        stack.Children.Add(loadEarlierBtn);
         stack.Children.Add(itemsControl);
         stack.Children.Add(bottomSpacer);
 
@@ -308,9 +378,13 @@ public sealed partial class MainWindow : Window
             scroll,
             itemsControl,
             bottomSpacer,
+            displayWindow,
+            loadEarlierBtn,
             selection,
             ++_slotTickCounter);
 
+        loadEarlierBtn.Click += (_, _) => PrependOlderMessagesPreservingScroll(slot);
+        displayWindow.HiddenCountChanged += () => UpdateLoadEarlierButton(slot);
         scroll.AddHandler(InputElement.PointerWheelChangedEvent, (_, args) => OnSlotPointerWheelChanged(slot, args), RoutingStrategies.Tunnel);
         scroll.ScrollChanged += (_, args) => OnSlotScrollChanged(slot, args);
         return slot;
@@ -583,6 +657,23 @@ public sealed partial class MainWindow : Window
         }
 
         QueueActiveDotUpdate(slot.IsSubagent);
+
+        if (slot.HasCompletedInitialLayout &&
+            !slot.IsLoadingEarlier &&
+            slot.DisplayWindow.HasHiddenItems &&
+            slot.Scroll.Offset.Y <= 360)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (slot.Scroll.IsVisible &&
+                    !slot.IsLoadingEarlier &&
+                    slot.DisplayWindow.HasHiddenItems &&
+                    slot.Scroll.Offset.Y <= 360)
+                {
+                    PrependOlderMessagesPreservingScroll(slot);
+                }
+            }, DispatcherPriority.Background);
+        }
     }
 
     private void QueueActiveDotUpdate(bool isSubagent)
@@ -672,6 +763,8 @@ public sealed partial class MainWindow : Window
             ScrollViewer scroll,
             ItemsControl itemsControl,
             Border bottomSpacer,
+            ConversationDisplayWindow displayWindow,
+            Button loadEarlierButton,
             ConversationSelectionCoordinator selection,
             long lastUsedTick)
         {
@@ -680,6 +773,8 @@ public sealed partial class MainWindow : Window
             Scroll = scroll;
             ItemsControl = itemsControl;
             BottomSpacer = bottomSpacer;
+            DisplayWindow = displayWindow;
+            LoadEarlierButton = loadEarlierButton;
             Selection = selection;
             LastUsedTick = lastUsedTick;
         }
@@ -689,10 +784,13 @@ public sealed partial class MainWindow : Window
         public ScrollViewer Scroll { get; }
         public ItemsControl ItemsControl { get; }
         public Border BottomSpacer { get; }
+        public ConversationDisplayWindow DisplayWindow { get; }
+        public Button LoadEarlierButton { get; }
         public ConversationSelectionCoordinator Selection { get; }
         public long LastUsedTick { get; set; }
         public bool HasCompletedInitialLayout { get; set; }
         public bool UserScrolledManually { get; set; }
+        public bool IsLoadingEarlier { get; set; }
     }
 
     private void PermissionCard_PointerPressed(object? sender, PointerPressedEventArgs e)

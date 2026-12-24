@@ -68,8 +68,8 @@ public sealed partial class MainWindow : Window
     private bool _isDraggingAgent;
     private AgentGroupViewModel? _hoveredDropGroup;
     private bool _hoveredUngrouped;
-    private const int MaxCachedAgentSlots = 14;
-    private const int MaxCachedSubagentSlots = 6;
+    private const int MaxCachedAgentSlots = 24;
+    private const int MaxCachedSubagentSlots = 10;
     private const long RapidSwitchThresholdMs = 150;
     private readonly Dictionary<AgentViewModel, ConversationViewSlot> _agentSlots = [];
     private readonly Dictionary<SubagentViewModel, ConversationViewSlot> _subagentSlots = [];

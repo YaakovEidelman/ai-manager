@@ -1532,6 +1532,15 @@ public sealed partial class MainWindow : Window
         return fallback;
     }
 
+    private static void EnsureItemMaterialized(ConversationViewSlot slot, ConversationItem item)
+    {
+        if (slot.DisplayWindow.EnsureItemIncluded(item))
+        {
+            UpdateLoadEarlierButton(slot);
+            slot.Scroll.UpdateLayout();
+        }
+    }
+
     private void OnScrollToConversationItemRequested(ConversationItem item, bool isSubagent)
     {
         Dispatcher.UIThread.Post(() =>
@@ -1542,6 +1551,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            EnsureItemMaterialized(slot, item);
             var container = slot.ItemsControl.ContainerFromItem(item) as Control
                 ?? slot.ItemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, item));
             if (container is not null)
@@ -1652,6 +1662,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        EnsureItemMaterialized(slot, message);
         var container = slot.ItemsControl.ContainerFromItem(message) as Control
             ?? slot.ItemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, message));
 
@@ -1714,8 +1725,7 @@ public sealed partial class MainWindow : Window
         {
             foreach (var (msg, _, _) in entries)
             {
-                var container = slot.ItemsControl.ContainerFromItem(msg)
-                    ?? slot.ItemsControl.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => ReferenceEquals(c.DataContext, msg));
+                var container = slot.ItemsControl.ContainerFromItem(msg);
                 if (container?.TranslatePoint(new Point(0, 0), contentVisual) is { } pt)
                 {
                     targetYs.Add(Math.Max(0, pt.Y - 16));
@@ -1832,6 +1842,7 @@ public sealed partial class MainWindow : Window
         }
 
         state.CaptureForSlotDeactivation(slot.Scroll.Offset.Y, slot.Scroll.ScrollBarMaximum.Y, slot.BottomSpacer.Height);
+        state.SavedWindowStartIndex = state.IsPinnedToBottom ? null : slot.DisplayWindow.StartIndex;
     }
 
     private ConversationSelectionCoordinator? GetActiveSelectionCoordinator()

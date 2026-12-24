@@ -13,6 +13,7 @@ public sealed class ConversationScrollState
     public bool IsPinnedToBottom { get; private set; } = true;
     public double BottomSpacerHeight { get; private set; }
     public int? NavMessageIndex { get; set; }
+    public int? SavedWindowStartIndex { get; set; }
 
     public void Capture(double offsetY, double maxScrollY, double bottomSpacerHeight)
     {
@@ -33,6 +34,7 @@ public sealed class ConversationScrollState
         IsPinnedToBottom = true;
         BottomSpacerHeight = 0;
         NavMessageIndex = null;
+        SavedWindowStartIndex = null;
     }
 
     public void UnpinAt(double offsetY, double bottomSpacerHeight)
@@ -123,6 +125,7 @@ public sealed class ConversationScrollState
         IsPinnedToBottom = true;
         BottomSpacerHeight = 0;
         NavMessageIndex = null;
+        SavedWindowStartIndex = null;
     }
 
     public double ResolveRestoreOffset(double maxScrollY)

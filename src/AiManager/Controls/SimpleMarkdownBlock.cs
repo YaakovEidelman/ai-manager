@@ -373,7 +373,22 @@ public sealed class SimpleMarkdownBlock : StackPanel
         }
 
         var palette = GetPalette();
-        var blocks = MarkdownDocumentParser.Parse(text);
+        IReadOnlyList<MarkdownBlock> blocks;
+        if (DataContext is AssistantMessageItem cachedItem &&
+            string.Equals(cachedItem.CachedParsedMarkdown, text, StringComparison.Ordinal) &&
+            cachedItem.CachedParsedBlocks is not null)
+        {
+            blocks = cachedItem.CachedParsedBlocks;
+        }
+        else
+        {
+            blocks = MarkdownDocumentParser.Parse(text);
+            if (DataContext is AssistantMessageItem targetItem)
+            {
+                targetItem.CachedParsedMarkdown = text;
+                targetItem.CachedParsedBlocks = blocks;
+            }
+        }
 
         if (!_hasUnresolvedLocalImages &&
             _ownedBitmaps.Count == 0 &&

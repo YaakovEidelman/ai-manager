@@ -1136,7 +1136,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task DisconnectWindowAsync()
     {
-        PersistSelectedChatToConfig();
+        PersistSelectedChatToConfig(immediate: true);
         var client = _hostClient;
         if (client is { IsConnected: true })
         {
@@ -1164,7 +1164,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task ShutdownHostAndQuitAsync()
     {
-        PersistSelectedChatToConfig();
+        PersistSelectedChatToConfig(immediate: true);
         if (_isDirtyForSave)
         {
             await FlushSaveAsync();
@@ -1197,7 +1197,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task ShutdownAllAsync()
     {
-        PersistSelectedChatToConfig();
+        PersistSelectedChatToConfig(immediate: true);
         SaveAgents();
         await FlushSaveAsync();
         var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();

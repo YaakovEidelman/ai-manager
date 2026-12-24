@@ -174,6 +174,8 @@ public sealed partial class AssistantMessageItem : ConversationItem
     public int RevealedLength { get; set; }
     public double RevealedHeight { get; set; }
     public DateTimeOffset LastUpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
+    internal string? CachedParsedMarkdown { get; set; }
+    internal IReadOnlyList<AiManager.Services.MarkdownBlock>? CachedParsedBlocks { get; set; }
 }
 
 public sealed partial class ResponseTimestampItem : ConversationItem
