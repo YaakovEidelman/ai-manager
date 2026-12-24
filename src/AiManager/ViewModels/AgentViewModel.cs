@@ -13,7 +13,7 @@ namespace AiManager.ViewModels;
 
 public sealed partial class AgentViewModel : ObservableObject
 {
-    private readonly ConversationBuilder _builder = new();
+    private ConversationBuilder _builder = new();
     private readonly TodoListTracker _todoTracker = new();
     private readonly Action<Action> _dispatch;
     private readonly Action<AgentViewModel> _onChanged;
@@ -55,8 +55,14 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _restoreExpandedWhenSubagentsAppear;
     private bool _isAutoCollapsingSubagents;
     private bool _isLoadingTranscript;
+    private bool _hasLoadedTranscript = true;
+    private Task? _transcriptLoadTask;
+    private readonly object _transcriptLoadLock = new();
+    private string? _deferredProjectsDirOverride;
     private bool _isSyncingSubagentPersistence;
     private CancellationTokenSource? _interruptAckGraceCts;
+
+    public bool HasLoadedTranscript => _hasLoadedTranscript;
 
     public TimeSpan InterruptAckGraceDelay { get; set; } = TimeSpan.FromMilliseconds(500);
     public TimeSpan AutoApproveTickInterval { get; set; } = TimeSpan.FromSeconds(1);
@@ -102,7 +108,10 @@ public sealed partial class AgentViewModel : ObservableObject
             ? new HashSet<string>(record.DismissedSubagentIds, StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
-        RefreshGitBranch();
+        if (Avalonia.Application.Current is null)
+        {
+            RefreshGitBranch();
+        }
         Terminal = new BuiltInTerminalViewModel(record.WorkingDirectory, _dispatch);
         Terminal.PropertyChanged += (_, e) =>
         {

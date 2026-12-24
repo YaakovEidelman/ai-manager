@@ -237,6 +237,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        target.EnsureTranscriptLoadedSync();
         CloseAllModals();
         PromptInspector.Open(target);
     }
@@ -266,6 +267,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        agent?.EnsureTranscriptLoadedSync();
         CloseAllModals();
         RawJsonInspector.Open(agent, sub, initialEntry);
     }

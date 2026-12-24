@@ -886,6 +886,8 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        SelectedAgent.EnsureTranscriptLoadedSync();
+
         IsPaletteOpen = false;
         IsNewAgentOpen = false;
         IsEditAgentOpen = false;

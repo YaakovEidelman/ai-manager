@@ -1117,6 +1117,7 @@ public sealed partial class MainViewModel : ObservableObject
                 var agent = _allAgents.FirstOrDefault(a => string.Equals(a.Id, session.AgentId, StringComparison.Ordinal));
                 if (agent is not null && !agent.IsProcessRunning)
                 {
+                    await agent.EnsureTranscriptLoadedAsync();
                     var payload = await client.AttachSessionAsync(session.AgentId);
                     if (payload is not null)
                     {
@@ -1226,6 +1227,7 @@ public sealed partial class MainViewModel : ObservableObject
                 var agent = _allAgents.FirstOrDefault(a => string.Equals(a.Id, session.AgentId, StringComparison.Ordinal));
                 if (agent is not null && !agent.IsProcessRunning)
                 {
+                    await agent.EnsureTranscriptLoadedAsync();
                     var payload = await client.AttachSessionAsync(session.AgentId);
                     if (payload is not null)
                     {
@@ -1268,6 +1270,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             try
             {
+                await agent.EnsureTranscriptLoadedAsync();
                 var payload = await client.AttachSessionAsync(agentId);
                 if (payload is not null)
                 {
@@ -1422,7 +1425,15 @@ public sealed partial class MainViewModel : ObservableObject
             var projectsOverride = !string.IsNullOrWhiteSpace(_userProfileOverride)
                 ? Path.Combine(_userProfileOverride, ".claude", "projects")
                 : null;
-            vm.LoadTranscriptFromDisk(projectsOverride);
+            if (Avalonia.Application.Current is null)
+            {
+                vm.LoadTranscriptFromDisk(projectsOverride);
+            }
+            else
+            {
+                vm.MarkTranscriptDeferred(projectsOverride);
+            }
+
             RegisterAgent(vm);
         }
 

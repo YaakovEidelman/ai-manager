@@ -87,7 +87,11 @@ public sealed partial class MainViewModel : ObservableObject
         _voiceTranscriber = voiceTranscriber ?? new WhisperVoiceService();
         _notificationService = notificationService ?? new DesktopNotificationService(() => _windowHandleProvider?.Invoke() ?? IntPtr.Zero);
         Voice = new VoiceDictationController(_mainMicRecorder, _voiceTranscriber);
-        _detectedClaudeVoiceMode = ClaudeSettingsReader.Read(null, _userProfileOverride is not null ? Path.Combine(_userProfileOverride, ".claude") : null).VoiceMode;
+        var isHeadless = Avalonia.Application.Current is null;
+        if (isHeadless)
+        {
+            _detectedClaudeVoiceMode = ClaudeSettingsReader.Read(null, _userProfileOverride is not null ? Path.Combine(_userProfileOverride, ".claude") : null).VoiceMode;
+        }
         _isSidebarOpen = _config.IsSidebarOpen ?? true;
         DetectedDesktopScale = OperatingSystem.IsLinux() ? DisplayScaleService.DetectLinuxDesktopScale() : 1.0;
         _configuredUiScale = _config.UiScale is > 0 ? DisplayScaleService.ClampScale(_config.UiScale.Value) : null;
@@ -144,20 +148,68 @@ public sealed partial class MainViewModel : ObservableObject
                 OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
             }
         };
-        _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        _liveSlashCommands = _store.LoadCachedSlashCommands();
-        _userSkills = SkillDiscoveryService.DiscoverUserSkills();
         var cachedModels = _store.LoadCachedModels();
         _lastLoadedModelsCacheWriteUtc = _store.GetModelsCacheLastWriteUtc();
         _availableModels = cachedModels.Count > 0 ? cachedModels : CreateDefaultModels();
+        _liveSlashCommands = _store.LoadCachedSlashCommands();
         _newAgentFolder = !string.IsNullOrWhiteSpace(_config.LastFolder)
             ? _config.LastFolder
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
+        if (isHeadless)
+        {
+            _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+            _userSkills = SkillDiscoveryService.DiscoverUserSkills();
+        }
+
         LoadPersistedAgents();
-        RefreshAllAgentsStartupInfo();
-        RefreshProjectSkills(SelectedAgent?.WorkingDirectory);
+        if (isHeadless)
+        {
+            RefreshAllAgentsStartupInfo();
+            RefreshProjectSkills(SelectedAgent?.WorkingDirectory);
+        }
+
         RebuildSlashCommands();
+    }
+
+    public async Task InitializeBackgroundStartupAsync()
+    {
+        if (SelectedAgent is { HasLoadedTranscript: false } selected)
+        {
+            await selected.EnsureTranscriptLoadedAsync();
+        }
+
+        var profileOverride = _userProfileOverride;
+        var configuredClaudePath = _config.ClaudePath;
+        var scanResult = await Task.Run(() =>
+        {
+            var claudePath = ClaudeLocator.FindClaudeExecutable(configuredClaudePath);
+            var voiceMode = ClaudeSettingsReader.Read(null, profileOverride is not null ? Path.Combine(profileOverride, ".claude") : null).VoiceMode;
+            var userSkills = SkillDiscoveryService.DiscoverUserSkills();
+            return (claudePath, voiceMode, userSkills);
+        }).ConfigureAwait(false);
+
+        DispatchToUi(() =>
+        {
+            _claudePath = scanResult.claudePath;
+            _detectedClaudeVoiceMode = scanResult.voiceMode;
+            _userSkills = scanResult.userSkills;
+            RefreshAllAgentsStartupInfo();
+            RefreshProjectSkills(SelectedAgent?.WorkingDirectory);
+            RebuildSlashCommands();
+        });
+
+        var pendingAgents = _allAgents.Where(a => !a.HasLoadedTranscript).ToList();
+        foreach (var agent in pendingAgents)
+        {
+            if (agent.HasLoadedTranscript)
+            {
+                continue;
+            }
+
+            await agent.EnsureTranscriptLoadedAsync().ConfigureAwait(false);
+            await Task.Delay(25).ConfigureAwait(false);
+        }
     }
 
     public KeybindRegistry Keybinds { get; private set; }
@@ -1139,6 +1191,11 @@ public sealed partial class MainViewModel : ObservableObject
             newValue.ConversationUpdated += HandleActiveConversationUpdated;
             newValue.CompactRequested += HandleCompactRequested;
             newValue.PropertyChanged += OnSelectedConversationPropertyChanged;
+            if (!newValue.HasLoadedTranscript)
+            {
+                _ = newValue.EnsureTranscriptLoadedAsync();
+            }
+
             if (!_isBatchSelecting && SelectedSubagent is null)
             {
                 newValue.MarkViewed();

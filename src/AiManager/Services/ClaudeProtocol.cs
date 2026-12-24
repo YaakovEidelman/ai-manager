@@ -284,9 +284,18 @@ public static class ClaudeProtocol
         }
     }
 
+    private static bool MayContainHandledEventType(ReadOnlySpan<char> span) =>
+        span.IndexOf("\"assistant\"", StringComparison.Ordinal) >= 0 ||
+        span.IndexOf("\"user\"", StringComparison.Ordinal) >= 0 ||
+        span.IndexOf("\"system\"", StringComparison.Ordinal) >= 0 ||
+        span.IndexOf("\"result\"", StringComparison.Ordinal) >= 0 ||
+        span.IndexOf("\"stream_event\"", StringComparison.Ordinal) >= 0 ||
+        span.IndexOf("\"control_request\"", StringComparison.Ordinal) >= 0 ||
+        span.IndexOf("\"control_response\"", StringComparison.Ordinal) >= 0;
+
     public static IReadOnlyList<ClaudeEvent> ParseStreamLine(string line)
     {
-        if (string.IsNullOrWhiteSpace(line))
+        if (string.IsNullOrWhiteSpace(line) || !MayContainHandledEventType(line.AsSpan()))
         {
             return [];
         }

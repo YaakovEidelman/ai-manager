@@ -318,7 +318,7 @@ public sealed partial class MainWindow : Window
                 vm.SelectAdjacentSearchResult(-1);
                 if (vm.SelectedSearchResult is { } selectedMatch)
                 {
-                    SearchModal.BringResultIntoView(selectedMatch);
+                    _searchModal?.BringResultIntoView(selectedMatch);
                 }
 
                 e.Handled = true;
@@ -328,7 +328,7 @@ public sealed partial class MainWindow : Window
                 vm.SelectAdjacentSearchResult(1);
                 if (vm.SelectedSearchResult is { } selectedMatch)
                 {
-                    SearchModal.BringResultIntoView(selectedMatch);
+                    _searchModal?.BringResultIntoView(selectedMatch);
                 }
 
                 e.Handled = true;
@@ -344,14 +344,14 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsRawJsonModalOpen)
         {
-            if (!RawJsonModal.IsSearchFocused)
+            if (_rawJsonModal is not { IsSearchFocused: true })
             {
                 if (e.Key == Key.Up)
                 {
                     vm.SelectAdjacentRawJsonEntry(-1);
                     if (vm.SelectedRawJsonEntry is { } selectedEntry)
                     {
-                        RawJsonModal.ScrollEntryIntoView(selectedEntry);
+                        _rawJsonModal?.ScrollEntryIntoView(selectedEntry);
                     }
 
                     e.Handled = true;
@@ -361,7 +361,7 @@ public sealed partial class MainWindow : Window
                     vm.SelectAdjacentRawJsonEntry(1);
                     if (vm.SelectedRawJsonEntry is { } selectedEntry)
                     {
-                        RawJsonModal.ScrollEntryIntoView(selectedEntry);
+                        _rawJsonModal?.ScrollEntryIntoView(selectedEntry);
                     }
 
                     e.Handled = true;
@@ -378,12 +378,12 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsPermissionsModalOpen)
         {
-            if (PermissionsModal.IsRuleInputFocused && e.Key == Key.Enter)
+            if (_permissionsModal is { IsRuleInputFocused: true } && e.Key == Key.Enter)
             {
                 vm.AddCustomAllowRule();
                 e.Handled = true;
             }
-            else if (!PermissionsModal.IsRuleInputFocused &&
+            else if (_permissionsModal is not { IsRuleInputFocused: true } &&
                      vm.Keybinds.TryMatch(e.Key, e.KeyModifiers, KeybindScope.Modal, out var permModalAction) &&
                      permModalAction == AppAction.RefreshModal)
             {
@@ -1012,7 +1012,7 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     vm.OpenShortcutsModal();
-                    Dispatcher.UIThread.Post(() => SettingsModal.FocusShortcutsSearch(), DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => EnsureSettingsModal().FocusShortcutsSearch(), DispatcherPriority.Background);
                 }
                 return true;
 

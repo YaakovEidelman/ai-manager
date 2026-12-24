@@ -137,9 +137,22 @@ public sealed partial class ChatSearchViewModel : ObservableObject
             return;
         }
 
+        var openAgents = _getOpenAgents();
+        var unloaded = openAgents.Where(a => !a.HasLoadedTranscript).ToList();
+        if (unloaded.Count > 0)
+        {
+            IsSearchingHistory = true;
+            StatusSummary = "Loading chat transcripts...";
+            await Task.WhenAll(unloaded.Select(a => a.EnsureTranscriptLoadedAsync()));
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+
         var prevId = SelectedResult?.Id;
         var restrictAgent = Scope == "current" ? _getSelectedAgent() : null;
-        var openMatches = ChatSearchService.SearchOpenAgents(_getOpenAgents(), trimmed, restrictAgent);
+        var openMatches = ChatSearchService.SearchOpenAgents(openAgents, trimmed, restrictAgent);
         ReplaceResults(openMatches, prevId);
 
         if (Scope != "history")

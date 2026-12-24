@@ -13,16 +13,164 @@ namespace AiManager.ViewModels;
 
 public sealed partial class AgentViewModel : ObservableObject
 {
+    public void MarkTranscriptDeferred(string? projectsDirOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(SessionId))
+        {
+            _hasLoadedTranscript = true;
+            return;
+        }
+
+        _deferredProjectsDirOverride = projectsDirOverride;
+        _hasLoadedTranscript = false;
+    }
+
+    public void EnsureTranscriptLoadedSync(string? projectsDirOverride = null)
+    {
+        if (_hasLoadedTranscript)
+        {
+            return;
+        }
+
+        LoadTranscriptFromDisk(projectsDirOverride ?? _deferredProjectsDirOverride);
+        _hasLoadedTranscript = true;
+    }
+
+    public Task EnsureTranscriptLoadedAsync(string? projectsDirOverride = null)
+    {
+        if (_hasLoadedTranscript || string.IsNullOrWhiteSpace(SessionId))
+        {
+            _hasLoadedTranscript = true;
+            return Task.CompletedTask;
+        }
+
+        lock (_transcriptLoadLock)
+        {
+            if (_hasLoadedTranscript)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (_transcriptLoadTask is { IsCompleted: false } existing)
+            {
+                return existing;
+            }
+
+            var overrideDir = projectsDirOverride ?? _deferredProjectsDirOverride;
+            var sessionId = SessionId;
+            var workDir = WorkingDirectory;
+            _transcriptLoadTask = LoadTranscriptCoreAsync(workDir, sessionId, overrideDir);
+            return _transcriptLoadTask;
+        }
+    }
+
+    private async Task LoadTranscriptCoreAsync(string workDir, string sessionId, string? projectsDirOverride)
+    {
+        var path = await Task.Run(() => PlatformPaths.FindTranscriptPath(workDir, sessionId, projectsDirOverride)).ConfigureAwait(false);
+        if (path is null || !File.Exists(path))
+        {
+            var branch = await Task.Run(() => GitBranchReader.ReadBranch(workDir)).ConfigureAwait(false);
+            var emptyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _dispatch(() =>
+            {
+                GitBranch = branch;
+                _hasLoadedTranscript = true;
+                emptyTcs.TrySetResult();
+            });
+            await emptyTcs.Task.ConfigureAwait(false);
+            return;
+        }
+
+        var parseResult = await Task.Run(() =>
+        {
+            var snapshot = TranscriptLoader.ParseFileOffThread(path, RawJsonBuffer.MaxEntries);
+            var branch = GitBranchReader.ReadBranch(workDir);
+            return (snapshot, branch);
+        }).ConfigureAwait(false);
+
+        var applyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dispatch(() =>
+        {
+            try
+            {
+                if (!string.Equals(SessionId, sessionId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                ApplyParsedTranscriptSnapshot(path, parseResult.snapshot, parseResult.branch);
+            }
+            finally
+            {
+                applyTcs.TrySetResult();
+            }
+        });
+        await applyTcs.Task.ConfigureAwait(false);
+    }
+
+    private void ApplyParsedTranscriptSnapshot(
+        string transcriptPath,
+        ParsedTranscriptSnapshot snapshot,
+        string? branch)
+    {
+        _isLoadingTranscript = true;
+        try
+        {
+            BackgroundTasks.Clear();
+            _toolMetaById.Clear();
+            _subagentPromptByToolUseId.Clear();
+            _subagentParentByToolUseId.Clear();
+            _permissions.ClearBlocked();
+            OnPropertyChanged(nameof(HasBlockedPermissions));
+            OnPropertyChanged(nameof(PermissionsButtonLabel));
+            BlockedPermissionsChanged?.Invoke();
+            _rawJson.Clear();
+            _todoTracker.Clear();
+            IsTodoPanelDismissed = false;
+            NotifyTodoStateChanged();
+            _usageTracker.Reset(ModelName);
+            SyncUsagePropertiesFromTracker();
+
+            _builder = snapshot.Builder;
+            Items.Clear();
+            foreach (var item in snapshot.Items)
+            {
+                Items.Add(item);
+            }
+
+            foreach (var ev in snapshot.MetadataEvents)
+            {
+                ApplyMetadataEvent(ev);
+            }
+
+            _rawJson.LoadLines(snapshot.TailRawLines, snapshot.TotalRawLines);
+            OnPropertyChanged(nameof(HasRawJsonEntries));
+            OnPropertyChanged(nameof(RawJsonCountText));
+            OnPropertyChanged(nameof(RawJsonButtonLabel));
+            LoadHistoricalSubagentsFromDisk(transcriptPath);
+            GitBranch = branch;
+            _hasLoadedTranscript = true;
+            NotifyTasksChanged();
+            ConversationUpdated?.Invoke();
+        }
+        finally
+        {
+            _isLoadingTranscript = false;
+        }
+    }
+
     public void LoadTranscriptFromDisk(string? projectsDirOverride = null)
     {
         if (string.IsNullOrWhiteSpace(SessionId))
         {
+            _hasLoadedTranscript = true;
             return;
         }
 
         var path = PlatformPaths.FindTranscriptPath(WorkingDirectory, SessionId, projectsDirOverride);
         if (path is null)
         {
+            _hasLoadedTranscript = true;
             return;
         }
 
@@ -32,6 +180,7 @@ public sealed partial class AgentViewModel : ObservableObject
             LoadTranscriptFromPath(path);
             LoadHistoricalSubagentsFromDisk(path);
             RefreshGitBranch();
+            _hasLoadedTranscript = true;
         }
         finally
         {
@@ -45,6 +194,8 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             return;
         }
+
+        _hasLoadedTranscript = true;
 
         BackgroundTasks.Clear();
         _toolMetaById.Clear();
@@ -1194,6 +1345,11 @@ public sealed partial class AgentViewModel : ObservableObject
         bool? autoRemoteControl,
         string? slashDescription = null)
     {
+        if (!_hasLoadedTranscript)
+        {
+            await EnsureTranscriptLoadedAsync();
+        }
+
         if (IsClearSlashCommand(trimmed))
         {
             CancelInterruptAckGrace();

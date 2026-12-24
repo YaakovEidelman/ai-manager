@@ -85,6 +85,135 @@ public sealed partial class MainWindow : Window
     private bool _voiceHoldTargetsSideChat;
     private LiveDictationAnchor? _mainVoiceAnchor;
     private LiveDictationAnchor? _sideChatVoiceAnchor;
+    private AiManager.Views.Modals.SettingsModalView? _settingsModal;
+    private AiManager.Views.Modals.ShellsModalView? _shellsModal;
+    private AiManager.Views.Modals.PromptInspectorModalView? _promptInspectorModal;
+    private AiManager.Views.Modals.RawJsonModalView? _rawJsonModal;
+    private AiManager.Views.Modals.PermissionsModalView? _permissionsModal;
+    private AiManager.Views.Modals.SearchModalView? _searchModal;
+    private AiManager.Views.Modals.HostModalView? _hostModal;
+    private AiManager.Views.Modals.ConfirmModalsView? _confirmModals;
+    private AiManager.Views.Modals.GitDiffModalView? _gitDiffModal;
+
+    private AiManager.Views.Modals.SettingsModalView EnsureSettingsModal()
+    {
+        if (_settingsModal is null)
+        {
+            _settingsModal = new AiManager.Views.Modals.SettingsModalView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_settingsModal);
+        }
+
+        return _settingsModal;
+    }
+
+    private AiManager.Views.Modals.ShellsModalView EnsureShellsModal()
+    {
+        if (_shellsModal is null)
+        {
+            _shellsModal = new AiManager.Views.Modals.ShellsModalView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_shellsModal);
+        }
+
+        return _shellsModal;
+    }
+
+    private AiManager.Views.Modals.PromptInspectorModalView EnsurePromptInspectorModal()
+    {
+        if (_promptInspectorModal is null)
+        {
+            _promptInspectorModal = new AiManager.Views.Modals.PromptInspectorModalView { DataContext = ViewModel?.PromptInspector };
+            ModalOverlayHost.Children.Add(_promptInspectorModal);
+        }
+
+        return _promptInspectorModal;
+    }
+
+    private AiManager.Views.Modals.RawJsonModalView EnsureRawJsonModal()
+    {
+        if (_rawJsonModal is null)
+        {
+            _rawJsonModal = new AiManager.Views.Modals.RawJsonModalView { DataContext = ViewModel?.RawJsonInspector };
+            ModalOverlayHost.Children.Add(_rawJsonModal);
+        }
+
+        return _rawJsonModal;
+    }
+
+    private AiManager.Views.Modals.PermissionsModalView EnsurePermissionsModal()
+    {
+        if (_permissionsModal is null)
+        {
+            _permissionsModal = new AiManager.Views.Modals.PermissionsModalView { DataContext = ViewModel?.PermissionsDashboard };
+            ModalOverlayHost.Children.Add(_permissionsModal);
+        }
+
+        return _permissionsModal;
+    }
+
+    private AiManager.Views.Modals.SearchModalView EnsureSearchModal()
+    {
+        if (_searchModal is null)
+        {
+            _searchModal = new AiManager.Views.Modals.SearchModalView { DataContext = ViewModel?.ChatSearch };
+            ModalOverlayHost.Children.Add(_searchModal);
+        }
+
+        return _searchModal;
+    }
+
+    private AiManager.Views.Modals.HostModalView EnsureHostModal()
+    {
+        if (_hostModal is null)
+        {
+            _hostModal = new AiManager.Views.Modals.HostModalView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_hostModal);
+        }
+
+        return _hostModal;
+    }
+
+    private AiManager.Views.Modals.ConfirmModalsView EnsureConfirmModals()
+    {
+        if (_confirmModals is null)
+        {
+            _confirmModals = new AiManager.Views.Modals.ConfirmModalsView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_confirmModals);
+        }
+
+        return _confirmModals;
+    }
+
+    private AiManager.Views.Modals.GitDiffModalView EnsureGitDiffModal()
+    {
+        if (_gitDiffModal is null)
+        {
+            _gitDiffModal = new AiManager.Views.Modals.GitDiffModalView { DataContext = ViewModel?.GitDiff };
+            ModalOverlayHost.Children.Add(_gitDiffModal);
+        }
+
+        return _gitDiffModal;
+    }
+
+    private void SyncMaterializedModalContexts(MainViewModel? vm)
+    {
+        if (_settingsModal is not null) _settingsModal.DataContext = vm;
+        if (_shellsModal is not null) _shellsModal.DataContext = vm;
+        if (_promptInspectorModal is not null) _promptInspectorModal.DataContext = vm?.PromptInspector;
+        if (_rawJsonModal is not null) _rawJsonModal.DataContext = vm?.RawJsonInspector;
+        if (_permissionsModal is not null) _permissionsModal.DataContext = vm?.PermissionsDashboard;
+        if (_searchModal is not null) _searchModal.DataContext = vm?.ChatSearch;
+        if (_hostModal is not null) _hostModal.DataContext = vm;
+        if (_confirmModals is not null) _confirmModals.DataContext = vm;
+        if (_gitDiffModal is not null) _gitDiffModal.DataContext = vm?.GitDiff;
+    }
+
+    private void OnGitDiffPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(GitDiffViewModel.IsOpen) && ViewModel?.GitDiff.IsOpen == true)
+        {
+            EnsureGitDiffModal();
+        }
+    }
 
     public MainWindow()
     {
@@ -143,6 +272,7 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.VoiceDictationCancelled -= OnMainVoiceDictationCancelled;
             _subscribedViewModel.InsertVoiceTranscriptRequested -= OnInsertVoiceTranscriptRequested;
             _subscribedViewModel.CopyToClipboardRequested -= OnCopyToClipboardRequested;
+            _subscribedViewModel.GitDiff.PropertyChanged -= OnGitDiffPropertyChanged;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             HookActiveSideChat(null);
             _subscribedViewModel = null;
@@ -180,7 +310,9 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.VoiceDictationCancelled += OnMainVoiceDictationCancelled;
         _subscribedViewModel.InsertVoiceTranscriptRequested += OnInsertVoiceTranscriptRequested;
         _subscribedViewModel.CopyToClipboardRequested += OnCopyToClipboardRequested;
+        _subscribedViewModel.GitDiff.PropertyChanged += OnGitDiffPropertyChanged;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        SyncMaterializedModalContexts(_subscribedViewModel);
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
         HookActiveSideChat(_subscribedViewModel.ActiveSideChat);
         SyncSidebarInstant(_subscribedViewModel.IsSidebarOpen);
@@ -259,7 +391,7 @@ public sealed partial class MainWindow : Window
 
     private void OnFocusGroupModalRequested()
     {
-        Dispatcher.UIThread.Post(() => ConfirmModals.FocusGroupNameInput(), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => EnsureConfirmModals().FocusGroupNameInput(), DispatcherPriority.Background);
     }
 
     private void OnFocusNotesRequested()
@@ -436,11 +568,62 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (e.PropertyName == nameof(MainViewModel.IsSettingsOpen))
+        {
+            if (ViewModel.IsSettingsOpen)
+            {
+                EnsureSettingsModal();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsPromptModalOpen))
+        {
+            if (ViewModel.IsPromptModalOpen)
+            {
+                EnsurePromptInspectorModal();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsPermissionsModalOpen))
+        {
+            if (ViewModel.IsPermissionsModalOpen)
+            {
+                EnsurePermissionsModal();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsHostModalOpen))
+        {
+            if (ViewModel.IsHostModalOpen)
+            {
+                EnsureHostModal();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName is nameof(MainViewModel.IsDeleteAgentConfirmOpen) or nameof(MainViewModel.IsDeleteGroupConfirmOpen) or nameof(MainViewModel.IsGroupModalOpen))
+        {
+            if (ViewModel.IsDeleteAgentConfirmOpen || ViewModel.IsDeleteGroupConfirmOpen || ViewModel.IsGroupModalOpen)
+            {
+                EnsureConfirmModals();
+            }
+
+            return;
+        }
+
         if (e.PropertyName == nameof(MainViewModel.IsSearchModalOpen))
         {
             if (ViewModel.IsSearchModalOpen)
             {
-                Dispatcher.UIThread.Post(() => SearchModal.FocusSearchInput(), DispatcherPriority.Background);
+                EnsureSearchModal();
+                Dispatcher.UIThread.Post(() => EnsureSearchModal().FocusSearchInput(), DispatcherPriority.Background);
             }
 
             return;
@@ -448,9 +631,13 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(MainViewModel.IsRawJsonModalOpen))
         {
-            if (ViewModel.IsRawJsonModalOpen && ViewModel.SelectedRawJsonEntry is { } selectedEntry)
+            if (ViewModel.IsRawJsonModalOpen)
             {
-                Dispatcher.UIThread.Post(() => RawJsonModal.ScrollEntryIntoView(selectedEntry), DispatcherPriority.Render);
+                EnsureRawJsonModal();
+                if (ViewModel.SelectedRawJsonEntry is { } selectedEntry)
+                {
+                    Dispatcher.UIThread.Post(() => EnsureRawJsonModal().ScrollEntryIntoView(selectedEntry), DispatcherPriority.Render);
+                }
             }
 
             return;
@@ -463,6 +650,7 @@ public sealed partial class MainWindow : Window
 
         if (ViewModel.IsShellsModalOpen)
         {
+            EnsureShellsModal();
             StartShellsTimer();
         }
         else
@@ -697,11 +885,12 @@ public sealed partial class MainWindow : Window
     {
         if (ViewModel is { IsShellsModalOpen: true, SelectedShellTask.IsRunning: true })
         {
-            var wasNearBottom = ShellsModal.IsOutputNearBottom();
+            var modal = EnsureShellsModal();
+            var wasNearBottom = modal.IsOutputNearBottom();
             ViewModel.RefreshSelectedShellOutput();
             if (wasNearBottom)
             {
-                Dispatcher.UIThread.Post(() => ShellsModal.ScrollOutputToEnd(), DispatcherPriority.Render);
+                Dispatcher.UIThread.Post(() => _shellsModal?.ScrollOutputToEnd(), DispatcherPriority.Render);
             }
         }
     }
