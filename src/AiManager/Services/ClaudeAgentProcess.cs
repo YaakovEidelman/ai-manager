@@ -54,7 +54,11 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         IReadOnlyDictionary<string, string>? extraEnvironment = null,
         bool enableChrome = true,
         string? model = null,
-        string? effortLevel = null)
+        string? effortLevel = null,
+        bool noSessionPersistence = false,
+        string? appendSystemPrompt = null,
+        string? tools = null,
+        string? allowedTools = null)
     {
         if (IsRunning)
         {
@@ -153,6 +157,29 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             {
                 psi.ArgumentList.Add("--fork-session");
             }
+        }
+
+        if (noSessionPersistence)
+        {
+            psi.ArgumentList.Add("--no-session-persistence");
+        }
+
+        if (!string.IsNullOrWhiteSpace(appendSystemPrompt))
+        {
+            psi.ArgumentList.Add("--append-system-prompt");
+            psi.ArgumentList.Add(appendSystemPrompt);
+        }
+
+        if (tools is not null)
+        {
+            psi.ArgumentList.Add("--tools");
+            psi.ArgumentList.Add(tools);
+        }
+
+        if (!string.IsNullOrWhiteSpace(allowedTools))
+        {
+            psi.ArgumentList.Add("--allowedTools");
+            psi.ArgumentList.Add(allowedTools);
         }
 
         SanitizeChildEnvironment(psi.Environment);

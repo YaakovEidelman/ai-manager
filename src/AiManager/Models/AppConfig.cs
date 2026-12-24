@@ -19,4 +19,6 @@ public sealed class AppConfig
     public string? LastSelectedSubagentId { get; set; }
     public bool? AutoApprovePermissions { get; set; }
     public int? AutoApprovePermissionDelaySeconds { get; set; }
+    public string? VoiceMode { get; set; }
+    public string? WhisperModel { get; set; }
 }

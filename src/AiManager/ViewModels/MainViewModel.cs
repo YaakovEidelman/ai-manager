@@ -54,6 +54,11 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _pendingRestoreSubagentId;
     private string? _pendingRestoreAgentId;
     private readonly string? _userProfileOverride;
+    private readonly IMicrophoneRecorder _mainMicRecorder;
+    private readonly Func<IMicrophoneRecorder> _sideChatMicFactory;
+    private readonly IVoiceTranscriptionService _voiceTranscriber;
+    private readonly Dictionary<string, SideChatViewModel> _sideChatsByAgentId = new(StringComparer.Ordinal);
+    private string? _detectedClaudeVoiceMode;
 
     internal bool IsBatchSelecting => _isBatchSelecting;
 
@@ -61,12 +66,23 @@ public sealed partial class MainViewModel : ObservableObject
     {
     }
 
-    public MainViewModel(AgentStore store, ClaudeSessionCatalog? catalog = null, string? userProfileOverride = null)
+    public MainViewModel(
+        AgentStore store,
+        ClaudeSessionCatalog? catalog = null,
+        string? userProfileOverride = null,
+        IMicrophoneRecorder? microphoneRecorder = null,
+        IVoiceTranscriptionService? voiceTranscriber = null,
+        Func<IMicrophoneRecorder>? sideChatMicFactory = null)
     {
         _store = store;
         _userProfileOverride = userProfileOverride;
         _catalog = catalog ?? new ClaudeSessionCatalog();
         _config = _store.LoadConfig();
+        _mainMicRecorder = microphoneRecorder ?? new PlatformMicrophoneRecorder();
+        _sideChatMicFactory = sideChatMicFactory ?? (() => new PlatformMicrophoneRecorder());
+        _voiceTranscriber = voiceTranscriber ?? new WhisperVoiceService();
+        Voice = new VoiceDictationController(_mainMicRecorder, _voiceTranscriber);
+        _detectedClaudeVoiceMode = ClaudeSettingsReader.Read(null, _userProfileOverride is not null ? Path.Combine(_userProfileOverride, ".claude") : null).VoiceMode;
         _isSidebarOpen = _config.IsSidebarOpen ?? true;
         DetectedDesktopScale = OperatingSystem.IsLinux() ? DisplayScaleService.DetectLinuxDesktopScale() : 1.0;
         _configuredUiScale = _config.UiScale is > 0 ? DisplayScaleService.ClampScale(_config.UiScale.Value) : null;
@@ -94,6 +110,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public KeybindRegistry Keybinds { get; private set; }
     public SessionsManagerViewModel SessionsManager { get; }
+    public VoiceDictationController Voice { get; }
     public double DetectedDesktopScale { get; }
 
     public ObservableCollection<AgentViewModel> NeedsYouAgents { get; } = [];
@@ -473,6 +490,19 @@ public sealed partial class MainViewModel : ObservableObject
     private string _settingsAutoApproveDelayText = "5";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsVoiceModeHold))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsVoiceModeToggle))]
+    private string _settingsVoiceMode = "hold";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsWhisperTinyEn))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsWhisperBaseEn))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsWhisperSmallEn))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsWhisperBase))]
+    [NotifyPropertyChangedFor(nameof(SettingsVoiceModelStatus))]
+    private string _settingsWhisperModel = WhisperVoiceService.DefaultModelId;
+
+    [ObservableProperty]
     private bool _isRefreshingModels;
 
     [ObservableProperty]
@@ -848,6 +878,43 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsSettingsAutoApproveOff => !SettingsAutoApprovePermissions;
     public bool AutoApprovePermissions => _config.AutoApprovePermissions ?? false;
     public int AutoApprovePermissionDelaySeconds => Math.Clamp(_config.AutoApprovePermissionDelaySeconds ?? 5, 0, 60);
+    public string EffectiveVoiceMode => !string.IsNullOrWhiteSpace(_config.VoiceMode)
+        ? _config.VoiceMode.Trim().ToLowerInvariant()
+        : !string.IsNullOrWhiteSpace(_detectedClaudeVoiceMode)
+            ? _detectedClaudeVoiceMode!
+            : "hold";
+    public bool IsVoiceHoldMode => string.Equals(EffectiveVoiceMode, "hold", StringComparison.OrdinalIgnoreCase);
+    public string EffectiveWhisperModel => WhisperVoiceService.ResolveModel(_config.WhisperModel).Id;
+    public bool IsSettingsVoiceModeHold => string.Equals(SettingsVoiceMode, "hold", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsVoiceModeToggle => string.Equals(SettingsVoiceMode, "toggle", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsWhisperTinyEn => string.Equals(SettingsWhisperModel, "tiny.en", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsWhisperBaseEn => string.Equals(SettingsWhisperModel, "base.en", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsWhisperSmallEn => string.Equals(SettingsWhisperModel, "small.en", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsWhisperBase => string.Equals(SettingsWhisperModel, "base", StringComparison.OrdinalIgnoreCase);
+    public string SettingsVoiceModelStatus
+    {
+        get
+        {
+            var opt = WhisperVoiceService.ResolveModel(SettingsWhisperModel);
+            return _voiceTranscriber.IsModelDownloaded(opt.Id)
+                ? $"{opt.Label} is downloaded and ready for offline dictation."
+                : $"{opt.Label} ({opt.SizeLabel}) will download automatically the first time you dictate.";
+        }
+    }
+    public string VoiceButtonTooltip
+    {
+        get
+        {
+            var shortcut = Keybinds.GetDisplayShortcut(AppAction.VoiceDictation);
+            var modeVerb = IsVoiceHoldMode ? "hold" : "press";
+            return string.IsNullOrWhiteSpace(shortcut)
+                ? "click to dictate"
+                : $"{modeVerb} {shortcut} or click to dictate";
+        }
+    }
+    public bool IsSelectedSideChatWorking => SelectedAgent is not null &&
+                                             _sideChatsByAgentId.TryGetValue(SelectedAgent.Id, out var sc) &&
+                                             sc.IsWorking;
     public bool IsSettingsRcDefault => string.IsNullOrWhiteSpace(SettingsAutoRemoteControl);
     public bool IsSettingsRcOn => string.Equals(SettingsAutoRemoteControl, "true", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsRcOff => string.Equals(SettingsAutoRemoteControl, "false", StringComparison.OrdinalIgnoreCase);
@@ -916,6 +983,8 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? FocusTerminalRequested;
     public event Action? RequestAppExit;
     public event Action<AgentViewModel>? AgentRemoved;
+    public event Action<SideChatViewModel, string?>? OpenSideChatRequested;
+    public event Action<string>? InsertVoiceTranscriptRequested;
 
     partial void OnInputTextChanged(string value)
     {
@@ -2080,6 +2149,12 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(PreviousMessageTooltip));
         OnPropertyChanged(nameof(NextMessageTooltip));
         OnPropertyChanged(nameof(ComposerQueueHint));
+        OnPropertyChanged(nameof(VoiceButtonTooltip));
+        var voiceShortcut = Keybinds.GetDisplayShortcut(AppAction.VoiceDictation);
+        foreach (var sideChat in _sideChatsByAgentId.Values)
+        {
+            sideChat.RefreshVoiceTooltip(voiceShortcut);
+        }
         RefreshShortcutsCatalog();
     }
 
@@ -2773,6 +2848,15 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (TryParseBtwSlashCommand(text, out var btwQuestion))
+        {
+            InputText = string.Empty;
+            IsSlashPopupOpen = false;
+            IsMentionPopupOpen = false;
+            OpenSideChat(targetAgent, string.IsNullOrWhiteSpace(btwQuestion) ? null : btwQuestion);
+            return;
+        }
+
         ExitPromptHistoryBrowsing(persistDraft: false);
         targetAgent.RecordSentPrompt(text);
 
@@ -3252,6 +3336,9 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsEnableChrome = EnableChrome;
         SettingsAutoApprovePermissions = AutoApprovePermissions;
         SettingsAutoApproveDelayText = AutoApprovePermissionDelaySeconds.ToString(CultureInfo.InvariantCulture);
+        SettingsVoiceMode = EffectiveVoiceMode;
+        SettingsWhisperModel = EffectiveWhisperModel;
+        OnPropertyChanged(nameof(SettingsVoiceModelStatus));
         SettingsAutoRemoteControl = _config.AutoRemoteControl switch
         {
             true => "true",
@@ -3335,6 +3422,101 @@ public sealed partial class MainViewModel : ObservableObject
         (AutoApprovePermissions, AutoApprovePermissionDelaySeconds);
 
     [RelayCommand]
+    public void SetSettingsVoiceMode(string value)
+    {
+        SettingsVoiceMode = string.Equals(value?.Trim(), "toggle", StringComparison.OrdinalIgnoreCase)
+            ? "toggle"
+            : "hold";
+    }
+
+    [RelayCommand]
+    public void SetSettingsWhisperModel(string value)
+    {
+        SettingsWhisperModel = WhisperVoiceService.ResolveModel(value).Id;
+    }
+
+    public SideChatViewModel GetOrCreateSideChat(AgentViewModel agent)
+    {
+        if (_sideChatsByAgentId.TryGetValue(agent.Id, out var existing))
+        {
+            existing.RefreshVoiceTooltip(Keybinds.GetDisplayShortcut(AppAction.VoiceDictation));
+            return existing;
+        }
+
+        var sideChat = new SideChatViewModel(
+            agent,
+            _sideChatMicFactory(),
+            _voiceTranscriber,
+            () => _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath),
+            () => GetMergedEnvironmentFor(agent),
+            () => DisableHooks,
+            () => EffectiveWhisperModel,
+            () => IsVoiceHoldMode);
+        sideChat.RefreshVoiceTooltip(Keybinds.GetDisplayShortcut(AppAction.VoiceDictation));
+        sideChat.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SideChatViewModel.IsWorking))
+            {
+                OnPropertyChanged(nameof(IsSelectedSideChatWorking));
+            }
+        };
+        _sideChatsByAgentId[agent.Id] = sideChat;
+        OnPropertyChanged(nameof(IsSelectedSideChatWorking));
+        return sideChat;
+    }
+
+    public SideChatViewModel? OpenSideChat(AgentViewModel? agent = null, string? initialQuestion = null)
+    {
+        var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
+        if (target is null)
+        {
+            return null;
+        }
+
+        var sideChat = GetOrCreateSideChat(target);
+        OpenSideChatRequested?.Invoke(sideChat, initialQuestion);
+        return sideChat;
+    }
+
+    [RelayCommand]
+    public void OpenSideChatForSelected()
+    {
+        _ = OpenSideChat(null, null);
+    }
+
+    [RelayCommand]
+    public Task ToggleVoiceDictationAsync()
+    {
+        var context = SelectedAgent?.Name;
+        return Voice.ToggleAsync(EffectiveWhisperModel, context, t => InsertVoiceTranscriptRequested?.Invoke(t));
+    }
+
+    [RelayCommand]
+    public Task CancelVoiceDictationAsync() => Voice.CancelAsync();
+
+    public void DisposeSideChatForAgent(string agentId)
+    {
+        if (_sideChatsByAgentId.Remove(agentId, out var sideChat))
+        {
+            _ = sideChat.DisposeAsync();
+            OnPropertyChanged(nameof(IsSelectedSideChatWorking));
+        }
+    }
+
+    public async Task DisposeAllSideChatsAsync()
+    {
+        var list = _sideChatsByAgentId.Values.ToList();
+        _sideChatsByAgentId.Clear();
+        foreach (var sc in list)
+        {
+            await sc.DisposeAsync().ConfigureAwait(false);
+        }
+
+        await Voice.DisposeAsync().ConfigureAwait(false);
+        _voiceTranscriber.Dispose();
+    }
+
+    [RelayCommand]
     public void SetSettingsAutoRemoteControl(string value)
     {
         SettingsAutoRemoteControl = value?.Trim() ?? string.Empty;
@@ -3368,8 +3550,21 @@ public sealed partial class MainViewModel : ObservableObject
         var clampedAutoDelay = Math.Clamp(parsedAutoDelay, 0, 60);
         _config.AutoApprovePermissionDelaySeconds = clampedAutoDelay;
         SettingsAutoApproveDelayText = clampedAutoDelay.ToString(CultureInfo.InvariantCulture);
+        _config.VoiceMode = string.Equals(SettingsVoiceMode, "toggle", StringComparison.OrdinalIgnoreCase)
+            ? "toggle"
+            : "hold";
+        _config.WhisperModel = WhisperVoiceService.ResolveModel(SettingsWhisperModel).Id;
         OnPropertyChanged(nameof(AutoApprovePermissions));
         OnPropertyChanged(nameof(AutoApprovePermissionDelaySeconds));
+        OnPropertyChanged(nameof(EffectiveVoiceMode));
+        OnPropertyChanged(nameof(IsVoiceHoldMode));
+        OnPropertyChanged(nameof(EffectiveWhisperModel));
+        OnPropertyChanged(nameof(VoiceButtonTooltip));
+        var updatedVoiceKey = Keybinds.GetDisplayShortcut(AppAction.VoiceDictation);
+        foreach (var sc in _sideChatsByAgentId.Values)
+        {
+            sc.RefreshVoiceTooltip(updatedVoiceKey);
+        }
         if (!AutoApprovePermissions)
         {
             foreach (var agent in _allAgents)
@@ -3545,6 +3740,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         foreach (var agent in matches)
         {
+            DisposeSideChatForAgent(agent.Id);
             await agent.StopProcessAsync();
             _allAgents.Remove(agent);
             AgentRemoved?.Invoke(agent);
@@ -4827,6 +5023,7 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedSubagent = null;
         }
 
+        DisposeSideChatForAgent(agent.Id);
         await agent.StopProcessAsync();
         foreach (var child in _allAgents.Where(a => string.Equals(a.Record.ParentAgentId, agent.Id, StringComparison.Ordinal)))
         {
@@ -5128,6 +5325,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (!desiredIds.Contains(_allAgents[i].Id))
             {
                 var removed = _allAgents[i];
+                DisposeSideChatForAgent(removed.Id);
                 removed.DetachProcess();
                 _allAgents.RemoveAt(i);
                 AgentRemoved?.Invoke(removed);
@@ -6122,6 +6320,8 @@ public sealed partial class MainViewModel : ObservableObject
             new("Toggle Built-in Terminal", Keybinds.GetDisplayShortcut(AppAction.ToggleTerminal), "terminal shell bash console drawer", ToggleSelectedTerminal),
             new("Compact Conversation Context", Keybinds.GetDisplayShortcut(AppAction.CompactConversation), "compact context tokens free", () => _ = CompactSelectedAsync()),
             new("Fork Selected Agent", Keybinds.GetDisplayShortcut(AppAction.ForkAgent), "fork branch duplicate split", () => { if (SelectedAgent is not null) _ = ForkAgentAsync(SelectedAgent); }),
+            new("Open Side Chat (/btw)", Keybinds.GetDisplayShortcut(AppAction.OpenSideChat), "side chat btw aside quick question window", () => OpenSideChat()),
+            new("Voice Dictation (Microphone)", Keybinds.GetDisplayShortcut(AppAction.VoiceDictation), "voice mic microphone dictate speak talk audio", () => _ = ToggleVoiceDictationAsync()),
             new("Remove Selected Agent", Keybinds.GetDisplayShortcut(AppAction.RemoveAgent), "delete close remove", () => _ = DeleteSelectedAgentAsync()),
             new("Background Host Status", string.Empty, "host daemon socket pid live sessions background", () => _ = OpenHostModalAsync()),
             new("Stop Background Host & Quit", Keybinds.GetDisplayShortcut(AppAction.ShutdownHostAndQuit), "stop kill shutdown host daemon quit exit all", () => _ = ShutdownHostAndQuitAsync())
@@ -6233,8 +6433,34 @@ public sealed partial class MainViewModel : ObservableObject
         return true;
     }
 
+    public static bool TryParseBtwSlashCommand(string text, out string question)
+    {
+        question = string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        if (string.Equals(trimmed, "/btw", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (trimmed.StartsWith("/btw ", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("/btw\t", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("/btw\n", StringComparison.OrdinalIgnoreCase))
+        {
+            question = trimmed[4..].Trim();
+            return true;
+        }
+
+        return false;
+    }
+
     private static List<SlashCommandInfo> CreateDefaultSlashCommands() =>
     [
+        new("btw", "Ask a quick side question without affecting this chat", "<question>", "app"),
         new("clear", "Start a new session with empty context", "[name]", "app"),
         new("compact", "Summarize conversation to free context", "[instructions]", "claude"),
         new("context", "Show current context usage", string.Empty, "claude"),

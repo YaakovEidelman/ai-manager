@@ -1203,6 +1203,24 @@
                            MaxWidth="300"
                            MaxLines="1"
                            TextTrimming="CharacterEllipsis" />
+                <Button Classes="header-tools-btn"
+                        Click="OpenSideChat_Click"
+                        ToolTip.Tip="open a separate side chat window (/btw)">
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Border Width="6"
+                            Height="6"
+                            CornerRadius="999"
+                            Background="{StaticResource AccentPrimary}"
+                            IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsSelectedSideChatWorking, FallbackValue=False}"
+                            VerticalAlignment="Center" />
+                    <PathIcon Width="13"
+                              Height="13"
+                              Data="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17L4 17.17V4h16v12z"
+                              VerticalAlignment="Center" />
+                    <TextBlock Text="Side chat"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
                 <Button x:Name="ChatToolsButton"
                         Classes="header-tools-btn"
                         Classes.has-alert="{Binding HasBlockedPermissions}"
@@ -1236,6 +1254,7 @@
                     <MenuFlyout Placement="BottomEdgeAlignedRight">
                       <MenuItem Header="search chats" Click="OpenSearch_Click" />
                       <MenuItem Header="sessions" Click="SidebarSessions_Click" />
+                      <MenuItem Header="side chat (/btw)" Click="OpenSideChat_Click" />
                       <Separator />
                       <MenuItem Header="{Binding TerminalButtonLabel}" Click="ToggleTerminal_Click" />
                       <MenuItem Header="{Binding NotesButtonLabel}" Click="ToggleNotes_Click" />
@@ -2032,8 +2051,58 @@
               <Border Classes="composer-box"
                       Classes.shell-mode="{Binding IsShellInputMode}"
                       Classes.slash-mode="{Binding IsSlashInputMode}">
-                <Grid RowDefinitions="Auto,Auto">
+                <Grid RowDefinitions="Auto,Auto,Auto">
                   <Border Grid.Row="0"
+                          Classes="voice-status-bar"
+                          IsVisible="{Binding Voice.IsVoiceBannerVisible}">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+                      <Border Grid.Column="0"
+                              Classes="voice-rec-dot"
+                              IsVisible="{Binding Voice.IsRecording}"
+                              VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="1"
+                                  Orientation="Horizontal"
+                                  Spacing="2"
+                                  Height="18"
+                                  VerticalAlignment="Center"
+                                  IsVisible="{Binding Voice.ShowLevelBars}">
+                        <Border Classes="voice-level-bar" Height="{Binding Voice.VoiceBar1Height}" />
+                        <Border Classes="voice-level-bar" Height="{Binding Voice.VoiceBar2Height}" />
+                        <Border Classes="voice-level-bar" Height="{Binding Voice.VoiceBar3Height}" />
+                        <Border Classes="voice-level-bar" Height="{Binding Voice.VoiceBar4Height}" />
+                        <Border Classes="voice-level-bar" Height="{Binding Voice.VoiceBar5Height}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Voice.StatusText}"
+                                   IsVisible="{Binding Voice.IsActive}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextDim}"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Voice.ErrorText}"
+                                   IsVisible="{Binding Voice.HasError}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource DangerText}"
+                                   TextTrimming="CharacterEllipsis" />
+                        <ProgressBar IsVisible="{Binding Voice.IsDownloadingModel}"
+                                     Minimum="0"
+                                     Maximum="100"
+                                     Value="{Binding Voice.DownloadProgress}"
+                                     Height="4" />
+                      </StackPanel>
+                      <TextBlock Grid.Column="3"
+                                 Text="{Binding Voice.ElapsedText}"
+                                 IsVisible="{Binding Voice.IsRecording}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextMuted}"
+                                 VerticalAlignment="Center" />
+                      <Button Grid.Column="4"
+                              Classes="voice-cancel-btn"
+                              IsVisible="{Binding Voice.IsActive}"
+                              Command="{Binding CancelVoiceDictationCommand}"
+                              Content="cancel" />
+                    </Grid>
+                  </Border>
+                  <Border Grid.Row="1"
                           Classes="composer-mode-bar"
                           Classes.shell-mode="{Binding IsShellInputMode}"
                           Classes.slash-mode="{Binding IsSlashInputMode}"
@@ -2080,17 +2149,31 @@
                                  VerticalAlignment="Center" />
                     </Grid>
                   </Border>
-                  <TextBox Grid.Row="1"
-                           x:Name="MessageInput"
-                           Classes="composer-input"
-                           Text="{Binding InputText, Mode=TwoWay}"
-                           PlaceholderText="message claude... (/ commands, @ files, ! shell, enter to send)"
-                           FontSize="{StaticResource FontSizeBody}"
-                           Padding="14,11"
-                           AcceptsReturn="True"
-                           ScrollViewer.VerticalScrollBarVisibility="Auto"
-                           TextWrapping="Wrap"
-                           MaxHeight="160" />
+                  <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0"
+                             x:Name="MessageInput"
+                             Classes="composer-input"
+                             Text="{Binding InputText, Mode=TwoWay}"
+                             PlaceholderText="message claude... (/ commands, @ files, ! shell, enter to send)"
+                             FontSize="{StaticResource FontSizeBody}"
+                             Padding="14,11"
+                             AcceptsReturn="True"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             TextWrapping="Wrap"
+                             MaxHeight="160" />
+                    <Button Grid.Column="1"
+                            Classes="mic-btn"
+                            Classes.recording="{Binding Voice.IsRecording}"
+                            Classes.busy="{Binding Voice.IsTranscribing}"
+                            Command="{Binding ToggleVoiceDictationCommand}"
+                            ToolTip.Tip="{Binding VoiceButtonTooltip}"
+                            Margin="0,0,7,7"
+                            VerticalAlignment="Bottom">
+                      <PathIcon Width="15"
+                                Height="15"
+                                Data="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z" />
+                    </Button>
+                  </Grid>
                 </Grid>
               </Border>
               <StackPanel IsVisible="{Binding IsViewingParentAgent}">
@@ -3251,6 +3334,59 @@
                                    VerticalAlignment="Center" />
                       </StackPanel>
                       <TextBlock Text="Automatically clicks Allow after the chosen delay (0 allows immediately) whenever Claude or a subagent prompts for permission."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="Voice &amp; dictation" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsVoiceModeHold}"
+                                Command="{Binding SetSettingsVoiceModeCommand}"
+                                CommandParameter="hold"
+                                Content="Hold to talk" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsVoiceModeToggle}"
+                                Command="{Binding SetSettingsVoiceModeCommand}"
+                                CommandParameter="toggle"
+                                Content="Toggle (press to start/stop)" />
+                      </StackPanel>
+                      <StackPanel Spacing="5">
+                        <TextBlock Text="Speech model (local offline Whisper)"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}" />
+                        <WrapPanel Orientation="Horizontal">
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperTinyEn}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="tiny.en"
+                                  Content="Fast (tiny.en)"
+                                  Margin="0,0,6,6" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperBaseEn}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="base.en"
+                                  Content="Balanced (base.en)"
+                                  Margin="0,0,6,6" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperSmallEn}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="small.en"
+                                  Content="Accurate (small.en)"
+                                  Margin="0,0,6,6" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperBase}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="base"
+                                  Content="Multilingual (base)"
+                                  Margin="0,0,6,6" />
+                        </WrapPanel>
+                      </StackPanel>
+                      <TextBlock Text="{Binding SettingsVoiceModelStatus}"
                                  FontSize="11.5"
                                  Foreground="{StaticResource TextMuted}"
                                  TextWrapping="Wrap" />

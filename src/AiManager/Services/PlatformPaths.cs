@@ -70,6 +70,8 @@ public static class PlatformPaths
 
     public static string GetModelsCacheFilePath() => Path.Combine(GetDataDirectory(), "models-cache.json");
 
+    public static string GetWhisperModelsDirectory() => Path.Combine(GetDataDirectory(), "whisper-models");
+
     public static string GetArchiveDirectory() => Path.Combine(GetDataDirectory(), "archive");
 
     public static string GetClaudeRootDirectory(string? userProfile = null)
