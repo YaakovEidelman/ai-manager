@@ -12,6 +12,7 @@ public sealed class SideChatAndBtwTests
         public bool IsRecording { get; private set; }
         public event Action<float>? LevelChanged;
         public Task StartAsync(CancellationToken ct = default) { IsRecording = true; LevelChanged?.Invoke(0.2f); return Task.CompletedTask; }
+        public short[] GetSamplesSnapshot() => [];
         public Task<short[]> StopAsync(CancellationToken ct = default) { IsRecording = false; return Task.FromResult(Array.Empty<short>()); }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -21,7 +22,8 @@ public sealed class SideChatAndBtwTests
         public bool IsModelDownloaded(string modelId) => true;
         public string GetModelPath(string modelId) => Path.Combine(Path.GetTempPath(), modelId);
         public Task EnsureModelDownloadedAsync(string modelId, IProgress<double>? progress, CancellationToken ct) => Task.CompletedTask;
-        public Task<string> TranscribeAsync(short[] pcm16kMono, string modelId, string? contextPrompt, CancellationToken ct) => Task.FromResult(string.Empty);
+        public Task WarmUpModelAsync(string modelId, CancellationToken ct) => Task.CompletedTask;
+        public Task<string> TranscribeAsync(short[] pcm16kMono, string modelId, string? contextPrompt, CancellationToken ct, bool fastLivePass = false) => Task.FromResult(string.Empty);
         public void Dispose() { }
     }
 

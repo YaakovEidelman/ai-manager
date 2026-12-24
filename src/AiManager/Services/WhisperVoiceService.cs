@@ -17,7 +17,8 @@ public interface IVoiceTranscriptionService : IDisposable
     bool IsModelDownloaded(string modelId);
     string GetModelPath(string modelId);
     Task EnsureModelDownloadedAsync(string modelId, IProgress<double>? progress, CancellationToken ct);
-    Task<string> TranscribeAsync(short[] pcm16kMono, string modelId, string? contextPrompt, CancellationToken ct);
+    Task WarmUpModelAsync(string modelId, CancellationToken ct);
+    Task<string> TranscribeAsync(short[] pcm16kMono, string modelId, string? contextPrompt, CancellationToken ct, bool fastLivePass = false);
 }
 
 public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
@@ -29,8 +30,13 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
     private const string DefaultTechnicalPrompt =
         "Claude Code, software engineering, git, JSON, TypeScript, C#, Python, API, terminal, refactor, pull request, commit.";
 
-    private const int MinSpeechSamples = 4000;
-    private const short MinPeakAmplitude = 180;
+    private const int MinFinalSpeechSamples = 4000;
+    private const int MinLiveSpeechSamples = 6400;
+    private const int MinPromptSamples = 16000;
+    private const short MinPeakAmplitude = 260;
+    private const double MinRmsAmplitude = 55.0;
+    private const int SilenceWindowSamples = 4000;
+    private const double SilenceRmsThreshold = 140.0;
 
     public static IReadOnlyList<WhisperModelOption> AvailableModels { get; } =
     [
@@ -74,6 +80,89 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
         }
 
         return AvailableModels[1];
+    }
+
+    public static bool HasSpeechEnergy(ReadOnlySpan<short> pcm, int minSamples = MinFinalSpeechSamples)
+    {
+        if (pcm.Length < minSamples)
+        {
+            return false;
+        }
+
+        short peak = 0;
+        double sumSq = 0;
+        for (var i = 0; i < pcm.Length; i++)
+        {
+            var value = pcm[i];
+            var abs = value == short.MinValue ? short.MaxValue : Math.Abs(value);
+            if (abs > peak)
+            {
+                peak = abs;
+            }
+
+            sumSq += (double)value * value;
+        }
+
+        if (peak < MinPeakAmplitude)
+        {
+            return false;
+        }
+
+        var rms = Math.Sqrt(sumSq / pcm.Length);
+        return rms >= MinRmsAmplitude;
+    }
+
+    public static int FindTailSilenceSplitIndex(
+        ReadOnlySpan<short> pcm,
+        int windowStart,
+        int minWindowSamples,
+        int maxWindowSamples)
+    {
+        var activeLength = pcm.Length - windowStart;
+        if (activeLength < minWindowSamples)
+        {
+            return -1;
+        }
+
+        var searchStart = windowStart + (activeLength >= maxWindowSamples ? activeLength / 2 : (int)(activeLength * 0.65));
+        var searchEnd = pcm.Length - SilenceWindowSamples;
+        if (searchEnd <= searchStart)
+        {
+            return activeLength >= maxWindowSamples ? windowStart + (activeLength * 3 / 4) : -1;
+        }
+
+        var bestSplit = -1;
+        var lowestRms = double.MaxValue;
+        const int step = 800;
+
+        for (var idx = searchEnd; idx >= searchStart; idx -= step)
+        {
+            double sumSq = 0;
+            for (var i = 0; i < SilenceWindowSamples; i++)
+            {
+                var s = pcm[idx + i];
+                sumSq += (double)s * s;
+            }
+
+            var rms = Math.Sqrt(sumSq / SilenceWindowSamples);
+            if (rms <= SilenceRmsThreshold)
+            {
+                return idx + (SilenceWindowSamples / 2);
+            }
+
+            if (rms < lowestRms)
+            {
+                lowestRms = rms;
+                bestSplit = idx + (SilenceWindowSamples / 2);
+            }
+        }
+
+        if (activeLength >= maxWindowSamples && bestSplit > windowStart)
+        {
+            return bestSplit;
+        }
+
+        return -1;
     }
 
     public bool IsModelDownloaded(string modelId)
@@ -174,26 +263,46 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
         }
     }
 
-    public async Task<string> TranscribeAsync(short[] pcm16kMono, string modelId, string? contextPrompt, CancellationToken ct)
+    public async Task WarmUpModelAsync(string modelId, CancellationToken ct)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var option = ResolveModel(modelId);
+        if (!IsModelDownloaded(option.Id))
+        {
+            return;
+        }
+
+        await _factoryLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_factory is null || !string.Equals(_loadedModelId, option.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                _factory?.Dispose();
+                _factory = WhisperFactory.FromPath(GetModelPath(option.Id));
+                _loadedModelId = option.Id;
+            }
+        }
+        finally
+        {
+            _factoryLock.Release();
+        }
+    }
+
+    public async Task<string> TranscribeAsync(
+        short[] pcm16kMono,
+        string modelId,
+        string? contextPrompt,
+        CancellationToken ct,
+        bool fastLivePass = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (pcm16kMono.Length < MinSpeechSamples)
-        {
-            return string.Empty;
-        }
-
-        short peak = 0;
-        for (var i = 0; i < pcm16kMono.Length; i++)
-        {
-            var abs = pcm16kMono[i] == short.MinValue ? short.MaxValue : Math.Abs(pcm16kMono[i]);
-            if (abs > peak)
-            {
-                peak = abs;
-            }
-        }
-
-        if (peak < MinPeakAmplitude)
+        var minSamples = fastLivePass ? MinLiveSpeechSamples : MinFinalSpeechSamples;
+        if (!HasSpeechEnergy(pcm16kMono, minSamples))
         {
             return string.Empty;
         }
@@ -220,14 +329,29 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
                 _loadedModelId = option.Id;
             }
 
-            var prompt = string.IsNullOrWhiteSpace(contextPrompt)
-                ? DefaultTechnicalPrompt
-                : $"{DefaultTechnicalPrompt} Project: {contextPrompt.Trim()}.";
-
             var builder = _factory.CreateBuilder()
                 .WithLanguage(option.IsEnglishOnly ? "en" : "auto")
-                .WithPrompt(prompt)
-                .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
+                .WithGreedySamplingStrategy(_ => { })
+                .WithTemperature(0f)
+                .WithNoSpeechThreshold(0.6f)
+                .WithPrintTimestamps(false)
+                .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 4, 12));
+
+            if (fastLivePass)
+            {
+                builder = builder
+                    .WithSingleSegment()
+                    .WithNoContext();
+            }
+
+            string? usedPrompt = null;
+            if (pcm16kMono.Length >= MinPromptSamples)
+            {
+                usedPrompt = string.IsNullOrWhiteSpace(contextPrompt)
+                    ? DefaultTechnicalPrompt
+                    : $"{DefaultTechnicalPrompt} Project: {contextPrompt.Trim()}.";
+                builder = builder.WithPrompt(usedPrompt);
+            }
 
             await using var processor = builder.Build();
             var sb = new StringBuilder();
@@ -244,7 +368,13 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
                 }
             }
 
-            return CleanTranscript(sb.ToString());
+            var cleaned = CleanTranscript(sb.ToString());
+            if (usedPrompt is not null && IsPromptEcho(cleaned, usedPrompt))
+            {
+                return string.Empty;
+            }
+
+            return cleaned;
         }
         finally
         {
@@ -263,6 +393,18 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
         cleaned = ParenArtifactRegex().Replace(cleaned, " ");
         cleaned = MultiWhitespaceRegex().Replace(cleaned, " ");
         return cleaned.Trim();
+    }
+
+    private static bool IsPromptEcho(string text, string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var normalizedText = text.Trim().TrimEnd('.', ',');
+        return string.Equals(normalizedText, prompt.Trim().TrimEnd('.', ','), StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(normalizedText, DefaultTechnicalPrompt.TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
     }
 
     public void Dispose()

@@ -129,6 +129,9 @@ public sealed partial class SideChatViewModel : ObservableObject, IAsyncDisposab
         : "forked context · won't affect main chat";
 
     public event Action? ScrollToBottomRequested;
+    public event Action? VoiceDictationStarted;
+    public event Action<string>? LiveVoiceTranscriptUpdated;
+    public event Action? VoiceDictationCancelled;
     public event Action<string>? InsertTranscriptRequested;
     public event Action? FocusInputRequested;
 
@@ -292,14 +295,21 @@ public sealed partial class SideChatViewModel : ObservableObject, IAsyncDisposab
     [RelayCommand]
     public async Task ToggleVoiceAsync()
     {
+        if (!Voice.IsActive)
+        {
+            VoiceDictationStarted?.Invoke();
+        }
+
         await Voice.ToggleAsync(
             _whisperModelProvider(),
             _parentAgent.Name,
-            transcript => InsertTranscriptRequested?.Invoke(transcript)).ConfigureAwait(false);
+            transcript => LiveVoiceTranscriptUpdated?.Invoke(transcript),
+            transcript => InsertTranscriptRequested?.Invoke(transcript),
+            () => VoiceDictationCancelled?.Invoke()).ConfigureAwait(false);
     }
 
     [RelayCommand]
-    public Task CancelVoiceAsync() => Voice.CancelAsync();
+    public Task CancelVoiceAsync() => Voice.CancelAsync(() => VoiceDictationCancelled?.Invoke());
 
     [RelayCommand]
     public async Task AllowPendingPermissionAsync()

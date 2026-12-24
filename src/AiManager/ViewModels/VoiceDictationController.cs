@@ -4,20 +4,44 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AiManager.ViewModels;
 
+public readonly record struct LiveDictationAnchor(string BeforeCaret, string AfterCaret)
+{
+    public static LiveDictationAnchor FromTextAndSelection(string? text, int selectionStart, int selectionEnd)
+    {
+        var existing = text ?? string.Empty;
+        var start = Math.Clamp(Math.Min(selectionStart, selectionEnd), 0, existing.Length);
+        var end = Math.Clamp(Math.Max(selectionStart, selectionEnd), start, existing.Length);
+        return new LiveDictationAnchor(existing[..start], existing[end..]);
+    }
+}
+
 public sealed partial class VoiceDictationController : ObservableObject, IAsyncDisposable
 {
+    private const int MinNewSamplesForLivePass = 4800;
+    private const int MinLiveWindowSamples = 6400;
+    private const int SoftSplitWindowSamples = 160000;
+    private const int HardSplitWindowSamples = 224000;
+
     private readonly IMicrophoneRecorder _recorder;
     private readonly IVoiceTranscriptionService _transcriber;
     private readonly Action<Action> _dispatchToUi;
     private readonly TimeSpan _errorClearDelay;
+    private readonly TimeSpan _livePollInterval;
     private readonly object _opLock = new();
 
     private CancellationTokenSource? _activeCts;
+    private CancellationTokenSource? _liveLoopCts;
+    private Task? _liveLoopTask;
     private CancellationTokenSource? _errorClearCts;
     private DispatcherTimer? _elapsedTimer;
     private DateTimeOffset _recordingStartedUtc;
     private string _activeModelId = WhisperVoiceService.DefaultModelId;
     private string? _activeContextPrompt;
+    private int _committedSampleOffset;
+    private string _committedPrefix = string.Empty;
+    private string _lastEmittedTranscript = string.Empty;
+    private Action<string>? _activeLiveCallback;
+    private Action? _activeCancelledCallback;
     private bool _disposed;
 
     [ObservableProperty]
@@ -72,12 +96,14 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         IMicrophoneRecorder recorder,
         IVoiceTranscriptionService transcriber,
         Action<Action>? dispatchToUi = null,
-        TimeSpan? errorClearDelay = null)
+        TimeSpan? errorClearDelay = null,
+        TimeSpan? livePollInterval = null)
     {
         _recorder = recorder;
         _transcriber = transcriber;
         _dispatchToUi = dispatchToUi ?? DefaultDispatch;
         _errorClearDelay = errorClearDelay ?? TimeSpan.FromSeconds(4);
+        _livePollInterval = livePollInterval ?? TimeSpan.FromMilliseconds(260);
         _recorder.LevelChanged += OnRecorderLevelChanged;
     }
 
@@ -89,22 +115,17 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
 
     public bool ShowLevelBars => IsRecording;
 
-    public static (string NewText, int NewCaretIndex) InsertTranscriptAtCaret(
-        string currentText,
-        int caretIndex,
+    public static (string NewText, int NewCaretIndex) ApplyLiveTranscript(
+        LiveDictationAnchor anchor,
         string transcript)
     {
+        var before = anchor.BeforeCaret ?? string.Empty;
+        var after = anchor.AfterCaret ?? string.Empty;
         var clean = transcript?.Trim() ?? string.Empty;
         if (clean.Length == 0)
         {
-            var safe = Math.Clamp(caretIndex, 0, currentText?.Length ?? 0);
-            return (currentText ?? string.Empty, safe);
+            return (before + after, before.Length);
         }
-
-        var existing = currentText ?? string.Empty;
-        var pos = Math.Clamp(caretIndex, 0, existing.Length);
-        var before = existing[..pos];
-        var after = existing[pos..];
 
         var needsLeadingSpace = before.Length > 0 && !char.IsWhiteSpace(before[^1]);
         var needsTrailingSpace = after.Length > 0 && !char.IsWhiteSpace(after[0]);
@@ -115,24 +136,67 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         return (newText, newCaret);
     }
 
-    public async Task ToggleAsync(string modelId, string? contextPrompt, Action<string> onTranscribed)
+    public static (string NewText, int NewCaretIndex) InsertTranscriptAtCaret(
+        string currentText,
+        int caretIndex,
+        string transcript)
+    {
+        var existing = currentText ?? string.Empty;
+        var pos = Math.Clamp(caretIndex, 0, existing.Length);
+        var anchor = new LiveDictationAnchor(existing[..pos], existing[pos..]);
+        return ApplyLiveTranscript(anchor, transcript);
+    }
+
+    public static string CombineTranscriptParts(string prefix, string active)
+    {
+        var left = prefix?.Trim() ?? string.Empty;
+        var right = active?.Trim() ?? string.Empty;
+        if (left.Length == 0)
+        {
+            return right;
+        }
+
+        if (right.Length == 0)
+        {
+            return left;
+        }
+
+        return left + " " + right;
+    }
+
+    public Task ToggleAsync(string modelId, string? contextPrompt, Action<string> onTranscribed)
+    {
+        return ToggleAsync(modelId, contextPrompt, onTranscribed, onTranscribed, onCancelled: null);
+    }
+
+    public async Task ToggleAsync(
+        string modelId,
+        string? contextPrompt,
+        Action<string> onLiveTranscript,
+        Action<string> onFinalTranscript,
+        Action? onCancelled = null)
     {
         if (IsRecording)
         {
-            await StopAndTranscribeAsync(onTranscribed).ConfigureAwait(false);
+            await StopAndTranscribeAsync(onFinalTranscript).ConfigureAwait(false);
             return;
         }
 
         if (IsTranscribing || IsDownloadingModel)
         {
-            await CancelAsync().ConfigureAwait(false);
+            await CancelAsync(onCancelled).ConfigureAwait(false);
             return;
         }
 
-        await StartAsync(modelId, contextPrompt, holdMode: false).ConfigureAwait(false);
+        await StartAsync(modelId, contextPrompt, holdMode: false, onLiveTranscript, onCancelled).ConfigureAwait(false);
     }
 
-    public async Task StartAsync(string modelId, string? contextPrompt, bool holdMode)
+    public async Task StartAsync(
+        string modelId,
+        string? contextPrompt,
+        bool holdMode,
+        Action<string>? onLiveTranscript = null,
+        Action? onCancelled = null)
     {
         if (_disposed || IsRecording || IsTranscribing || IsDownloadingModel)
         {
@@ -140,13 +204,24 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         }
 
         CancelErrorTimer();
+        var resolvedModelId = WhisperVoiceService.ResolveModel(modelId).Id;
         var cts = new CancellationTokenSource();
+        var liveCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+
         lock (_opLock)
         {
             _activeCts?.Dispose();
+            _liveLoopCts?.Dispose();
             _activeCts = cts;
-            _activeModelId = WhisperVoiceService.ResolveModel(modelId).Id;
+            _liveLoopCts = liveCts;
+            _liveLoopTask = null;
+            _activeModelId = resolvedModelId;
             _activeContextPrompt = contextPrompt;
+            _committedSampleOffset = 0;
+            _committedPrefix = string.Empty;
+            _lastEmittedTranscript = string.Empty;
+            _activeLiveCallback = onLiveTranscript;
+            _activeCancelledCallback = onCancelled;
         }
 
         _dispatchToUi(() =>
@@ -160,84 +235,11 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
 
         try
         {
-            await _recorder.StartAsync(cts.Token).ConfigureAwait(false);
-            _recordingStartedUtc = DateTimeOffset.UtcNow;
-            _dispatchToUi(() =>
+            if (!_transcriber.IsModelDownloaded(resolvedModelId))
             {
-                IsRecording = true;
-                StatusText = holdMode ? "listening... release to transcribe" : "listening... click mic to stop";
-                StartElapsedTimer();
-            });
-        }
-        catch (OperationCanceledException)
-        {
-            _dispatchToUi(() =>
-            {
-                IsRecording = false;
-                StatusText = string.Empty;
-                StopElapsedTimer();
-                ResetBars();
-            });
-        }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-            _dispatchToUi(() =>
-            {
-                IsRecording = false;
-                StatusText = string.Empty;
-                StopElapsedTimer();
-                ResetBars();
-            });
-        }
-    }
-
-    public async Task StopAndTranscribeAsync(Action<string> onTranscribed)
-    {
-        if (_disposed || !IsRecording)
-        {
-            return;
-        }
-
-        CancellationTokenSource? cts;
-        string modelId;
-        string? contextPrompt;
-        lock (_opLock)
-        {
-            cts = _activeCts;
-            modelId = _activeModelId;
-            contextPrompt = _activeContextPrompt;
-        }
-
-        if (cts is null)
-        {
-            return;
-        }
-
-        _dispatchToUi(() =>
-        {
-            IsRecording = false;
-            StopElapsedTimer();
-            ResetBars();
-            IsTranscribing = true;
-            StatusText = "finishing audio...";
-        });
-
-        try
-        {
-            var pcm = await _recorder.StopAsync(cts.Token).ConfigureAwait(false);
-            if (cts.IsCancellationRequested || pcm.Length == 0)
-            {
-                ClearActiveState();
-                return;
-            }
-
-            if (!_transcriber.IsModelDownloaded(modelId))
-            {
-                var option = WhisperVoiceService.ResolveModel(modelId);
+                var option = WhisperVoiceService.ResolveModel(resolvedModelId);
                 _dispatchToUi(() =>
                 {
-                    IsTranscribing = false;
                     IsDownloadingModel = true;
                     DownloadProgress = 0;
                     StatusText = $"downloading speech model ({option.SizeLabel})...";
@@ -252,7 +254,12 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
                     });
                 });
 
-                await _transcriber.EnsureModelDownloadedAsync(modelId, progress, cts.Token).ConfigureAwait(false);
+                await _transcriber.EnsureModelDownloadedAsync(resolvedModelId, progress, cts.Token).ConfigureAwait(false);
+                _dispatchToUi(() =>
+                {
+                    IsDownloadingModel = false;
+                    DownloadProgress = 0;
+                });
             }
 
             if (cts.IsCancellationRequested)
@@ -261,19 +268,270 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
                 return;
             }
 
+            var warmUpTask = Task.Run(() => _transcriber.WarmUpModelAsync(resolvedModelId, cts.Token), cts.Token);
+            await _recorder.StartAsync(cts.Token).ConfigureAwait(false);
+            _ = warmUpTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+
+            _recordingStartedUtc = DateTimeOffset.UtcNow;
             _dispatchToUi(() =>
             {
-                IsDownloadingModel = false;
-                IsTranscribing = true;
-                StatusText = "transcribing...";
+                IsRecording = true;
+                StatusText = holdMode ? "listening..." : "listening...";
+                StartElapsedTimer();
             });
 
-            var text = await _transcriber.TranscribeAsync(pcm, modelId, contextPrompt, cts.Token).ConfigureAwait(false);
+            if (onLiveTranscript is not null)
+            {
+                var loopTask = Task.Run(() => RunLiveStreamingLoopAsync(resolvedModelId, contextPrompt, liveCts.Token));
+                lock (_opLock)
+                {
+                    _liveLoopTask = loopTask;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ClearActiveState();
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+            ClearActiveState();
+        }
+    }
+
+    private async Task RunLiveStreamingLoopAsync(string modelId, string? contextPrompt, CancellationToken ct)
+    {
+        var lastProcessedTotalSamples = 0;
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(_livePollInterval, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || !IsRecording)
+                {
+                    break;
+                }
+
+                var snapshot = _recorder.GetSamplesSnapshot();
+                if (snapshot.Length - lastProcessedTotalSamples < MinNewSamplesForLivePass)
+                {
+                    continue;
+                }
+
+                int offset;
+                string prefix;
+                Action<string>? liveCallback;
+                lock (_opLock)
+                {
+                    offset = _committedSampleOffset;
+                    prefix = _committedPrefix;
+                    liveCallback = _activeLiveCallback;
+                }
+
+                if (snapshot.Length <= offset)
+                {
+                    continue;
+                }
+
+                var activeLength = snapshot.Length - offset;
+                if (activeLength < MinLiveWindowSamples)
+                {
+                    continue;
+                }
+
+                var activeSlice = new short[activeLength];
+                Array.Copy(snapshot, offset, activeSlice, 0, activeLength);
+                if (!WhisperVoiceService.HasSpeechEnergy(activeSlice, MinLiveWindowSamples))
+                {
+                    lastProcessedTotalSamples = snapshot.Length;
+                    continue;
+                }
+
+                lastProcessedTotalSamples = snapshot.Length;
+                var activeText = await _transcriber.TranscribeAsync(
+                    activeSlice,
+                    modelId,
+                    contextPrompt,
+                    ct,
+                    fastLivePass: true).ConfigureAwait(false);
+
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var combined = CombineTranscriptParts(prefix, activeText);
+                var shouldEmit = false;
+                lock (_opLock)
+                {
+                    if (!string.IsNullOrEmpty(combined) &&
+                        !string.Equals(combined, _lastEmittedTranscript, StringComparison.Ordinal))
+                    {
+                        _lastEmittedTranscript = combined;
+                        shouldEmit = true;
+                    }
+                }
+
+                if (shouldEmit && liveCallback is not null)
+                {
+                    var textToEmit = combined;
+                    _dispatchToUi(() => liveCallback(textToEmit));
+                }
+
+                if (!string.IsNullOrWhiteSpace(activeText) && activeLength >= SoftSplitWindowSamples)
+                {
+                    var splitIdx = WhisperVoiceService.FindTailSilenceSplitIndex(
+                        snapshot,
+                        offset,
+                        SoftSplitWindowSamples,
+                        HardSplitWindowSamples);
+                    if (splitIdx > offset)
+                    {
+                        var segmentLength = splitIdx - offset;
+                        var commitSlice = new short[segmentLength];
+                        Array.Copy(snapshot, offset, commitSlice, 0, segmentLength);
+                        var committedSegment = await _transcriber.TranscribeAsync(
+                            commitSlice,
+                            modelId,
+                            contextPrompt,
+                            ct,
+                            fastLivePass: false).ConfigureAwait(false);
+                        if (!ct.IsCancellationRequested && !string.IsNullOrWhiteSpace(committedSegment))
+                        {
+                            lock (_opLock)
+                            {
+                                _committedPrefix = CombineTranscriptParts(_committedPrefix, committedSegment);
+                                _committedSampleOffset = splitIdx;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+        }
+    }
+
+    public async Task StopAndTranscribeAsync(Action<string> onFinalTranscript)
+    {
+        if (_disposed || !IsRecording)
+        {
+            return;
+        }
+
+        CancellationTokenSource? cts;
+        CancellationTokenSource? liveCts;
+        Task? liveTask;
+        string modelId;
+        string? contextPrompt;
+        string alreadyEmitted;
+
+        lock (_opLock)
+        {
+            cts = _activeCts;
+            liveCts = _liveLoopCts;
+            liveTask = _liveLoopTask;
+            _liveLoopCts = null;
+            _liveLoopTask = null;
+            modelId = _activeModelId;
+            contextPrompt = _activeContextPrompt;
+            alreadyEmitted = _lastEmittedTranscript;
+        }
+
+        if (cts is null)
+        {
+            return;
+        }
+
+        if (liveCts is not null)
+        {
+            try
+            {
+                liveCts.Cancel();
+            }
+            catch
+            {
+            }
+        }
+
+        _dispatchToUi(() =>
+        {
+            IsRecording = false;
+            StopElapsedTimer();
+            ResetBars();
+            IsTranscribing = true;
+            StatusText = string.IsNullOrEmpty(alreadyEmitted) ? "transcribing..." : "finalizing...";
+        });
+
+        try
+        {
+            var pcm = await _recorder.StopAsync(cts.Token).ConfigureAwait(false);
+            if (liveTask is not null)
+            {
+                try
+                {
+                    await liveTask.WaitAsync(TimeSpan.FromSeconds(5), cts.Token).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+
+            liveCts?.Dispose();
+
+            if (cts.IsCancellationRequested || pcm.Length == 0)
+            {
+                ClearActiveState();
+                return;
+            }
+
+            int offset;
+            string prefix;
+            lock (_opLock)
+            {
+                offset = Math.Clamp(_committedSampleOffset, 0, pcm.Length);
+                prefix = _committedPrefix;
+            }
+
+            var tailLength = pcm.Length - offset;
+            string tailText = string.Empty;
+            if (tailLength > 0)
+            {
+                var tailSlice = offset == 0 ? pcm : new short[tailLength];
+                if (offset > 0)
+                {
+                    Array.Copy(pcm, offset, tailSlice, 0, tailLength);
+                }
+
+                tailText = await _transcriber.TranscribeAsync(
+                    tailSlice,
+                    modelId,
+                    contextPrompt,
+                    cts.Token,
+                    fastLivePass: false).ConfigureAwait(false);
+            }
+
+            var finalText = CombineTranscriptParts(prefix, tailText);
+            if (string.IsNullOrWhiteSpace(finalText) && !string.IsNullOrWhiteSpace(alreadyEmitted))
+            {
+                finalText = alreadyEmitted;
+            }
+
             ClearActiveState();
 
-            if (!string.IsNullOrWhiteSpace(text))
+            if (!string.IsNullOrWhiteSpace(finalText))
             {
-                _dispatchToUi(() => onTranscribed(text));
+                _dispatchToUi(() => onFinalTranscript(finalText));
+            }
+            else if (_activeCancelledCallback is { } clearEmpty)
+            {
+                _dispatchToUi(clearEmpty);
             }
         }
         catch (OperationCanceledException)
@@ -287,13 +545,32 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         }
     }
 
-    public async Task CancelAsync()
+    public async Task CancelAsync(Action? onCancelled = null)
     {
         CancellationTokenSource? cts;
+        CancellationTokenSource? liveCts;
+        Action? storedCancel;
         lock (_opLock)
         {
             cts = _activeCts;
+            liveCts = _liveLoopCts;
+            storedCancel = onCancelled ?? _activeCancelledCallback;
             _activeCts = null;
+            _liveLoopCts = null;
+            _liveLoopTask = null;
+            _activeLiveCallback = null;
+            _activeCancelledCallback = null;
+        }
+
+        if (liveCts is not null)
+        {
+            try
+            {
+                liveCts.Cancel();
+            }
+            catch
+            {
+            }
         }
 
         if (cts is not null)
@@ -318,12 +595,26 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         {
         }
 
+        liveCts?.Dispose();
         cts?.Dispose();
         ClearActiveState();
+        if (storedCancel is not null)
+        {
+            _dispatchToUi(storedCancel);
+        }
     }
 
     private void ClearActiveState()
     {
+        lock (_opLock)
+        {
+            _activeLiveCallback = null;
+            _activeCancelledCallback = null;
+            _committedSampleOffset = 0;
+            _committedPrefix = string.Empty;
+            _lastEmittedTranscript = string.Empty;
+        }
+
         _dispatchToUi(() =>
         {
             IsRecording = false;

@@ -8,6 +8,7 @@ public interface IMicrophoneRecorder : IAsyncDisposable
     bool IsRecording { get; }
     event Action<float>? LevelChanged;
     Task StartAsync(CancellationToken ct = default);
+    short[] GetSamplesSnapshot();
     Task<short[]> StopAsync(CancellationToken ct = default);
 }
 
@@ -87,6 +88,14 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
             }
 
             throw;
+        }
+    }
+
+    public short[] GetSamplesSnapshot()
+    {
+        lock (_stateLock)
+        {
+            return _samples.Count == 0 ? [] : _samples.ToArray();
         }
     }
 
@@ -189,7 +198,7 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
         private const ushort WaveFormatPcm = 1;
         private const uint WhdrDone = 0x00000001;
         private const int BufferCount = 4;
-        private const int BufferBytes = 3200;
+        private const int BufferBytes = 1600;
 
         private readonly Action<ReadOnlySpan<short>> _onChunk;
         private readonly object _sync = new();
@@ -583,7 +592,7 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
         private async Task ReadLoopAsync(Process process, CancellationToken ct)
         {
             var stream = process.StandardOutput.BaseStream;
-            var buffer = new byte[3200];
+            var buffer = new byte[1600];
             var scratch = new short[buffer.Length / 2];
 
             try

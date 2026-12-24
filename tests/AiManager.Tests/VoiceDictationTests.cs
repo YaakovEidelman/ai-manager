@@ -10,6 +10,7 @@ public sealed class VoiceDictationTests
     private sealed class FakeMicRecorder : IMicrophoneRecorder
     {
         public bool IsRecording { get; private set; }
+        public short[] LiveSamples { get; set; } = [];
         public short[] SamplesToReturn { get; set; } = new short[8000];
         public Exception? StartException { get; set; }
         public event Action<float>? LevelChanged;
@@ -24,6 +25,8 @@ public sealed class VoiceDictationTests
             IsRecording = true;
             return Task.CompletedTask;
         }
+
+        public short[] GetSamplesSnapshot() => LiveSamples;
 
         public void EmitLevel(float level) => LevelChanged?.Invoke(level);
 
@@ -40,7 +43,9 @@ public sealed class VoiceDictationTests
     {
         public bool ModelDownloaded { get; set; } = true;
         public string TranscriptToReturn { get; set; } = "hello from whisper";
+        public Func<short[], bool, string>? OnTranscribe { get; set; }
         public int DownloadCalls { get; private set; }
+        public int WarmUpCalls { get; private set; }
         public int TranscribeCalls { get; private set; }
         public string? LastModelId { get; private set; }
         public string? LastContextPrompt { get; private set; }
@@ -58,15 +63,38 @@ public sealed class VoiceDictationTests
             return Task.CompletedTask;
         }
 
-        public Task<string> TranscribeAsync(short[] pcm16kMono, string modelId, string? contextPrompt, CancellationToken ct)
+        public Task WarmUpModelAsync(string modelId, CancellationToken ct)
+        {
+            WarmUpCalls++;
+            return Task.CompletedTask;
+        }
+
+        public Task<string> TranscribeAsync(
+            short[] pcm16kMono,
+            string modelId,
+            string? contextPrompt,
+            CancellationToken ct,
+            bool fastLivePass = false)
         {
             TranscribeCalls++;
             LastModelId = modelId;
             LastContextPrompt = contextPrompt;
-            return Task.FromResult(TranscriptToReturn);
+            var result = OnTranscribe is not null ? OnTranscribe(pcm16kMono, fastLivePass) : TranscriptToReturn;
+            return Task.FromResult(result);
         }
 
         public void Dispose() { }
+    }
+
+    private static short[] CreateSpeechBuffer(int sampleCount, short amplitude = 4000)
+    {
+        var samples = new short[sampleCount];
+        for (var i = 0; i < sampleCount; i++)
+        {
+            samples[i] = (short)(Math.Sin(i * 0.08) * amplitude);
+        }
+
+        return samples;
     }
 
     [Theory]
@@ -98,22 +126,73 @@ public sealed class VoiceDictationTests
     }
 
     [Fact]
-    public async Task VoiceDictationController_RecordsDownloadsTranscribesAndEmitsCallback()
+    public void ApplyLiveTranscript_UpdatesSpanInPlaceAndRevertsOnEmpty()
     {
-        var mic = new FakeMicRecorder { SamplesToReturn = new short[16000] };
+        var anchor = LiveDictationAnchor.FromTextAndSelection("please fix ", 11, 11);
+
+        var (first, caret1) = VoiceDictationController.ApplyLiveTranscript(anchor, "the login");
+        Assert.Equal("please fix the login", first);
+        Assert.Equal(20, caret1);
+
+        var (second, caret2) = VoiceDictationController.ApplyLiveTranscript(anchor, "the login button bug");
+        Assert.Equal("please fix the login button bug", second);
+        Assert.Equal(31, caret2);
+
+        var (reverted, caret3) = VoiceDictationController.ApplyLiveTranscript(anchor, string.Empty);
+        Assert.Equal("please fix ", reverted);
+        Assert.Equal(11, caret3);
+    }
+
+    [Fact]
+    public void HasSpeechEnergy_AndFindTailSilenceSplitIndex_WorkCorrectly()
+    {
+        Assert.False(WhisperVoiceService.HasSpeechEnergy(new short[2000], 4000));
+        Assert.False(WhisperVoiceService.HasSpeechEnergy(new short[8000], 4000));
+        Assert.True(WhisperVoiceService.HasSpeechEnergy(CreateSpeechBuffer(8000, 3000), 4000));
+
+        var buffer = CreateSpeechBuffer(180000, 4000);
+        for (var i = 140000; i < 146000; i++)
+        {
+            buffer[i] = 10;
+        }
+
+        var split = WhisperVoiceService.FindTailSilenceSplitIndex(buffer, 0, 160000, 224000);
+        Assert.InRange(split, 140000, 146000);
+    }
+
+    [Fact]
+    public async Task VoiceDictationController_StreamsLiveTextWhileRecordingAndFinalizesOnStop()
+    {
+        var mic = new FakeMicRecorder();
         var transcriber = new FakeVoiceTranscriber
         {
             ModelDownloaded = false,
-            TranscriptToReturn = "check the tests please"
+            OnTranscribe = (samples, fast) =>
+            {
+                if (fast)
+                {
+                    return samples.Length < 20000 ? "check the" : "check the build";
+                }
+
+                return "check the build please";
+            }
         };
 
+        var liveUpdates = new List<string>();
         await using var controller = new VoiceDictationController(
             mic,
             transcriber,
             dispatchToUi: a => a(),
-            errorClearDelay: TimeSpan.Zero);
+            errorClearDelay: TimeSpan.Zero,
+            livePollInterval: TimeSpan.FromMilliseconds(25));
 
-        await controller.StartAsync("base.en", "ai-manager", holdMode: true);
+        await controller.StartAsync(
+            "base.en",
+            "ai-manager",
+            holdMode: true,
+            onLiveTranscript: text => liveUpdates.Add(text));
+
+        Assert.Equal(1, transcriber.DownloadCalls);
         Assert.True(controller.IsRecording);
         Assert.True(controller.IsVoiceBannerVisible);
         Assert.True(controller.ShowLevelBars);
@@ -121,17 +200,25 @@ public sealed class VoiceDictationTests
         mic.EmitLevel(0.8f);
         Assert.True(controller.VoiceBar3Height > 10);
 
-        string? delivered = null;
-        await controller.StopAndTranscribeAsync(text => delivered = text);
+        mic.LiveSamples = CreateSpeechBuffer(12000);
+        await Task.Delay(90);
+        Assert.Contains("check the", liveUpdates);
+
+        mic.LiveSamples = CreateSpeechBuffer(24000);
+        mic.SamplesToReturn = CreateSpeechBuffer(24000);
+        await Task.Delay(90);
+        Assert.Contains("check the build", liveUpdates);
+
+        string? finalDelivered = null;
+        await controller.StopAndTranscribeAsync(text => finalDelivered = text);
 
         Assert.False(controller.IsRecording);
         Assert.False(controller.IsTranscribing);
         Assert.False(controller.IsDownloadingModel);
-        Assert.Equal(1, transcriber.DownloadCalls);
-        Assert.Equal(1, transcriber.TranscribeCalls);
+        Assert.True(transcriber.WarmUpCalls >= 1);
         Assert.Equal("base.en", transcriber.LastModelId);
         Assert.Equal("ai-manager", transcriber.LastContextPrompt);
-        Assert.Equal("check the tests please", delivered);
+        Assert.Equal("check the build please", finalDelivered);
     }
 
     [Fact]
@@ -144,7 +231,8 @@ public sealed class VoiceDictationTests
             mic,
             transcriber,
             dispatchToUi: a => a(),
-            errorClearDelay: TimeSpan.Zero);
+            errorClearDelay: TimeSpan.Zero,
+            livePollInterval: TimeSpan.FromMilliseconds(20));
 
         await controller.StartAsync("base.en", null, holdMode: false);
         Assert.False(controller.IsRecording);
@@ -152,10 +240,12 @@ public sealed class VoiceDictationTests
         Assert.Contains("no microphone", controller.ErrorText, StringComparison.OrdinalIgnoreCase);
 
         mic.StartException = null;
-        await controller.StartAsync("base.en", null, holdMode: false);
+        var cancelledCalled = false;
+        await controller.StartAsync("base.en", null, holdMode: false, onLiveTranscript: _ => { }, onCancelled: () => cancelledCalled = true);
         Assert.True(controller.IsRecording);
 
         await controller.CancelAsync();
+        Assert.True(cancelledCalled);
         Assert.False(controller.IsRecording);
         Assert.False(controller.IsActive);
         Assert.Equal(0, transcriber.TranscribeCalls);

@@ -1008,6 +1008,9 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? RequestAppExit;
     public event Action<AgentViewModel>? AgentRemoved;
     public event Action? FocusSideChatInputRequested;
+    public event Action? VoiceDictationStarted;
+    public event Action<string>? LiveVoiceTranscriptUpdated;
+    public event Action? VoiceDictationCancelled;
     public event Action<string>? InsertVoiceTranscriptRequested;
 
     partial void OnInputTextChanged(string value)
@@ -3520,11 +3523,21 @@ public sealed partial class MainViewModel : ObservableObject
     public Task ToggleVoiceDictationAsync()
     {
         var context = SelectedAgent?.Name;
-        return Voice.ToggleAsync(EffectiveWhisperModel, context, t => InsertVoiceTranscriptRequested?.Invoke(t));
+        if (!Voice.IsActive)
+        {
+            VoiceDictationStarted?.Invoke();
+        }
+
+        return Voice.ToggleAsync(
+            EffectiveWhisperModel,
+            context,
+            t => LiveVoiceTranscriptUpdated?.Invoke(t),
+            t => InsertVoiceTranscriptRequested?.Invoke(t),
+            () => VoiceDictationCancelled?.Invoke());
     }
 
     [RelayCommand]
-    public Task CancelVoiceDictationAsync() => Voice.CancelAsync();
+    public Task CancelVoiceDictationAsync() => Voice.CancelAsync(() => VoiceDictationCancelled?.Invoke());
 
     public void DisposeSideChatForAgent(string agentId)
     {

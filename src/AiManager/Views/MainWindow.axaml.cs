@@ -83,6 +83,8 @@ public sealed partial class MainWindow : Window
     private SideChatViewModel? _subscribedSideChat;
     private bool _mainVoiceHoldKeyDown;
     private bool _voiceHoldTargetsSideChat;
+    private LiveDictationAnchor? _mainVoiceAnchor;
+    private LiveDictationAnchor? _sideChatVoiceAnchor;
 
     public MainWindow()
     {
@@ -124,6 +126,9 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.FocusTerminalRequested -= OnFocusTerminalRequested;
             _subscribedViewModel.AgentRemoved -= OnAgentRemoved;
             _subscribedViewModel.FocusSideChatInputRequested -= OnFocusSideChatInputRequested;
+            _subscribedViewModel.VoiceDictationStarted -= OnMainVoiceDictationStarted;
+            _subscribedViewModel.LiveVoiceTranscriptUpdated -= OnMainLiveVoiceTranscriptUpdated;
+            _subscribedViewModel.VoiceDictationCancelled -= OnMainVoiceDictationCancelled;
             _subscribedViewModel.InsertVoiceTranscriptRequested -= OnInsertVoiceTranscriptRequested;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             HookActiveSideChat(null);
@@ -155,6 +160,9 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusTerminalRequested += OnFocusTerminalRequested;
         _subscribedViewModel.AgentRemoved += OnAgentRemoved;
         _subscribedViewModel.FocusSideChatInputRequested += OnFocusSideChatInputRequested;
+        _subscribedViewModel.VoiceDictationStarted += OnMainVoiceDictationStarted;
+        _subscribedViewModel.LiveVoiceTranscriptUpdated += OnMainLiveVoiceTranscriptUpdated;
+        _subscribedViewModel.VoiceDictationCancelled += OnMainVoiceDictationCancelled;
         _subscribedViewModel.InsertVoiceTranscriptRequested += OnInsertVoiceTranscriptRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
@@ -2214,11 +2222,23 @@ public sealed partial class MainWindow : Window
                             _voiceHoldTargetsSideChat = targetSideChat is not null;
                             if (targetSideChat is not null)
                             {
-                                _ = targetSideChat.Voice.StartAsync(targetSideChat.GetWhisperModelId(), targetSideChat.GetVoiceContextPrompt(), holdMode: true);
+                                OnSideChatVoiceDictationStarted();
+                                _ = targetSideChat.Voice.StartAsync(
+                                    targetSideChat.GetWhisperModelId(),
+                                    targetSideChat.GetVoiceContextPrompt(),
+                                    holdMode: true,
+                                    onLiveTranscript: OnSideChatLiveVoiceTranscriptUpdated,
+                                    onCancelled: OnSideChatVoiceDictationCancelled);
                             }
                             else
                             {
-                                _ = vm.Voice.StartAsync(vm.EffectiveWhisperModel, vm.SelectedAgent.Name, holdMode: true);
+                                OnMainVoiceDictationStarted();
+                                _ = vm.Voice.StartAsync(
+                                    vm.EffectiveWhisperModel,
+                                    vm.SelectedAgent.Name,
+                                    holdMode: true,
+                                    onLiveTranscript: OnMainLiveVoiceTranscriptUpdated,
+                                    onCancelled: OnMainVoiceDictationCancelled);
                             }
                         }
                     }
@@ -2823,15 +2843,22 @@ public sealed partial class MainWindow : Window
         if (_subscribedSideChat is not null)
         {
             _subscribedSideChat.ScrollToBottomRequested -= OnSideChatScrollToBottomRequested;
+            _subscribedSideChat.VoiceDictationStarted -= OnSideChatVoiceDictationStarted;
+            _subscribedSideChat.LiveVoiceTranscriptUpdated -= OnSideChatLiveVoiceTranscriptUpdated;
+            _subscribedSideChat.VoiceDictationCancelled -= OnSideChatVoiceDictationCancelled;
             _subscribedSideChat.InsertTranscriptRequested -= OnInsertSideChatTranscriptRequested;
             _subscribedSideChat.FocusInputRequested -= OnFocusSideChatInputRequested;
             _subscribedSideChat = null;
+            _sideChatVoiceAnchor = null;
         }
 
         if (sideChat is not null)
         {
             _subscribedSideChat = sideChat;
             _subscribedSideChat.ScrollToBottomRequested += OnSideChatScrollToBottomRequested;
+            _subscribedSideChat.VoiceDictationStarted += OnSideChatVoiceDictationStarted;
+            _subscribedSideChat.LiveVoiceTranscriptUpdated += OnSideChatLiveVoiceTranscriptUpdated;
+            _subscribedSideChat.VoiceDictationCancelled += OnSideChatVoiceDictationCancelled;
             _subscribedSideChat.InsertTranscriptRequested += OnInsertSideChatTranscriptRequested;
             _subscribedSideChat.FocusInputRequested += OnFocusSideChatInputRequested;
             OnSideChatScrollToBottomRequested();
@@ -2855,16 +2882,95 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private void OnSideChatVoiceDictationStarted()
+    {
+        var anchor = LiveDictationAnchor.FromTextAndSelection(
+            SideChatInput.Text,
+            SideChatInput.SelectionStart,
+            SideChatInput.SelectionEnd);
+        _sideChatVoiceAnchor = anchor;
+    }
+
+    private void OnSideChatLiveVoiceTranscriptUpdated(string transcript)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var anchor = _sideChatVoiceAnchor ?? LiveDictationAnchor.FromTextAndSelection(
+                SideChatInput.Text,
+                SideChatInput.CaretIndex,
+                SideChatInput.CaretIndex);
+            _sideChatVoiceAnchor = anchor;
+            var (newText, newCaret) = VoiceDictationController.ApplyLiveTranscript(anchor, transcript);
+            SideChatInput.Text = newText;
+            SideChatInput.CaretIndex = newCaret;
+            SideChatInput.Focus();
+        });
+    }
+
+    private void OnSideChatVoiceDictationCancelled()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_sideChatVoiceAnchor is { } anchor)
+            {
+                SideChatInput.Text = anchor.BeforeCaret + anchor.AfterCaret;
+                SideChatInput.CaretIndex = anchor.BeforeCaret.Length;
+                _sideChatVoiceAnchor = null;
+            }
+        });
+    }
+
     private void OnInsertSideChatTranscriptRequested(string transcript)
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var current = SideChatInput.Text ?? string.Empty;
-            var caret = SideChatInput.CaretIndex;
-            var (newText, newCaret) = VoiceDictationController.InsertTranscriptAtCaret(current, caret, transcript);
+            var anchor = _sideChatVoiceAnchor ?? LiveDictationAnchor.FromTextAndSelection(
+                SideChatInput.Text,
+                SideChatInput.CaretIndex,
+                SideChatInput.CaretIndex);
+            _sideChatVoiceAnchor = null;
+            var (newText, newCaret) = VoiceDictationController.ApplyLiveTranscript(anchor, transcript);
             SideChatInput.Text = newText;
             SideChatInput.CaretIndex = newCaret;
             SideChatInput.Focus();
+        });
+    }
+
+    private void OnMainVoiceDictationStarted()
+    {
+        var anchor = LiveDictationAnchor.FromTextAndSelection(
+            MessageInput.Text,
+            MessageInput.SelectionStart,
+            MessageInput.SelectionEnd);
+        _mainVoiceAnchor = anchor;
+    }
+
+    private void OnMainLiveVoiceTranscriptUpdated(string transcript)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var anchor = _mainVoiceAnchor ?? LiveDictationAnchor.FromTextAndSelection(
+                MessageInput.Text,
+                MessageInput.CaretIndex,
+                MessageInput.CaretIndex);
+            _mainVoiceAnchor = anchor;
+            var (newText, newCaret) = VoiceDictationController.ApplyLiveTranscript(anchor, transcript);
+            MessageInput.Text = newText;
+            MessageInput.CaretIndex = newCaret;
+            MessageInput.Focus();
+        });
+    }
+
+    private void OnMainVoiceDictationCancelled()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_mainVoiceAnchor is { } anchor)
+            {
+                MessageInput.Text = anchor.BeforeCaret + anchor.AfterCaret;
+                MessageInput.CaretIndex = anchor.BeforeCaret.Length;
+                _mainVoiceAnchor = null;
+            }
         });
     }
 
@@ -2872,9 +2978,12 @@ public sealed partial class MainWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var current = MessageInput.Text ?? string.Empty;
-            var caret = MessageInput.CaretIndex;
-            var (newText, newCaret) = VoiceDictationController.InsertTranscriptAtCaret(current, caret, transcript);
+            var anchor = _mainVoiceAnchor ?? LiveDictationAnchor.FromTextAndSelection(
+                MessageInput.Text,
+                MessageInput.CaretIndex,
+                MessageInput.CaretIndex);
+            _mainVoiceAnchor = null;
+            var (newText, newCaret) = VoiceDictationController.ApplyLiveTranscript(anchor, transcript);
             MessageInput.Text = newText;
             MessageInput.CaretIndex = newCaret;
             MessageInput.Focus();
