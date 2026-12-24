@@ -173,9 +173,13 @@ public sealed class ForkAndNestedSubagentTests
                 Path.Combine(root, "cache.json"));
 
             var vm = new MainViewModel(store, catalog);
-            var rootAgent = vm.DoneAgents[0];
-            var fork1 = Assert.Single(rootAgent.Forks);
-            var fork2 = Assert.Single(fork1.Forks);
+            var rootAgent = vm.DoneAgents.Single(a => a.Id == "root-1");
+            var fork1 = vm.DoneAgents.Single(a => a.Id == "fork-1");
+            var fork2 = vm.DoneAgents.Single(a => a.Id == "fork-2");
+            Assert.Empty(rootAgent.Forks);
+            Assert.Empty(fork1.Forks);
+            Assert.True(fork1.IsFork);
+            Assert.True(fork2.IsFork);
 
             fork1.ApplyStreamEventForTesting(new SubagentStartedEvent(
                 "task-f1-sub",
@@ -209,10 +213,6 @@ public sealed class ForkAndNestedSubagentTests
 
             vm.SelectAdjacentAgent(1);
             Assert.Same(inner, vm.SelectedSubagent);
-
-            vm.SelectAdjacentAgent(1);
-            Assert.Null(vm.SelectedSubagent);
-            Assert.Same(fork2, vm.SelectedAgent);
 
             vm.SelectSubagent(inner);
             vm.ReturnToParentAgent();

@@ -132,7 +132,9 @@ public sealed class GroupsAndMascotTests
             alpha.IsExpanded = false;
 
             var rootAgent = vm.DoneAgents.Single(a => a.Id == "root1");
-            var forkAgent = rootAgent.Forks.Single(f => f.Id == "fork1");
+            var forkAgent = vm.DoneAgents.Single(a => a.Id == "fork1");
+            Assert.Empty(rootAgent.Forks);
+            Assert.True(forkAgent.IsFork);
 
             Assert.True(vm.HasAnyUngroupedAgents);
             Assert.False(vm.CanDropAgentToUngrouped(rootAgent));
@@ -148,7 +150,7 @@ public sealed class GroupsAndMascotTests
 
             Assert.True(vm.DropAgentOnGroup(rootAgent, alpha));
             Assert.True(alpha.IsExpanded);
-            Assert.False(vm.HasAnyUngroupedAgents);
+            Assert.True(vm.HasAnyUngroupedAgents);
             Assert.Single(alpha.Agents);
             Assert.Equal("root1", alpha.Agents[0].Id);
             Assert.False(vm.CanDropAgentOnGroup(rootAgent, alpha));
@@ -157,8 +159,8 @@ public sealed class GroupsAndMascotTests
             Assert.True(vm.CanDropAgentOnGroup(forkAgent, beta));
             Assert.True(vm.DropAgentOnGroup(forkAgent, beta));
             Assert.Equal("Beta", vm.GetAgentGroupName(forkAgent));
-            Assert.Equal("Beta", vm.GetAgentGroupName(rootAgent));
-            Assert.Empty(alpha.Agents);
+            Assert.Equal("Alpha", vm.GetAgentGroupName(rootAgent));
+            Assert.Single(alpha.Agents);
             Assert.Single(beta.Agents);
 
             Assert.True(vm.CanDropAgentToUngrouped(forkAgent));
@@ -168,7 +170,8 @@ public sealed class GroupsAndMascotTests
             Assert.False(beta.IsDropTarget);
 
             Assert.True(vm.DropAgentToUngrouped(forkAgent));
-            Assert.Null(vm.GetAgentGroupName(rootAgent));
+            Assert.Equal("Alpha", vm.GetAgentGroupName(rootAgent));
+            Assert.Null(vm.GetAgentGroupName(forkAgent));
             Assert.Empty(beta.Agents);
             Assert.True(vm.HasAnyUngroupedAgents);
             Assert.Single(vm.DoneAgents);

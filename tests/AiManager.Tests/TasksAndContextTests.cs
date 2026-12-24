@@ -481,18 +481,14 @@ public sealed class TasksAndContextTests
 
             var rootAgent = Assert.Single(vm.DoneAgents);
             Assert.Equal("parent1", rootAgent.Id);
-            Assert.Empty(vm.NeedsYouAgents);
-
-            var forkAgent = Assert.Single(rootAgent.Forks);
+            var forkAgent = Assert.Single(vm.NeedsYouAgents);
             Assert.Equal("fork1", forkAgent.Id);
-            Assert.Same(rootAgent, forkAgent.ParentAgent);
+            Assert.Empty(rootAgent.Forks);
+            Assert.Null(forkAgent.ParentAgent);
             Assert.True(forkAgent.IsFork);
 
             vm.JumpToNextNeedsYou();
             Assert.Same(forkAgent, vm.SelectedAgent);
-
-            vm.JumpToForkParent();
-            Assert.Same(rootAgent, vm.SelectedAgent);
 
             vm.OpenSettings();
             Assert.True(vm.IsSettingsOpen);
@@ -508,7 +504,7 @@ public sealed class TasksAndContextTests
 
             await vm.CloseAgentAsync(rootAgent);
             Assert.Single(vm.NeedsYouAgents);
-            Assert.False(forkAgent.IsFork);
+            Assert.True(forkAgent.IsFork);
             Assert.Null(forkAgent.ParentAgent);
         }
         finally

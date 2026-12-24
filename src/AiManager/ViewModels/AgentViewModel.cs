@@ -52,6 +52,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private SlashCommandItem? _activeSlashCommandItem;
     private int _activeSlashItemIndex = -1;
     private readonly HashSet<string> _restoredExpandedSubagentIds;
+    private readonly HashSet<string> _dismissedSubagentIds;
     private bool _restoreExpandedWhenSubagentsAppear;
     private bool _isAutoCollapsingSubagents;
     private bool _isLoadingTranscript;
@@ -96,6 +97,9 @@ public sealed partial class AgentViewModel : ObservableObject
         _restoreExpandedWhenSubagentsAppear = record.IsSubagentsExpanded;
         _restoredExpandedSubagentIds = record.ExpandedSubagentIds is { Count: > 0 }
             ? new HashSet<string>(record.ExpandedSubagentIds, StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        _dismissedSubagentIds = record.DismissedSubagentIds is { Count: > 0 }
+            ? new HashSet<string>(record.DismissedSubagentIds, StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
         _status = record.Status == AgentStatus.Working ? AgentStatus.Done : record.Status;
         RefreshGitBranch();
@@ -492,7 +496,7 @@ public sealed partial class AgentViewModel : ObservableObject
         return name[..(HeaderNameMaxLength - 3)].TrimEnd() + "...";
     }
 
-    public bool IsFork => ParentAgent is not null;
+    public bool IsFork => Record.IsFork || ParentAgent is not null || !string.IsNullOrWhiteSpace(Record.ParentAgentId);
     public bool HasForks => Forks.Count > 0;
     public bool HasExpandedForks => Forks.Count > 0 && IsForksExpanded;
     public string ForksExpandChevron => IsForksExpanded ? "\u25be" : "\u25b8";
@@ -1175,7 +1179,8 @@ public sealed partial class AgentViewModel : ObservableObject
 
             case ToolUseEvent toolEv:
                 _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
-                if (toolEv.Entry.Category == ToolCategory.Subagent)
+                if (toolEv.Entry.Category == ToolCategory.Subagent &&
+                    !IsSubagentDismissed(toolEv.Entry.ToolUseId, null))
                 {
                     if (!string.IsNullOrWhiteSpace(toolEv.Entry.SubagentPrompt))
                     {
@@ -1573,8 +1578,87 @@ public sealed partial class AgentViewModel : ObservableObject
         }
     }
 
+    private bool IsSubagentDismissed(string? toolUseId, string? taskId)
+    {
+        return (!string.IsNullOrWhiteSpace(toolUseId) && _dismissedSubagentIds.Contains(toolUseId)) ||
+               (!string.IsNullOrWhiteSpace(taskId) && _dismissedSubagentIds.Contains(taskId));
+    }
+
+    private void RecordDismissedSubagentKeys(SubagentViewModel subagent)
+    {
+        var changed = false;
+        if (!string.IsNullOrWhiteSpace(subagent.ToolUseId) && _dismissedSubagentIds.Add(subagent.ToolUseId))
+        {
+            changed = true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(subagent.TaskId) && _dismissedSubagentIds.Add(subagent.TaskId))
+        {
+            changed = true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(subagent.TranscriptFilePath))
+        {
+            var fileName = Path.GetFileNameWithoutExtension(subagent.TranscriptFilePath);
+            var derivedTaskId = fileName.StartsWith("agent-", StringComparison.Ordinal) ? fileName[6..] : fileName;
+            if (!string.IsNullOrWhiteSpace(derivedTaskId) && _dismissedSubagentIds.Add(derivedTaskId))
+            {
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            Record.DismissedSubagentIds = _dismissedSubagentIds.Count > 0
+                ? _dismissedSubagentIds.OrderBy(x => x, StringComparer.Ordinal).ToList()
+                : null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(subagent.ToolUseId))
+        {
+            _restoredExpandedSubagentIds.Remove(subagent.ToolUseId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(subagent.TaskId))
+        {
+            _restoredExpandedSubagentIds.Remove(subagent.TaskId);
+        }
+
+        if (Record.ExpandedSubagentIds is { Count: > 0 } expanded)
+        {
+            expanded.RemoveAll(id =>
+                (!string.IsNullOrWhiteSpace(subagent.ToolUseId) && string.Equals(id, subagent.ToolUseId, StringComparison.Ordinal)) ||
+                (!string.IsNullOrWhiteSpace(subagent.TaskId) && string.Equals(id, subagent.TaskId, StringComparison.Ordinal)));
+            Record.ExpandedSubagentIds = expanded.Count > 0 ? expanded : null;
+        }
+    }
+
+    public void MergeDismissedSubagentIds(IEnumerable<string>? ids)
+    {
+        if (ids is null)
+        {
+            return;
+        }
+
+        var changed = false;
+        foreach (var id in ids)
+        {
+            if (!string.IsNullOrWhiteSpace(id) && _dismissedSubagentIds.Add(id))
+            {
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            Record.DismissedSubagentIds = _dismissedSubagentIds.OrderBy(x => x, StringComparer.Ordinal).ToList();
+        }
+    }
+
     public void RemoveSubagent(SubagentViewModel subagent)
     {
+        RecordDismissedSubagentKeys(subagent);
+
         foreach (var child in Subagents)
         {
             if (ReferenceEquals(child, subagent) || string.IsNullOrWhiteSpace(child.ParentSubagentId))
@@ -1593,12 +1677,14 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (Subagents.Remove(subagent))
         {
+            subagent.PropertyChanged -= OnSubagentPropertyChanged;
             if (Subagents.Count == 0)
             {
                 IsSubagentsExpanded = false;
             }
 
             NotifySubagentsSummaryChanged();
+            _onChanged(this);
         }
     }
 
@@ -3457,6 +3543,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case SubagentStartedEvent startedEv:
+                if (IsSubagentDismissed(startedEv.ToolUseId, startedEv.TaskId))
+                {
+                    break;
+                }
+
                 var startedSub = GetOrCreateSubagent(
                     startedEv.ToolUseId,
                     startedEv.TaskId,
@@ -3779,7 +3870,8 @@ public sealed partial class AgentViewModel : ObservableObject
                     SyncRecord();
                 }
 
-                if (toolEv.Entry.Category == ToolCategory.Subagent)
+                if (toolEv.Entry.Category == ToolCategory.Subagent &&
+                    !IsSubagentDismissed(toolEv.Entry.ToolUseId, null))
                 {
                     var parentSub = !string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId)
                         ? FindSubagent(toolEv.Entry.ParentToolUseId)
@@ -4448,6 +4540,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 _subagentParentByToolUseId.TryGetValue(toolUseId, out var mappedParent))
             {
                 parentSubagentId = mappedParent;
+            }
+
+            if (IsSubagentDismissed(toolUseId, taskId))
+            {
+                continue;
             }
 
             var sub = GetOrCreateSubagent(toolUseId, taskId, description, subagentType, spawnDepth, isLive: false, parentSubagentId: parentSubagentId);

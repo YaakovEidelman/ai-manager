@@ -130,33 +130,57 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnIsThreadDeckOpenChanged(bool value)
     {
         OnPropertyChanged(nameof(IsThreadDeckVisible));
+        OnPropertyChanged(nameof(IsRightSidebarVisible));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(RightSidebarWidth));
         OnPropertyChanged(nameof(ThreadDeckToggleLabel));
         OnPropertyChanged(nameof(ThreadDeckChevron));
     }
 
-    public bool HasActiveForkFamily => ActiveForkFamily.Count > 1;
-    public string ActiveForkFamilyLabel => ActiveForkFamily.Count <= 1 ? string.Empty : $"{ActiveForkFamily.Count} branches";
-    public bool HasOtherNeedsYouFork => ActiveForkFamily.Any(f => !f.IsCurrent && f.IsNeedsYou);
-    public bool HasOtherWorkingFork => ActiveForkFamily.Any(f => !f.IsCurrent && f.IsWorking);
-    public bool IsThreadRibbonVisible => SelectedAgent is { } a && (a.HasSubagents || HasActiveForkFamily);
+    [ObservableProperty]
+    private bool _isSideChatOpen;
+
+    partial void OnIsSideChatOpenChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsRightSidebarVisible));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(RightSidebarWidth));
+        OnPropertyChanged(nameof(IsSelectedSideChatWorking));
+    }
+
+    [ObservableProperty]
+    private SideChatViewModel? _activeSideChat;
+
+    partial void OnActiveSideChatChanged(SideChatViewModel? value)
+    {
+        OnPropertyChanged(nameof(IsRightSidebarVisible));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(RightSidebarWidth));
+        OnPropertyChanged(nameof(IsSelectedSideChatWorking));
+    }
+
+    public bool HasActiveForkFamily => false;
+    public string ActiveForkFamilyLabel => string.Empty;
+    public bool HasOtherNeedsYouFork => false;
+    public bool HasOtherWorkingFork => false;
+    public bool IsThreadRibbonVisible => SelectedAgent is { HasSubagents: true };
     public bool IsThreadDeckVisible => IsThreadRibbonVisible && IsThreadDeckOpen;
+    public bool IsRightSidebarShowingSideChat => IsSideChatOpen && ActiveSideChat is not null;
+    public bool IsRightSidebarShowingSubagents => !IsRightSidebarShowingSideChat && IsThreadDeckVisible;
+    public bool IsRightSidebarVisible => IsRightSidebarShowingSideChat || IsThreadDeckVisible;
+    public double RightSidebarWidth => IsRightSidebarShowingSideChat ? 388.0 : 264.0;
     public string ThreadDeckToggleLabel => IsThreadDeckVisible ? "hide crew" : "crew";
     public string ThreadDeckChevron => IsThreadDeckVisible ? "\u25b4" : "\u25be";
     public string SubagentsPanelButtonText => SelectedAgent is { HasSubagents: true } a
         ? $"subagents ({a.Subagents.Count})"
-        : HasActiveForkFamily
-            ? $"forks ({ActiveForkFamily.Count})"
-            : "subagents";
-    public string SubagentsPanelButtonLabel => SelectedAgent is { HasSubagents: true }
-        ? "Subagents"
-        : HasActiveForkFamily
-            ? "Forks"
-            : "Subagents";
+        : "subagents";
+    public string SubagentsPanelButtonLabel => "Subagents";
     public string SubagentsPanelCountBadge => SelectedAgent is { HasSubagents: true } a
         ? a.Subagents.Count.ToString()
-        : HasActiveForkFamily
-            ? ActiveForkFamily.Count.ToString()
-            : string.Empty;
+        : string.Empty;
     public bool HasSubagentsPanelCountBadge => !string.IsNullOrEmpty(SubagentsPanelCountBadge);
 
     [ObservableProperty]
@@ -983,7 +1007,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? FocusTerminalRequested;
     public event Action? RequestAppExit;
     public event Action<AgentViewModel>? AgentRemoved;
-    public event Action<SideChatViewModel, string?>? OpenSideChatRequested;
+    public event Action? FocusSideChatInputRequested;
     public event Action<string>? InsertVoiceTranscriptRequested;
 
     partial void OnInputTextChanged(string value)
@@ -1102,7 +1126,25 @@ public sealed partial class MainViewModel : ObservableObject
 
         RefreshProjectSkills(newValue?.WorkingDirectory);
         RefreshActiveForkFamily();
-        IsThreadDeckOpen = IsThreadRibbonVisible && newValue is { IsSubagentsExpanded: true };
+        if (IsSideChatOpen)
+        {
+            if (newValue is not null)
+            {
+                ActiveSideChat = GetOrCreateSideChat(newValue);
+                IsThreadDeckOpen = false;
+            }
+            else
+            {
+                ActiveSideChat = null;
+                IsSideChatOpen = false;
+            }
+        }
+        else
+        {
+            IsThreadDeckOpen = IsThreadRibbonVisible && newValue is { IsSubagentsExpanded: true };
+        }
+
+        OnPropertyChanged(nameof(IsSelectedSideChatWorking));
         LoadActiveDraft();
     }
 
@@ -2529,6 +2571,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         RefreshActiveForkFamily();
+        IsSideChatOpen = false;
         IsThreadDeckOpen = IsThreadRibbonVisible;
     }
 
@@ -2548,53 +2591,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void RefreshActiveForkFamily()
     {
-        if (SelectedAgent is null)
-        {
-            ActiveForkFamily.Clear();
-            NotifyThreadRibbonChanged();
-            return;
-        }
-
-        var root = SelectedAgent;
-        var steps = 0;
-        while (root.ParentAgent is { } parent && steps++ < 64)
-        {
-            root = parent;
-        }
-
-        var nodes = new List<ForkFamilyNode>();
-        var visited = new HashSet<AgentViewModel>();
-        CollectForkFamily(root, 0, SelectedAgent, visited, nodes);
-
         ActiveForkFamily.Clear();
-        if (nodes.Count > 1)
-        {
-            foreach (var node in nodes)
-            {
-                ActiveForkFamily.Add(node);
-            }
-        }
-
         NotifyThreadRibbonChanged();
-    }
-
-    private static void CollectForkFamily(
-        AgentViewModel node,
-        int depth,
-        AgentViewModel current,
-        HashSet<AgentViewModel> visited,
-        List<ForkFamilyNode> target)
-    {
-        if (!visited.Add(node))
-        {
-            return;
-        }
-
-        target.Add(new ForkFamilyNode(node, depth, ReferenceEquals(node, current)));
-        foreach (var child in node.Forks)
-        {
-            CollectForkFamily(child, depth + 1, current, visited, target);
-        }
     }
 
     private void NotifyThreadRibbonChanged()
@@ -2605,6 +2603,10 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasOtherWorkingFork));
         OnPropertyChanged(nameof(IsThreadRibbonVisible));
         OnPropertyChanged(nameof(IsThreadDeckVisible));
+        OnPropertyChanged(nameof(IsRightSidebarVisible));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
+        OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(RightSidebarWidth));
         OnPropertyChanged(nameof(ThreadDeckToggleLabel));
         OnPropertyChanged(nameof(ThreadDeckChevron));
         OnPropertyChanged(nameof(SubagentsPanelButtonText));
@@ -2975,7 +2977,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         var now = DateTimeOffset.UtcNow;
         var name = string.IsNullOrWhiteSpace(customName)
-            ? $"{source.Name} (fork)"
+            ? source.Name
             : customName.Trim();
 
         var record = new AgentRecord
@@ -2985,7 +2987,9 @@ public sealed partial class MainViewModel : ObservableObject
             Description = source.Description,
             WorkingDirectory = source.WorkingDirectory,
             SessionId = null,
-            ParentAgentId = source.Id,
+            ParentAgentId = null,
+            IsFork = true,
+            GroupName = source.Record.GroupName,
             PermissionMode = source.Record.PermissionMode,
             Model = source.Record.Model,
             EffortLevel = source.Record.EffortLevel,
@@ -3474,8 +3478,36 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var sideChat = GetOrCreateSideChat(target);
-        OpenSideChatRequested?.Invoke(sideChat, initialQuestion);
+        IsThreadDeckOpen = false;
+        ActiveSideChat = sideChat;
+        IsSideChatOpen = true;
+        FocusSideChatInputRequested?.Invoke();
+
+        if (!string.IsNullOrWhiteSpace(initialQuestion))
+        {
+            _ = sideChat.SendMessageAsync(initialQuestion);
+        }
+
         return sideChat;
+    }
+
+    [RelayCommand]
+    public void ToggleSideChat()
+    {
+        if (IsRightSidebarShowingSideChat)
+        {
+            CloseSideChat();
+        }
+        else
+        {
+            _ = OpenSideChat(null, null);
+        }
+    }
+
+    [RelayCommand]
+    public void CloseSideChat()
+    {
+        IsSideChatOpen = false;
     }
 
     [RelayCommand]
@@ -3496,6 +3528,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void DisposeSideChatForAgent(string agentId)
     {
+        if (ActiveSideChat is not null && string.Equals(ActiveSideChat.ParentAgentId, agentId, StringComparison.Ordinal))
+        {
+            ActiveSideChat = null;
+            IsSideChatOpen = false;
+        }
+
         if (_sideChatsByAgentId.Remove(agentId, out var sideChat))
         {
             _ = sideChat.DisposeAsync();
@@ -3505,6 +3543,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task DisposeAllSideChatsAsync()
     {
+        ActiveSideChat = null;
+        IsSideChatOpen = false;
         var list = _sideChatsByAgentId.Values.ToList();
         _sideChatsByAgentId.Clear();
         foreach (var sc in list)
@@ -5027,6 +5067,7 @@ public sealed partial class MainViewModel : ObservableObject
         await agent.StopProcessAsync();
         foreach (var child in _allAgents.Where(a => string.Equals(a.Record.ParentAgentId, agent.Id, StringComparison.Ordinal)))
         {
+            child.Record.IsFork = true;
             child.Record.ParentAgentId = agent.Record.ParentAgentId;
         }
 
@@ -5346,6 +5387,12 @@ public sealed partial class MainViewModel : ObservableObject
                 existing.Description = record.Description;
                 existing.Record.Name = record.Name;
                 existing.Record.Description = record.Description;
+                if (record.IsFork)
+                {
+                    existing.Record.IsFork = true;
+                }
+
+                existing.MergeDismissedSubagentIds(record.DismissedSubagentIds);
                 if (!string.IsNullOrWhiteSpace(record.SessionId) && string.IsNullOrWhiteSpace(existing.SessionId))
                 {
                     existing.SessionId = record.SessionId;
@@ -5523,10 +5570,14 @@ public sealed partial class MainViewModel : ObservableObject
                     ? new Dictionary<string, string>(a.Record.Environment, StringComparer.Ordinal)
                     : null,
                 IsViewed = a.Record.IsViewed,
+                IsFork = a.Record.IsFork,
                 IsSubagentsExpanded = a.Record.IsSubagentsExpanded,
                 ShowCompletedSubagents = a.Record.ShowCompletedSubagents,
                 ExpandedSubagentIds = a.Record.ExpandedSubagentIds is { Count: > 0 }
                     ? new List<string>(a.Record.ExpandedSubagentIds)
+                    : null,
+                DismissedSubagentIds = a.Record.DismissedSubagentIds is { Count: > 0 }
+                    ? new List<string>(a.Record.DismissedSubagentIds)
                     : null,
                 CreatedAtUtc = a.Record.CreatedAtUtc,
                 UpdatedAtUtc = a.Record.UpdatedAtUtc
@@ -5602,43 +5653,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void RefreshGroups()
     {
-        var byId = new Dictionary<string, AgentViewModel>(StringComparer.Ordinal);
         foreach (var agent in _allAgents)
         {
-            byId[agent.Id] = agent;
-        }
-
-        var childrenByParent = new Dictionary<string, List<AgentViewModel>>(StringComparer.Ordinal);
-        foreach (var agent in _allAgents)
-        {
-            if (!string.IsNullOrWhiteSpace(agent.Record.ParentAgentId) &&
-                byId.TryGetValue(agent.Record.ParentAgentId, out var parent) &&
-                !ReferenceEquals(parent, agent))
+            agent.ParentAgent = null;
+            if (agent.Forks.Count > 0)
             {
-                agent.ParentAgent = parent;
-                if (!childrenByParent.TryGetValue(parent.Id, out var list))
-                {
-                    list = [];
-                    childrenByParent[parent.Id] = list;
-                }
-
-                list.Add(agent);
-            }
-            else
-            {
-                agent.ParentAgent = null;
-            }
-        }
-
-        foreach (var agent in _allAgents)
-        {
-            var desiredChildren = childrenByParent.TryGetValue(agent.Id, out var list)
-                ? list.OrderByDescending(c => c.Record.UpdatedAtUtc).ToList()
-                : [];
-            SyncCollection(agent.Forks, desiredChildren);
-            if (desiredChildren.Any(c => c.Status is AgentStatus.NeedsYou or AgentStatus.Working))
-            {
-                agent.IsForksExpanded = true;
+                agent.Forks.Clear();
             }
 
             agent.NotifyForksChanged();
@@ -5810,7 +5830,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         else if (e.PropertyName == nameof(AgentViewModel.IsSubagentsExpanded))
         {
-            if (SelectedAgent is { } a)
+            if (SelectedAgent is { } a && !IsSideChatOpen)
             {
                 IsThreadDeckOpen = a.IsSubagentsExpanded && IsThreadRibbonVisible;
             }

@@ -86,7 +86,7 @@ public sealed class SideChatAndBtwTests
     }
 
     [Fact]
-    public async Task SendInputAsync_InterceptsBtwWithoutModifyingMainConversationEvenWhileWorking()
+    public async Task SendInputAsync_InterceptsBtwIntoRightSidebarWithoutModifyingMainConversation()
     {
         var workDir = Environment.CurrentDirectory;
         var (vm, tempDir) = CreateMainVm(
@@ -107,14 +107,8 @@ public sealed class SideChatAndBtwTests
             Assert.True(parent.IsWorking);
             Assert.Empty(parent.Items);
             Assert.Empty(parent.GetPromptHistory());
-
-            SideChatViewModel? openedSideChat = null;
-            string? openedQuestion = null;
-            vm.OpenSideChatRequested += (sc, q) =>
-            {
-                openedSideChat = sc;
-                openedQuestion = q;
-            };
+            Assert.False(vm.IsRightSidebarVisible);
+            Assert.False(vm.IsRightSidebarShowingSideChat);
 
             vm.InputText = "/btw why is this function async?";
             await vm.SendInputAsync();
@@ -123,15 +117,107 @@ public sealed class SideChatAndBtwTests
             Assert.False(vm.IsSlashPopupOpen);
             Assert.Empty(parent.Items);
             Assert.Empty(parent.GetPromptHistory());
-            Assert.NotNull(openedSideChat);
-            Assert.Equal("parent-1", openedSideChat!.ParentAgentId);
-            Assert.Equal("why is this function async?", openedQuestion);
+            Assert.True(vm.IsSideChatOpen);
+            Assert.True(vm.IsRightSidebarVisible);
+            Assert.True(vm.IsRightSidebarShowingSideChat);
+            Assert.False(vm.IsRightSidebarShowingSubagents);
+            Assert.NotNull(vm.ActiveSideChat);
+            Assert.Equal("parent-1", vm.ActiveSideChat!.ParentAgentId);
+
+            vm.ToggleSideChat();
+            Assert.False(vm.IsSideChatOpen);
+            Assert.False(vm.IsRightSidebarVisible);
 
             vm.InputText = "/btw";
             await vm.SendInputAsync();
-            Assert.Same(openedSideChat, vm.GetOrCreateSideChat(parent));
-            Assert.Null(openedQuestion);
+            Assert.True(vm.IsRightSidebarShowingSideChat);
+            Assert.Same(vm.ActiveSideChat, vm.GetOrCreateSideChat(parent));
             Assert.Empty(parent.Items);
+        }
+        finally
+        {
+            await vm.DisposeAllSideChatsAsync();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task DismissedSubagents_PersistAcrossNewSubagentsAndDiskReload()
+    {
+        var workDir = Environment.CurrentDirectory;
+        var (vm, tempDir) = CreateMainVm();
+        try
+        {
+            var projectsDir = Path.Combine(tempDir, ".claude", "projects");
+            var projectDir = Path.Combine(projectsDir, PlatformPaths.EncodeClaudeProjectPath(workDir));
+            var subDir = Path.Combine(projectDir, "sess-sub-persist", "subagents");
+            Directory.CreateDirectory(subDir);
+
+            File.WriteAllText(Path.Combine(projectDir, "sess-sub-persist.jsonl"), "{}\n");
+            File.WriteAllText(Path.Combine(subDir, "agent-old1.jsonl"), "{}\n");
+            File.WriteAllText(
+                Path.Combine(subDir, "agent-old1.meta.json"),
+                """{"agentType":"Explore","description":"Old worker","toolUseId":"tool_old_1","spawnDepth":1}""");
+
+            var store = new AgentStore(
+                Path.Combine(tempDir, "agents.json"),
+                Path.Combine(tempDir, "config.json"),
+                Path.Combine(tempDir, "slash.json"),
+                Path.Combine(tempDir, "models.json"));
+            store.SaveAgents(
+            [
+                new AgentRecord
+                {
+                    Id = "agent-persist",
+                    Name = "Subagent Host",
+                    WorkingDirectory = workDir,
+                    SessionId = "sess-sub-persist",
+                    Status = AgentStatus.Done
+                }
+            ]);
+
+            var firstVm = new MainViewModel(
+                store,
+                new ClaudeSessionCatalog(projectsDir),
+                userProfileOverride: tempDir,
+                microphoneRecorder: new FakeMic(),
+                voiceTranscriber: new FakeTranscriber(),
+                sideChatMicFactory: () => new FakeMic());
+
+            var agent = Assert.Single(firstVm.DoneAgents);
+            Assert.Single(agent.Subagents);
+
+            firstVm.DismissAllCompletedSubagentsForSelected();
+            Assert.Empty(agent.Subagents);
+            Assert.NotNull(agent.Record.DismissedSubagentIds);
+
+            agent.ApplyStreamEventForTesting(new SubagentStartedEvent("old1", "tool_old_1", "Old worker", "Explore", null, 1, false, DateTimeOffset.UtcNow));
+            Assert.Empty(agent.Subagents);
+
+            agent.ApplyStreamEventForTesting(new SubagentStartedEvent("new1", "tool_new_1", "Fresh worker", "Explore", null, 1, false, DateTimeOffset.UtcNow));
+            var surviving = Assert.Single(agent.Subagents);
+            Assert.Equal("Fresh worker", surviving.Name);
+
+            await Task.Delay(120);
+            var savedAgents = store.LoadAgents();
+            Assert.Contains("tool_old_1", savedAgents[0].DismissedSubagentIds ?? []);
+
+            var secondVm = new MainViewModel(
+                store,
+                new ClaudeSessionCatalog(projectsDir),
+                userProfileOverride: tempDir,
+                microphoneRecorder: new FakeMic(),
+                voiceTranscriber: new FakeTranscriber(),
+                sideChatMicFactory: () => new FakeMic());
+
+            var reloadedAgent = Assert.Single(secondVm.DoneAgents);
+            Assert.Empty(reloadedAgent.Subagents);
+
+            await firstVm.DisposeAllSideChatsAsync();
+            await secondVm.DisposeAllSideChatsAsync();
         }
         finally
         {

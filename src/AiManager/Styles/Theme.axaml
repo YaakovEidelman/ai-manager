@@ -486,6 +486,24 @@
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
   </Style>
 
+  <Style Selector="Button.header-tools-btn.open">
+    <Setter Property="Background" Value="#1A2563EB" />
+    <Setter Property="BorderBrush" Value="#402563EB" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.header-tools-btn.open:pointerover">
+    <Setter Property="Background" Value="#262563EB" />
+    <Setter Property="BorderBrush" Value="#5C2563EB" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryHover}" />
+  </Style>
+
+  <Style Selector="Button.header-tools-btn.open:pressed">
+    <Setter Property="Background" Value="#332563EB" />
+    <Setter Property="BorderBrush" Value="#662563EB" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryPressed}" />
+  </Style>
+
   <Style Selector="Button.header-tools-btn.has-alert">
     <Setter Property="Background" Value="#1FD97706" />
     <Setter Property="BorderBrush" Value="#52D97706" />

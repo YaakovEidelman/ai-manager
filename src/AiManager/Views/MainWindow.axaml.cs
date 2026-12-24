@@ -80,8 +80,9 @@ public sealed partial class MainWindow : Window
     private int _agentSwitchVersion;
     private int _subagentSwitchVersion;
     private MenuFlyout? _activeModelFlyout;
-    private SideChatWindow? _sideChatWindow;
+    private SideChatViewModel? _subscribedSideChat;
     private bool _mainVoiceHoldKeyDown;
+    private bool _voiceHoldTargetsSideChat;
 
     public MainWindow()
     {
@@ -122,9 +123,10 @@ public sealed partial class MainWindow : Window
             _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
             _subscribedViewModel.FocusTerminalRequested -= OnFocusTerminalRequested;
             _subscribedViewModel.AgentRemoved -= OnAgentRemoved;
-            _subscribedViewModel.OpenSideChatRequested -= OnOpenSideChatRequested;
+            _subscribedViewModel.FocusSideChatInputRequested -= OnFocusSideChatInputRequested;
             _subscribedViewModel.InsertVoiceTranscriptRequested -= OnInsertVoiceTranscriptRequested;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            HookActiveSideChat(null);
             _subscribedViewModel = null;
         }
 
@@ -152,12 +154,13 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.FocusNotesRequested += OnFocusNotesRequested;
         _subscribedViewModel.FocusTerminalRequested += OnFocusTerminalRequested;
         _subscribedViewModel.AgentRemoved += OnAgentRemoved;
-        _subscribedViewModel.OpenSideChatRequested += OnOpenSideChatRequested;
+        _subscribedViewModel.FocusSideChatInputRequested += OnFocusSideChatInputRequested;
         _subscribedViewModel.InsertVoiceTranscriptRequested += OnInsertVoiceTranscriptRequested;
         _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         HookSelectedAgentTerminal(_subscribedViewModel.SelectedAgent);
+        HookActiveSideChat(_subscribedViewModel.ActiveSideChat);
         SyncSidebarInstant(_subscribedViewModel.IsSidebarOpen);
-        SyncRightPanelInstant(_subscribedViewModel.IsThreadDeckVisible);
+        SyncRightPanelInstant(_subscribedViewModel.IsRightSidebarVisible);
         ApplyUiScale();
         _initialScrollDone = false;
         if (IsLoaded)
@@ -169,7 +172,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowOpened(object? sender, EventArgs e)
     {
         SyncSidebarInstant(ViewModel?.IsSidebarOpen ?? true);
-        SyncRightPanelInstant(ViewModel?.IsThreadDeckVisible ?? false);
+        SyncRightPanelInstant(ViewModel?.IsRightSidebarVisible ?? false);
         ApplyUiScale();
         ScheduleInitialScrollToBottom();
         StartCacheClockTimer();
@@ -329,12 +332,8 @@ public sealed partial class MainWindow : Window
         StopShellsTimer();
         StopCacheClockTimer();
         _mainVoiceHoldKeyDown = false;
-        if (_sideChatWindow is not null)
-        {
-            var win = _sideChatWindow;
-            _sideChatWindow = null;
-            win.Close();
-        }
+        _voiceHoldTargetsSideChat = false;
+        HookActiveSideChat(null);
 
         if (_subscribedViewModel is not null)
         {
@@ -399,9 +398,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (e.PropertyName == nameof(MainViewModel.IsThreadDeckVisible))
+        if (e.PropertyName == nameof(MainViewModel.IsRightSidebarVisible))
         {
-            AnimateRightPanelTo(ViewModel.IsThreadDeckVisible);
+            AnimateRightPanelTo(ViewModel.IsRightSidebarVisible);
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.ActiveSideChat))
+        {
+            HookActiveSideChat(ViewModel.ActiveSideChat);
             return;
         }
 
@@ -1067,6 +1072,20 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        if (SideChatInput.IsFocused && !hasOpenModal)
+        {
+            if (e.Key == Key.Return && !shift)
+            {
+                if (vm.ActiveSideChat is { } activeSc)
+                {
+                    _ = activeSc.SendMessageAsync();
+                }
+
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (MessageInput.IsFocused &&
             !hasOpenModal &&
             !vm.IsSlashPopupOpen &&
@@ -1593,10 +1612,34 @@ public sealed partial class MainWindow : Window
 
     private bool HandleCancelOrInterrupt(MainViewModel vm)
     {
+        if (vm.ActiveSideChat is { Voice.IsActive: true } activeScVoice)
+        {
+            _mainVoiceHoldKeyDown = false;
+            _voiceHoldTargetsSideChat = false;
+            _ = activeScVoice.Voice.CancelAsync();
+            return true;
+        }
+
         if (vm.Voice.IsActive)
         {
             _mainVoiceHoldKeyDown = false;
+            _voiceHoldTargetsSideChat = false;
             _ = vm.Voice.CancelAsync();
+            return true;
+        }
+
+        if (SideChatInput.IsFocused && vm.IsRightSidebarShowingSideChat)
+        {
+            if (vm.ActiveSideChat is { IsWorking: true } activeSc)
+            {
+                _ = activeSc.InterruptCommand.ExecuteAsync(null);
+            }
+            else
+            {
+                vm.CloseSideChat();
+                MessageInput.Focus();
+            }
+
             return true;
         }
 
@@ -2149,7 +2192,12 @@ public sealed partial class MainWindow : Window
             case AppAction.OpenSideChat:
                 if (!hasOpenModal && vm.SelectedAgent is not null)
                 {
-                    vm.OpenSideChat();
+                    var wasOpen = vm.IsRightSidebarShowingSideChat;
+                    vm.ToggleSideChat();
+                    if (wasOpen)
+                    {
+                        MessageInput.Focus();
+                    }
                     return true;
                 }
                 return false;
@@ -2157,17 +2205,33 @@ public sealed partial class MainWindow : Window
             case AppAction.VoiceDictation:
                 if (!hasOpenModal && vm.SelectedAgent is not null)
                 {
+                    var targetSideChat = SideChatInput.IsFocused && vm.IsRightSidebarShowingSideChat ? vm.ActiveSideChat : null;
                     if (vm.IsVoiceHoldMode)
                     {
                         if (!_mainVoiceHoldKeyDown)
                         {
                             _mainVoiceHoldKeyDown = true;
-                            _ = vm.Voice.StartAsync(vm.EffectiveWhisperModel, vm.SelectedAgent.Name, holdMode: true);
+                            _voiceHoldTargetsSideChat = targetSideChat is not null;
+                            if (targetSideChat is not null)
+                            {
+                                _ = targetSideChat.Voice.StartAsync(targetSideChat.GetWhisperModelId(), targetSideChat.GetVoiceContextPrompt(), holdMode: true);
+                            }
+                            else
+                            {
+                                _ = vm.Voice.StartAsync(vm.EffectiveWhisperModel, vm.SelectedAgent.Name, holdMode: true);
+                            }
                         }
                     }
                     else
                     {
-                        _ = vm.ToggleVoiceDictationAsync();
+                        if (targetSideChat is not null)
+                        {
+                            _ = targetSideChat.ToggleVoiceCommand.ExecuteAsync(null);
+                        }
+                        else
+                        {
+                            _ = vm.ToggleVoiceDictationAsync();
+                        }
                     }
 
                     return true;
@@ -2730,51 +2794,77 @@ public sealed partial class MainWindow : Window
         ViewModel?.OpenArtifactsInBrowser();
     }
 
-    private void OpenSideChat_Click(object? sender, RoutedEventArgs e)
+    private void OpenInExternalTerminal_Click(object? sender, RoutedEventArgs e)
     {
-        ViewModel?.OpenSideChat();
+        if (ViewModel is not null)
+        {
+            _ = ViewModel.OpenInTerminalAsync();
+        }
     }
 
-    private void OnOpenSideChatRequested(SideChatViewModel sideChatVm, string? initialQuestion)
+    private void ToggleSideChat_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ToggleSideChat();
+    }
+
+    private void CloseSideChat_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.CloseSideChat();
+        MessageInput.Focus();
+    }
+
+    private void HookActiveSideChat(SideChatViewModel? sideChat)
+    {
+        if (ReferenceEquals(_subscribedSideChat, sideChat))
+        {
+            return;
+        }
+
+        if (_subscribedSideChat is not null)
+        {
+            _subscribedSideChat.ScrollToBottomRequested -= OnSideChatScrollToBottomRequested;
+            _subscribedSideChat.InsertTranscriptRequested -= OnInsertSideChatTranscriptRequested;
+            _subscribedSideChat.FocusInputRequested -= OnFocusSideChatInputRequested;
+            _subscribedSideChat = null;
+        }
+
+        if (sideChat is not null)
+        {
+            _subscribedSideChat = sideChat;
+            _subscribedSideChat.ScrollToBottomRequested += OnSideChatScrollToBottomRequested;
+            _subscribedSideChat.InsertTranscriptRequested += OnInsertSideChatTranscriptRequested;
+            _subscribedSideChat.FocusInputRequested += OnFocusSideChatInputRequested;
+            OnSideChatScrollToBottomRequested();
+        }
+    }
+
+    private void OnSideChatScrollToBottomRequested()
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (_sideChatWindow is null)
-            {
-                var window = new SideChatWindow();
-                window.SetKeybindsProvider(() => ViewModel?.Keybinds ?? new KeybindRegistry());
-                window.Closed += (_, _) => _sideChatWindow = null;
+            SideChatScrollViewer.ScrollToEnd();
+        }, DispatcherPriority.Background);
+    }
 
-                var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
-                if (screen is not null)
-                {
-                    var area = screen.WorkingArea;
-                    var winWidth = 480;
-                    var rightX = Position.X + (int)Math.Round(Bounds.Width * RenderScaling) + 12;
-                    var targetX = rightX + winWidth <= area.X + area.Width
-                        ? rightX
-                        : Math.Max(area.X + 16, area.X + area.Width - winWidth - 20);
-                    var targetY = Math.Clamp(Position.Y, area.Y + 16, Math.Max(area.Y + 16, area.Y + area.Height - 660));
-                    window.WindowStartupLocation = WindowStartupLocation.Manual;
-                    window.Position = new PixelPoint(targetX, targetY);
-                }
+    private void OnFocusSideChatInputRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            SideChatInput.Focus();
+            SideChatInput.CaretIndex = (SideChatInput.Text ?? string.Empty).Length;
+        });
+    }
 
-                _sideChatWindow = window;
-            }
-
-            _sideChatWindow.DataContext = sideChatVm;
-            if (!_sideChatWindow.IsVisible)
-            {
-                _sideChatWindow.Show(this);
-            }
-
-            _sideChatWindow.Activate();
-            _sideChatWindow.FocusInput();
-
-            if (!string.IsNullOrWhiteSpace(initialQuestion))
-            {
-                _ = sideChatVm.SendMessageAsync(initialQuestion);
-            }
+    private void OnInsertSideChatTranscriptRequested(string transcript)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var current = SideChatInput.Text ?? string.Empty;
+            var caret = SideChatInput.CaretIndex;
+            var (newText, newCaret) = VoiceDictationController.InsertTranscriptAtCaret(current, caret, transcript);
+            SideChatInput.Text = newText;
+            SideChatInput.CaretIndex = newCaret;
+            SideChatInput.Focus();
         });
     }
 
@@ -2813,7 +2903,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var targetsSideChat = _voiceHoldTargetsSideChat;
         _mainVoiceHoldKeyDown = false;
+        _voiceHoldTargetsSideChat = false;
+
+        if (targetsSideChat && ViewModel.ActiveSideChat is { } activeSc)
+        {
+            _ = activeSc.Voice.StopAndTranscribeAsync(OnInsertSideChatTranscriptRequested);
+            return;
+        }
+
         _ = ViewModel.Voice.StopAndTranscribeAsync(OnInsertVoiceTranscriptRequested);
     }
 

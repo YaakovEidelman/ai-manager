@@ -84,7 +84,7 @@ public sealed class ThreadRibbonAndDeckTests
     }
 
     [Fact]
-    public async Task ActiveForkFamily_BuildsFullRootToDescendantTreeAndUpdatesOnSelection()
+    public async Task Forks_AreIndependentTopLevelChatsWithoutNestingOrFamilyRibbon()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-forkfam-{Guid.NewGuid():N}");
         var claudeRoot = Path.Combine(root, "claude");
@@ -102,8 +102,8 @@ public sealed class ThreadRibbonAndDeckTests
             store.SaveAgents(
             [
                 new AgentRecord { Id = "a-root", Name = "Root", WorkingDirectory = root, UpdatedAtUtc = DateTimeOffset.UtcNow },
-                new AgentRecord { Id = "a-f1", Name = "Fork 1", WorkingDirectory = root, ParentAgentId = "a-root", UpdatedAtUtc = DateTimeOffset.UtcNow.AddSeconds(1) },
-                new AgentRecord { Id = "a-f2", Name = "Fork 2", WorkingDirectory = root, ParentAgentId = "a-f1", UpdatedAtUtc = DateTimeOffset.UtcNow.AddSeconds(2) },
+                new AgentRecord { Id = "a-f1", Name = "Fork 1", WorkingDirectory = root, ParentAgentId = "a-root", IsFork = true, UpdatedAtUtc = DateTimeOffset.UtcNow.AddSeconds(1) },
+                new AgentRecord { Id = "a-f2", Name = "Fork 2", WorkingDirectory = root, ParentAgentId = "a-f1", IsFork = true, UpdatedAtUtc = DateTimeOffset.UtcNow.AddSeconds(2) },
                 new AgentRecord { Id = "a-solo", Name = "Solo", WorkingDirectory = root, UpdatedAtUtc = DateTimeOffset.UtcNow.AddSeconds(3) }
             ]);
 
@@ -117,24 +117,22 @@ public sealed class ThreadRibbonAndDeckTests
             try
             {
                 var rootAgent = vm.UngroupedAgents.Single(a => a.Id == "a-root");
-                var fork1 = rootAgent.Forks.Single(f => f.Id == "a-f1");
-                var fork2 = fork1.Forks.Single(f => f.Id == "a-f2");
+                var fork1 = vm.UngroupedAgents.Single(a => a.Id == "a-f1");
+                var fork2 = vm.UngroupedAgents.Single(a => a.Id == "a-f2");
                 var solo = vm.UngroupedAgents.Single(a => a.Id == "a-solo");
 
-                vm.SelectAgent(solo);
+                Assert.Empty(rootAgent.Forks);
+                Assert.Empty(fork1.Forks);
+                Assert.Null(fork1.ParentAgent);
+                Assert.Null(fork2.ParentAgent);
+                Assert.True(fork1.IsFork);
+                Assert.True(fork2.IsFork);
+                Assert.False(solo.IsFork);
+
+                vm.SelectAgent(fork2);
                 Assert.False(vm.HasActiveForkFamily);
                 Assert.Empty(vm.ActiveForkFamily);
                 Assert.False(vm.IsThreadRibbonVisible);
-
-                vm.SelectAgent(fork2);
-                Assert.True(vm.HasActiveForkFamily);
-                Assert.True(vm.IsThreadRibbonVisible);
-                Assert.Equal("3 branches", vm.ActiveForkFamilyLabel);
-                Assert.Equal(["Root", "Fork 1", "Fork 2"], vm.ActiveForkFamily.Select(n => n.Name).ToArray());
-                Assert.Equal([0, 1, 2], vm.ActiveForkFamily.Select(n => n.Depth).ToArray());
-                Assert.False(vm.ActiveForkFamily[0].IsCurrent);
-                Assert.False(vm.ActiveForkFamily[1].IsCurrent);
-                Assert.True(vm.ActiveForkFamily[2].IsCurrent);
             }
             finally
             {

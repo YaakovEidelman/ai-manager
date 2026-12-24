@@ -19,9 +19,11 @@ public sealed class AgentRecord
     public string? DraftInput { get; set; }
     public Dictionary<string, string>? Environment { get; set; }
     public bool IsViewed { get; set; } = true;
+    public bool IsFork { get; set; }
     public bool IsSubagentsExpanded { get; set; }
     public bool ShowCompletedSubagents { get; set; }
     public List<string>? ExpandedSubagentIds { get; set; }
+    public List<string>? DismissedSubagentIds { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }
