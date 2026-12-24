@@ -5,9 +5,9 @@
              xmlns:s="using:AiManager.Services"
              xmlns:ctrl="using:AiManager.Controls"
              x:Class="AiManager.Views.Modals.PromptInspectorModalView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:PromptInspectorViewModel">
   <Grid>
-    <Border IsVisible="{Binding IsPromptModalOpen}"
+    <Border IsVisible="{Binding IsOpen}"
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
       <Border Classes="modal-card"
@@ -19,12 +19,12 @@
           <Border Grid.Row="0" Classes="modal-header">
             <Grid ColumnDefinitions="*,Auto">
               <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Text="{Binding PromptModalTitle}"
+                <TextBlock Text="{Binding Title}"
                            FontSize="{StaticResource FontSizeMd}"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimary}"
                            TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{Binding PromptModalSummary}"
+                <TextBlock Text="{Binding Summary}"
                            FontSize="11.5"
                            Foreground="{StaticResource TextDim}" />
               </StackPanel>
@@ -32,10 +32,10 @@
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Button Classes="btn-secondary compact"
                         Content="Refresh"
-                        Command="{Binding RefreshPromptInspectorCommand}" />
+                        Command="{Binding RefreshCommand}" />
                 <Button Classes="btn-secondary compact"
                         Content="Close"
-                        Command="{Binding ClosePromptModalCommand}" />
+                        Command="{Binding CloseCommand}" />
               </StackPanel>
             </Grid>
           </Border>
@@ -44,7 +44,7 @@
             <Border Grid.Column="0" Classes="prompt-sidebar">
               <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding PromptSources}">
+                <ItemsControl ItemsSource="{Binding Sources}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="m:PromptSourceItem">
                       <Button Classes="prompt-source-row"
@@ -105,7 +105,7 @@
 
             <Border Grid.Column="1"
                     Classes="prompt-content-pane"
-                    DataContext="{Binding SelectedPromptSource}">
+                    DataContext="{Binding SelectedSource}">
               <ScrollViewer x:DataType="m:PromptSourceItem"
                             HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">

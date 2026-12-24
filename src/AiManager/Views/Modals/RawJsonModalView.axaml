@@ -5,9 +5,9 @@
              xmlns:s="using:AiManager.Services"
              xmlns:ctrl="using:AiManager.Controls"
              x:Class="AiManager.Views.Modals.RawJsonModalView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:RawJsonInspectorViewModel">
   <Grid>
-    <Border IsVisible="{Binding IsRawJsonModalOpen}"
+    <Border IsVisible="{Binding IsOpen}"
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
       <Border Classes="modal-card"
@@ -19,60 +19,60 @@
           <Border Grid.Row="0" Classes="modal-header">
             <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8">
               <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Text="{Binding RawJsonModalTitle}"
+                <TextBlock Text="{Binding Title}"
                            FontSize="{StaticResource FontSizeMd}"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimary}"
                            TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{Binding RawJsonModalSummary}"
+                <TextBlock Text="{Binding Summary}"
                            FontSize="11.5"
                            Foreground="{StaticResource TextDim}" />
               </StackPanel>
 
               <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Button Classes="btn-secondary compact"
-                        Content="{Binding RawJsonFormatToggleLabel}"
-                        Command="{Binding ToggleRawJsonFormatCommand}" />
+                        Content="{Binding FormatToggleLabel}"
+                        Command="{Binding ToggleFormatCommand}" />
                 <Button Classes="btn-secondary compact"
                         Content="Close"
-                        Command="{Binding CloseRawJsonModalCommand}" />
+                        Command="{Binding CloseCommand}" />
               </StackPanel>
 
               <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="10">
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsRawJsonFilterAll}"
-                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          Classes.active="{Binding IsFilterAll}"
+                          Command="{Binding SetCategoryFilterCommand}"
                           CommandParameter="all">
                     <TextBlock Text="all" />
                   </Button>
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsRawJsonFilterAssistant}"
-                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          Classes.active="{Binding IsFilterAssistant}"
+                          Command="{Binding SetCategoryFilterCommand}"
                           CommandParameter="assistant">
                     <TextBlock Text="assistant" />
                   </Button>
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsRawJsonFilterResult}"
-                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          Classes.active="{Binding IsFilterResult}"
+                          Command="{Binding SetCategoryFilterCommand}"
                           CommandParameter="result">
                     <TextBlock Text="result" />
                   </Button>
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsRawJsonFilterSystem}"
-                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          Classes.active="{Binding IsFilterSystem}"
+                          Command="{Binding SetCategoryFilterCommand}"
                           CommandParameter="system">
                     <TextBlock Text="system" />
                   </Button>
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsRawJsonFilterUser}"
-                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          Classes.active="{Binding IsFilterUser}"
+                          Command="{Binding SetCategoryFilterCommand}"
                           CommandParameter="user">
                     <TextBlock Text="user" />
                   </Button>
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsRawJsonFilterControl}"
-                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          Classes.active="{Binding IsFilterControl}"
+                          Command="{Binding SetCategoryFilterCommand}"
                           CommandParameter="control">
                     <TextBlock Text="control" />
                   </Button>
@@ -80,7 +80,7 @@
 
                 <TextBox Grid.Column="1"
                          x:Name="RawJsonSearchInput"
-                         Text="{Binding RawJsonSearchText, Mode=TwoWay}"
+                         Text="{Binding SearchText, Mode=TwoWay}"
                          PlaceholderText="filter raw json events..."
                          FontSize="{StaticResource FontSizeSm}"
                          Padding="8,5" />
@@ -92,8 +92,8 @@
             <Border Grid.Column="0" Classes="prompt-sidebar">
               <ListBox x:Name="RawJsonEntryList"
                        Classes="raw-json-list"
-                       ItemsSource="{Binding FilteredRawJsonEntries}"
-                       SelectedItem="{Binding SelectedRawJsonEntry, Mode=TwoWay}"
+                       ItemsSource="{Binding FilteredEntries}"
+                       SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                        ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListBox.ItemTemplate>
@@ -142,31 +142,31 @@
             </Border>
 
             <Border Grid.Column="1" Classes="prompt-content-pane">
-              <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10" IsVisible="{Binding HasSelectedRawJson}">
+              <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10" IsVisible="{Binding HasSelectedEntry}">
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
                   <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding SelectedRawJsonEntry.SequenceLabel, FallbackValue=''}"
+                    <TextBlock Text="{Binding SelectedEntry.SequenceLabel, FallbackValue=''}"
                                FontSize="12.5"
                                FontWeight="SemiBold"
                                Foreground="{StaticResource TextPrimary}"
                                VerticalAlignment="Center" />
                     <Border Classes="tag-pill" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding SelectedRawJsonEntry.BadgeText, FallbackValue=''}"
+                      <TextBlock Text="{Binding SelectedEntry.BadgeText, FallbackValue=''}"
                                  FontSize="11"
                                  Foreground="{StaticResource TextDim}" />
                     </Border>
-                    <TextBlock Text="{Binding SelectedRawJsonEntry.TimestampText, FallbackValue=''}"
+                    <TextBlock Text="{Binding SelectedEntry.TimestampText, FallbackValue=''}"
                                FontSize="11.5"
                                Foreground="{StaticResource TextMuted}"
                                VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding SelectedRawJsonEntry.SizeLabel, FallbackValue=''}"
+                    <TextBlock Text="{Binding SelectedEntry.SizeLabel, FallbackValue=''}"
                                FontSize="11.5"
                                Foreground="{StaticResource TextMuted}"
                                VerticalAlignment="Center" />
                   </StackPanel>
 
                   <ctrl:CopyIconButton Grid.Column="1"
-                                       CopyText="{Binding SelectedRawJsonCopyText}"
+                                       CopyText="{Binding SelectedCopyText}"
                                        CopyTooltip="copy json"
                                        VerticalAlignment="Center" />
                 </Grid>
@@ -174,7 +174,7 @@
                 <Border Grid.Row="1" Height="1" Background="{StaticResource BorderSubtle}" />
 
                 <Border Grid.Row="2"
-                        IsVisible="{Binding IsSelectedRawJsonTruncated}"
+                        IsVisible="{Binding IsSelectedTruncated}"
                         Background="{StaticResource BgSidebar}"
                         BorderBrush="{StaticResource BorderSubtle}"
                         BorderThickness="1"
@@ -182,14 +182,14 @@
                         Padding="10,6">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <TextBlock Grid.Column="0"
-                               Text="{Binding SelectedRawJsonTruncatedHint}"
+                               Text="{Binding SelectedTruncatedHint}"
                                FontSize="11"
                                Foreground="{StaticResource TextDim}"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
                     <Button Grid.Column="1"
                             Classes="flat-action"
-                            Command="{Binding ShowFullRawJsonPayloadCommand}">
+                            Command="{Binding ShowFullCommand}">
                       <TextBlock Text="show full"
                                  FontSize="11"
                                  Foreground="{StaticResource AccentNeedsYou}" />
@@ -201,7 +201,7 @@
                               BringIntoViewOnFocusChange="False"
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto">
-                  <SelectableTextBlock Text="{Binding SelectedRawJsonDisplayText}"
+                  <SelectableTextBlock Text="{Binding SelectedDisplayText}"
                                        FontFamily="{StaticResource AppMonoFont}"
                                        FontSize="{StaticResource FontSizeSm}"
                                        Foreground="{StaticResource TextCode}"

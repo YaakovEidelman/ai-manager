@@ -10,12 +10,11 @@ namespace AiManager.ViewModels;
 
 public sealed partial class SubagentViewModel : ObservableObject
 {
-    private const int MaxRawJsonEntries = 500;
     private readonly ConversationBuilder _builder = new(acceptSubagentEvents: true);
     private readonly TodoListTracker _todoTracker = new();
+    private readonly RawJsonBuffer _rawJson = new();
     private bool _transcriptLoaded;
     private bool _hasExactContextWindow;
-    private int _rawJsonSequence;
 
     public SubagentViewModel(
         AgentViewModel parent,
@@ -59,8 +58,8 @@ public sealed partial class SubagentViewModel : ObservableObject
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
     public ObservableCollection<SubagentViewModel> ChildSubagents { get; } = [];
     public ObservableCollection<SubagentViewModel> VisibleChildSubagents { get; } = [];
-    public ObservableCollection<RawJsonEntry> RawJsonEntries { get; } = [];
-    public ObservableCollection<RawJsonRailItem> RawJsonRailItems { get; } = [];
+    public ObservableCollection<RawJsonEntry> RawJsonEntries => _rawJson.Entries;
+    public ObservableCollection<RawJsonRailItem> RawJsonRailItems => _rawJson.RailItems;
     public ObservableCollection<TodoListItem> TodoItems => _todoTracker.Items;
     public bool HasTodoItems => _todoTracker.HasItems;
     public bool IsTodoPanelVisible => HasTodoItems && !IsTodoPanelDismissed;
@@ -125,10 +124,14 @@ public sealed partial class SubagentViewModel : ObservableObject
                 return false;
         }
     }
-    public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
-    public string RawJsonCountText => RawJsonEntries.Count.ToString();
-    public string RawJsonButtonLabel => HasRawJsonEntries ? $"raw json ({RawJsonEntries.Count})" : "raw json";
-    public event Action<RawJsonEntry>? RawJsonEntryAdded;
+    public bool HasRawJsonEntries => _rawJson.HasEntries;
+    public string RawJsonCountText => _rawJson.CountText;
+    public string RawJsonButtonLabel => _rawJson.ButtonLabel;
+    public event Action<RawJsonEntry>? RawJsonEntryAdded
+    {
+        add => _rawJson.EntryAdded += value;
+        remove => _rawJson.EntryAdded -= value;
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HeaderSubtitle))]
@@ -523,13 +526,11 @@ public sealed partial class SubagentViewModel : ObservableObject
         ContextWindowTokens = Parent.ContextWindowTokens > 0
             ? Parent.ContextWindowTokens
             : ClaudeProtocol.InferContextWindowFromModel(ModelName ?? Parent.ModelName);
-        RawJsonEntries.Clear();
-        RawJsonRailItems.Clear();
+        _rawJson.Clear();
         _todoTracker.Clear();
         IsTodoPanelDismissed = false;
         NotifyTodoStateChanged();
-        Interlocked.Exchange(ref _rawJsonSequence, 0);
-        var pendingLines = new Queue<string>(MaxRawJsonEntries + 1);
+        var pendingLines = new Queue<string>(RawJsonBuffer.MaxEntries + 1);
         var totalLines = 0;
         TranscriptLoader.LoadFromFile(TranscriptFilePath, Items, _builder, ev =>
         {
@@ -549,22 +550,12 @@ public sealed partial class SubagentViewModel : ObservableObject
         {
             totalLines++;
             pendingLines.Enqueue(line);
-            if (pendingLines.Count > MaxRawJsonEntries)
+            if (pendingLines.Count > RawJsonBuffer.MaxEntries)
             {
                 pendingLines.Dequeue();
             }
         });
-        Interlocked.Exchange(ref _rawJsonSequence, totalLines);
-        var seq = totalLines - pendingLines.Count;
-        foreach (var line in pendingLines)
-        {
-            RawJsonEntries.Add(RawJsonEntry.Parse(line, ++seq));
-        }
-
-        foreach (var railItem in RawJsonRailItem.BuildRailItems(RawJsonEntries))
-        {
-            RawJsonRailItems.Add(railItem);
-        }
+        _rawJson.LoadLines(pendingLines, totalLines);
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
@@ -705,33 +696,13 @@ public sealed partial class SubagentViewModel : ObservableObject
 
     public void RecordRawJsonLine(string line)
     {
-        if (string.IsNullOrWhiteSpace(line))
+        if (_rawJson.AppendLine(line) is null)
         {
             return;
-        }
-
-        var seq = Interlocked.Increment(ref _rawJsonSequence);
-        var entry = RawJsonEntry.Parse(line, seq);
-        RawJsonEntries.Add(entry);
-        while (RawJsonEntries.Count > MaxRawJsonEntries)
-        {
-            RawJsonEntries.RemoveAt(0);
-        }
-
-        RawJsonRailItems.Add(new RawJsonRailItem
-        {
-            Entry = entry,
-            TooltipText = entry.TooltipText,
-            IsLlmOutput = entry.IsLlmOutput
-        });
-        while (RawJsonRailItems.Count > 12)
-        {
-            RawJsonRailItems.RemoveAt(0);
         }
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
         OnPropertyChanged(nameof(RawJsonButtonLabel));
-        RawJsonEntryAdded?.Invoke(entry);
     }
 }

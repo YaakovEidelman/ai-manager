@@ -3391,10 +3391,10 @@
 
     <modals:SettingsModalView x:Name="SettingsModal" />
     <modals:ShellsModalView x:Name="ShellsModal" />
-    <modals:PromptInspectorModalView x:Name="PromptInspectorModal" />
-    <modals:RawJsonModalView x:Name="RawJsonModal" />
-    <modals:PermissionsModalView x:Name="PermissionsModal" />
-    <modals:SearchModalView x:Name="SearchModal" />
+    <modals:PromptInspectorModalView x:Name="PromptInspectorModal" DataContext="{Binding PromptInspector}" />
+    <modals:RawJsonModalView x:Name="RawJsonModal" DataContext="{Binding RawJsonInspector}" />
+    <modals:PermissionsModalView x:Name="PermissionsModal" DataContext="{Binding PermissionsDashboard}" />
+    <modals:SearchModalView x:Name="SearchModal" DataContext="{Binding ChatSearch}" />
     <modals:HostModalView x:Name="HostModal" />
     <modals:ConfirmModalsView x:Name="ConfirmModals" />
     <modals:GitDiffModalView DataContext="{Binding GitDiff}" />

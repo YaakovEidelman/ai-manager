@@ -13,13 +13,13 @@ public partial class PromptInspectorModalView : UserControl
         InitializeComponent();
     }
 
-    private MainViewModel? ViewModel => DataContext as MainViewModel;
+    private PromptInspectorViewModel? ViewModel => DataContext as PromptInspectorViewModel;
 
     private void Backdrop_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (ReferenceEquals(e.Source, sender))
         {
-            ViewModel?.ClosePromptModal();
+            ViewModel?.Close();
         }
     }
 
@@ -32,7 +32,7 @@ public partial class PromptInspectorModalView : UserControl
     {
         if (sender is Button { DataContext: PromptSourceItem source } && ViewModel is not null)
         {
-            ViewModel.SelectPromptSource(source);
+            ViewModel.SelectSource(source);
         }
     }
 }

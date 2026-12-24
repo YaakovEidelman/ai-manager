@@ -50,48 +50,28 @@ public sealed partial class AgentViewModel : ObservableObject
         _toolMetaById.Clear();
         _subagentPromptByToolUseId.Clear();
         _subagentParentByToolUseId.Clear();
-        BlockedPermissions.Clear();
+        _permissions.ClearBlocked();
         OnPropertyChanged(nameof(HasBlockedPermissions));
         OnPropertyChanged(nameof(PermissionsButtonLabel));
         BlockedPermissionsChanged?.Invoke();
-        RawJsonEntries.Clear();
-        RawJsonRailItems.Clear();
+        _rawJson.Clear();
         _todoTracker.Clear();
         IsTodoPanelDismissed = false;
         NotifyTodoStateChanged();
-        Interlocked.Exchange(ref _rawJsonSequence, 0);
-        _hasExactContextWindow = false;
-        _knownModelContextWindows.Clear();
-        ContextUsedTokens = 0;
-        LastInputTokens = 0;
-        LastCacheCreationTokens = 0;
-        LastCacheReadTokens = 0;
-        LastCacheActivityUtc = null;
-        CacheTtl = PromptCacheHelper.DefaultTtl;
-        TotalCostUsd = 0;
-        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
-        var pendingLines = new Queue<string>(MaxRawJsonEntries + 1);
+        _usageTracker.Reset(ModelName);
+        SyncUsagePropertiesFromTracker();
+        var pendingLines = new Queue<string>(RawJsonBuffer.MaxEntries + 1);
         var totalLines = 0;
         TranscriptLoader.LoadFromFile(transcriptPath, Items, _builder, ApplyMetadataEvent, line =>
         {
             totalLines++;
             pendingLines.Enqueue(line);
-            if (pendingLines.Count > MaxRawJsonEntries)
+            if (pendingLines.Count > RawJsonBuffer.MaxEntries)
             {
                 pendingLines.Dequeue();
             }
         });
-        Interlocked.Exchange(ref _rawJsonSequence, totalLines);
-        var seq = totalLines - pendingLines.Count;
-        foreach (var line in pendingLines)
-        {
-            RawJsonEntries.Add(RawJsonEntry.Parse(line, ++seq));
-        }
-
-        foreach (var railItem in RawJsonRailItem.BuildRailItems(RawJsonEntries))
-        {
-            RawJsonRailItems.Add(railItem);
-        }
+        _rawJson.LoadLines(pendingLines, totalLines);
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
@@ -108,15 +88,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(initEv.Model) && !IsSyntheticModel(initEv.Model))
                 {
                     ModelName = initEv.Model;
-                    if (TryResolveKnownContextWindow(initEv.Model, out var knownWindow))
-                    {
-                        _hasExactContextWindow = true;
-                        ContextWindowTokens = knownWindow;
-                    }
-                    else if (!_hasExactContextWindow)
-                    {
-                        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(initEv.Model);
-                    }
+                    ContextWindowTokens = _usageTracker.ApplyModelContextWindow(initEv.Model, FormatShortModel);
                 }
 
                 if (!string.IsNullOrWhiteSpace(initEv.PermissionMode) &&
@@ -417,8 +389,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (!string.IsNullOrWhiteSpace(ModelName))
         {
-            _hasExactContextWindow = false;
-            ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
+            ContextWindowTokens = _usageTracker.OnManualModelChanged(ModelName);
         }
 
         SyncRecord();
@@ -1174,16 +1145,14 @@ public sealed partial class AgentViewModel : ObservableObject
         _toolMetaById.Clear();
         _subagentPromptByToolUseId.Clear();
         _subagentParentByToolUseId.Clear();
-        BlockedPermissions.Clear();
+        _permissions.ClearBlocked();
         OnPropertyChanged(nameof(HasBlockedPermissions));
         OnPropertyChanged(nameof(PermissionsButtonLabel));
         BlockedPermissionsChanged?.Invoke();
-        RawJsonEntries.Clear();
-        RawJsonRailItems.Clear();
+        _rawJson.Clear();
         _todoTracker.Clear();
         IsTodoPanelDismissed = false;
         NotifyTodoStateChanged();
-        Interlocked.Exchange(ref _rawJsonSequence, 0);
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
         OnPropertyChanged(nameof(RawJsonButtonLabel));
@@ -1204,20 +1173,12 @@ public sealed partial class AgentViewModel : ObservableObject
             ClearCompletedBackgroundTasks();
         }
 
-        CancelPendingAutoApprove();
-        _pendingPermissions.Clear();
+        _permissions.ClearAllPending();
+        PendingPermission?.CancelAutoApprove();
         PendingPermission = null;
         PendingQuestion = null;
-        _hasExactContextWindow = false;
-        _knownModelContextWindows.Clear();
-        ContextUsedTokens = 0;
-        LastInputTokens = 0;
-        LastCacheCreationTokens = 0;
-        LastCacheReadTokens = 0;
-        LastCacheActivityUtc = null;
-        CacheTtl = PromptCacheHelper.DefaultTtl;
-        TotalCostUsd = 0;
-        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(ModelName);
+        _usageTracker.Reset(ModelName);
+        SyncUsagePropertiesFromTracker();
         ErrorMessage = null;
         SessionId = null;
         ConversationUpdated?.Invoke();
@@ -1346,22 +1307,18 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public void CancelPendingAutoApprove()
     {
-        foreach (var pending in _pendingPermissions)
-        {
-            pending.CancelAutoApprove();
-        }
-
+        _permissions.CancelAllAutoApprove();
         PendingPermission?.CancelAutoApprove();
     }
 
-    private bool HasAnyUnresolvedPermission() => _pendingPermissions.Any(p => !p.IsResolved);
+    private bool HasAnyUnresolvedPermission() => _permissions.HasAnyUnresolved();
 
     private void SyncPendingPermissionSlot()
     {
-        _pendingPermissions.RemoveAll(p => p.IsResolved);
-        if (PendingPermission is null || PendingPermission.IsResolved || !_pendingPermissions.Contains(PendingPermission))
+        _permissions.PruneResolved();
+        if (PendingPermission is null || PendingPermission.IsResolved || !_permissions.Pending.Contains(PendingPermission))
         {
-            PendingPermission = _pendingPermissions.FirstOrDefault();
+            PendingPermission = _permissions.FirstUnresolved();
         }
     }
 
@@ -1378,14 +1335,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void CancelParentTurnAutoApproveAndPrune()
     {
-        foreach (var prompt in _pendingPermissions.ToList())
-        {
-            if (!ShouldKeepPermissionOnTurnEnd(prompt))
-            {
-                prompt.CancelAutoApprove();
-                _pendingPermissions.Remove(prompt);
-            }
-        }
+        _permissions.PruneParentTurnAndCancelAutoApprove(ShouldKeepPermissionOnTurnEnd);
 
         if (PendingPermission is not null && !ShouldKeepPermissionOnTurnEnd(PendingPermission))
         {
@@ -1403,25 +1353,11 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
-        foreach (var prompt in _pendingPermissions.ToList())
-        {
-            if (string.Equals(prompt.ParentToolUseId, subagentKey, StringComparison.Ordinal))
-            {
-                prompt.CancelAutoApprove();
-                _pendingPermissions.Remove(prompt);
-            }
-        }
-
+        _permissions.ClearForSubagent(subagentKey);
         SyncPendingPermissionSlot();
     }
 
-    private bool SubagentHasUnresolvedPermission(SubagentViewModel sub)
-    {
-        return _pendingPermissions.Any(p =>
-            !p.IsResolved &&
-            !string.IsNullOrWhiteSpace(p.ParentToolUseId) &&
-            (string.Equals(p.ParentToolUseId, sub.ToolUseId, StringComparison.Ordinal) ||
-             (!string.IsNullOrWhiteSpace(sub.TaskId) && string.Equals(p.ParentToolUseId, sub.TaskId, StringComparison.Ordinal))));
-    }
+    private bool SubagentHasUnresolvedPermission(SubagentViewModel sub) =>
+        _permissions.HasUnresolvedForSubagent(sub.ToolUseId, sub.TaskId);
 
 }

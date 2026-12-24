@@ -633,113 +633,36 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(ShellCountText));
     }
 
-    public static bool IsSyntheticModel(string? model) =>
-        string.Equals(model?.Trim(), "<synthetic>", StringComparison.OrdinalIgnoreCase);
+    public static bool IsSyntheticModel(string? model) => UsageAndCacheTracker.IsSyntheticModel(model);
+
+    private void SyncUsagePropertiesFromTracker()
+    {
+        ContextUsedTokens = _usageTracker.ContextUsedTokens;
+        ContextWindowTokens = _usageTracker.ContextWindowTokens;
+        LastInputTokens = _usageTracker.LastInputTokens;
+        LastCacheCreationTokens = _usageTracker.LastCacheCreationTokens;
+        LastCacheReadTokens = _usageTracker.LastCacheReadTokens;
+        TotalCostUsd = _usageTracker.TotalCostUsd;
+        NotifyCacheClockChanged();
+    }
 
     private void ApplyCompactBoundaryStats(CompactBoundaryEvent compactEv)
     {
-        LastInputTokens = 0;
-        LastCacheCreationTokens = 0;
-        LastCacheReadTokens = 0;
-        LastCacheActivityUtc = null;
-        CacheTtl = PromptCacheHelper.DefaultTtl;
-        if (compactEv.PostTokens is > 0)
-        {
-            ContextUsedTokens = compactEv.PostTokens.Value;
-        }
-    }
-
-    private bool TryResolveKnownContextWindow(string? model, out int window)
-    {
-        window = 0;
-        if (string.IsNullOrWhiteSpace(model) || _knownModelContextWindows.Count == 0)
-        {
-            return false;
-        }
-
-        if (_knownModelContextWindows.TryGetValue(model.Trim(), out window) && window > 0)
-        {
-            return true;
-        }
-
-        var targetShort = FormatShortModel(model);
-        foreach (var kv in _knownModelContextWindows)
-        {
-            if (kv.Value > 0 && string.Equals(FormatShortModel(kv.Key), targetShort, StringComparison.OrdinalIgnoreCase))
-            {
-                window = kv.Value;
-                return true;
-            }
-        }
-
-        window = 0;
-        return false;
+        _usageTracker.ApplyCompactBoundary(compactEv);
+        SyncUsagePropertiesFromTracker();
     }
 
     private void ApplyUsageUpdate(UsageUpdateEvent u)
     {
-        if (u.IsSidechain && string.IsNullOrWhiteSpace(u.ParentToolUseId))
+        var result = _usageTracker.ApplyUsageUpdate(u, ModelName, FormatShortModel, UtcNowProvider);
+        if (result.UpdatedModel is not null)
         {
-            return;
+            ModelName = result.UpdatedModel;
         }
 
-        if (u.ModelContextWindows is not null)
+        if (result.ContextWindowChanged || result.CostChanged || result.CacheStatsChanged)
         {
-            foreach (var kv in u.ModelContextWindows)
-            {
-                if (!string.IsNullOrWhiteSpace(kv.Key) && !IsSyntheticModel(kv.Key) && kv.Value > 0)
-                {
-                    _knownModelContextWindows[kv.Key.Trim()] = kv.Value;
-                }
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(u.Model) && !IsSyntheticModel(u.Model))
-        {
-            ModelName = u.Model;
-            if (u.ContextWindow is > 0 && (u.ModelContextWindows is null || u.ModelContextWindows.Count <= 1))
-            {
-                _knownModelContextWindows[u.Model.Trim()] = u.ContextWindow.Value;
-            }
-
-            if (TryResolveKnownContextWindow(u.Model, out var knownWindow))
-            {
-                _hasExactContextWindow = true;
-                ContextWindowTokens = knownWindow;
-            }
-            else if (!_hasExactContextWindow && !u.ContextWindow.HasValue)
-            {
-                ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(u.Model);
-            }
-        }
-
-        if (TryResolveKnownContextWindow(ModelName, out var exactForActive))
-        {
-            _hasExactContextWindow = true;
-            ContextWindowTokens = exactForActive;
-        }
-        else if (u.ContextWindow is > 0 &&
-                 (u.ModelContextWindows is null || u.ModelContextWindows.Count <= 1 || string.IsNullOrWhiteSpace(ModelName)))
-        {
-            _hasExactContextWindow = true;
-            ContextWindowTokens = u.ContextWindow.Value;
-        }
-
-        if (u.TotalCostUsd.HasValue)
-        {
-            TotalCostUsd = u.TotalCostUsd.Value;
-        }
-
-        var totalIn = (u.InputTokens ?? 0) + (u.CacheCreationTokens ?? 0) + (u.CacheReadTokens ?? 0);
-        if (totalIn > 0)
-        {
-            LastInputTokens = u.InputTokens ?? 0;
-            LastCacheCreationTokens = u.CacheCreationTokens ?? 0;
-            LastCacheReadTokens = u.CacheReadTokens ?? 0;
-            CacheTtl = PromptCacheHelper.ResolveTtl(CacheTtl, u.Ephemeral5mCacheTokens, u.Ephemeral1hCacheTokens);
-            LastCacheActivityUtc = u.Timestamp ?? UtcNowProvider();
-            ContextUsedTokens = totalIn + (u.OutputTokens ?? 0);
-            NotifyCacheClockChanged();
+            SyncUsagePropertiesFromTracker();
         }
     }
 
@@ -878,51 +801,32 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void HandleRawJsonLine(string line)
     {
-        if (string.IsNullOrWhiteSpace(line) || ClaudeProtocol.IsStreamEventLine(line))
+        var entry = _rawJson.ParseNext(line);
+        if (entry is null)
         {
             return;
         }
 
-        var seq = Interlocked.Increment(ref _rawJsonSequence);
-        var entry = RawJsonEntry.Parse(line, seq);
         _dispatch(() => AppendRawJsonEntry(entry));
     }
 
     public void RecordRawJsonLine(string line)
     {
-        if (string.IsNullOrWhiteSpace(line) || ClaudeProtocol.IsStreamEventLine(line))
+        var entry = _rawJson.ParseNext(line);
+        if (entry is null)
         {
             return;
         }
 
-        var seq = Interlocked.Increment(ref _rawJsonSequence);
-        var entry = RawJsonEntry.Parse(line, seq);
         AppendRawJsonEntry(entry);
     }
 
     private void AppendRawJsonEntry(RawJsonEntry entry)
     {
-        RawJsonEntries.Add(entry);
-        while (RawJsonEntries.Count > MaxRawJsonEntries)
-        {
-            RawJsonEntries.RemoveAt(0);
-        }
-
-        RawJsonRailItems.Add(new RawJsonRailItem
-        {
-            Entry = entry,
-            TooltipText = entry.TooltipText,
-            IsLlmOutput = entry.IsLlmOutput
-        });
-        while (RawJsonRailItems.Count > 12)
-        {
-            RawJsonRailItems.RemoveAt(0);
-        }
-
+        _rawJson.AppendEntry(entry);
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
         OnPropertyChanged(nameof(RawJsonButtonLabel));
-        RawJsonEntryAdded?.Invoke(entry);
 
         if (!string.IsNullOrWhiteSpace(entry.ParentToolUseId))
         {
@@ -937,30 +841,10 @@ public sealed partial class AgentViewModel : ObservableObject
         string? toolUseId,
         DateTimeOffset timestamp)
     {
-        var cleanTool = string.IsNullOrWhiteSpace(toolName) ? "Unknown" : toolName.Trim();
-        var cleanTarget = (target ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
-        var cleanReason = (reason ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
-        var (exactRule, broadRule) = ClaudePermissionsService.BuildSuggestedRules(cleanTool, cleanTarget);
-
-        foreach (var existing in BlockedPermissions)
+        if (!_permissions.RecordBlocked(toolName, target, reason, toolUseId, timestamp))
         {
-            if (string.Equals(existing.ExactRule, exactRule, StringComparison.OrdinalIgnoreCase))
-            {
-                existing.Timestamp = timestamp;
-                return;
-            }
+            return;
         }
-
-        BlockedPermissions.Add(new BlockedPermissionRecord
-        {
-            Id = !string.IsNullOrWhiteSpace(toolUseId) ? toolUseId : Guid.NewGuid().ToString("N")[..10],
-            ToolName = cleanTool,
-            Target = cleanTarget,
-            Reason = cleanReason,
-            ExactRule = exactRule,
-            BroadRule = broadRule,
-            Timestamp = timestamp
-        });
 
         OnPropertyChanged(nameof(HasBlockedPermissions));
         OnPropertyChanged(nameof(BlockedPermissionsCountText));

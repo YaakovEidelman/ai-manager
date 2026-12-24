@@ -35,7 +35,7 @@ public sealed partial class AgentViewModel : ObservableObject
             RecordBlockedPermission(prompt.ToolName, deniedTarget, "denied by user", prompt.ToolUseId, DateTimeOffset.UtcNow);
         }
 
-        _pendingPermissions.Remove(prompt);
+        _permissions.RemovePending(prompt);
         SyncPendingPermissionSlot();
 
         if (!string.IsNullOrWhiteSpace(prompt.ParentToolUseId))
@@ -626,7 +626,7 @@ public sealed partial class AgentViewModel : ObservableObject
             if (autoEnabled)
             {
                 var clampedDelay = Math.Clamp(delaySeconds, 0, 60);
-                foreach (var pending in _pendingPermissions.Where(p => !p.IsResolved).ToList())
+                foreach (var pending in _permissions.Pending.Where(p => !p.IsResolved).ToList())
                 {
                     StartAutoApprovePermission(pending, clampedDelay);
                 }
@@ -781,16 +781,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void ResolvePromptByRequestId(string requestId)
     {
-        foreach (var p in _pendingPermissions.ToList())
-        {
-            if (!p.IsResolved && string.Equals(p.RequestId, requestId, StringComparison.Ordinal))
-            {
-                p.CancelAutoApprove();
-                p.IsResolved = true;
-                p.ResolutionText = "resolved";
-                _pendingPermissions.Remove(p);
-            }
-        }
+        _permissions.ResolveByRequestId(requestId, "resolved");
 
         if (PendingPermission is { IsResolved: false } perm &&
             string.Equals(perm.RequestId, requestId, StringComparison.Ordinal))

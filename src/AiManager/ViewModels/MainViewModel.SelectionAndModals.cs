@@ -195,6 +195,40 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedShellTask?.RefreshOutput();
     }
 
+    private void DetachRawJsonSource() => RawJsonInspector.DetachSource();
+
+    private async Task RestartAgentWithCurrentSettingsAsync(AgentViewModel target)
+    {
+        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
+        await target.RestartProcessAsync(
+            _claudePath,
+            DisableHooks,
+            _config.PermissionMode,
+            _config.Environment,
+            EnableChrome,
+            _config.AutoRemoteControl);
+    }
+
+    private void CloseAllModals()
+    {
+        GitDiff.Close();
+        IsPaletteOpen = false;
+        IsNewAgentOpen = false;
+        IsEditAgentOpen = false;
+        IsSettingsOpen = false;
+        IsShellsModalOpen = false;
+        PromptInspector.Close();
+        RawJsonInspector.Close();
+        PermissionsDashboard.Close();
+        ChatSearch.Close();
+        CancelShortcutCapture();
+        IsDeleteAgentConfirmOpen = false;
+        IsDeleteGroupConfirmOpen = false;
+        IsGroupModalOpen = false;
+        IsSessionsManagerOpen = false;
+        IsHostModalOpen = false;
+    }
+
     public void OpenPromptInspector(AgentViewModel? agent = null)
     {
         var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
@@ -203,109 +237,19 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
-        IsSessionsManagerOpen = false;
-        PromptModalAgent = target;
-        RefreshPromptInspector();
-        IsPromptModalOpen = true;
+        CloseAllModals();
+        PromptInspector.Open(target);
     }
 
     [RelayCommand]
-    public void RefreshPromptInspector()
-    {
-        var target = PromptModalAgent ?? SelectedSubagent?.Parent ?? SelectedAgent;
-        if (target is null)
-        {
-            return;
-        }
+    public void RefreshPromptInspector() => PromptInspector.Refresh();
 
-        var prevKey = SelectedPromptSource is not null
-            ? (SelectedPromptSource.Title, SelectedPromptSource.DisplayPath)
-            : default((string, string)?);
+    public void SelectPromptSource(PromptSourceItem source) => PromptInspector.SelectSource(source);
 
-        var mergedEnv = EnvVarParser.Merge(_config.Environment, target.Record.Environment);
-        var collected = PromptInspectorService.CollectSources(
-            target.WorkingDirectory,
-            target.SessionId,
-            target.ModelName,
-            target.PermissionMode,
-            target.IsBedrock,
-            target.BedrockRegion,
-            mergedEnv,
-            target.Notes);
-
-        PromptSources.Clear();
-        foreach (var item in collected)
-        {
-            PromptSources.Add(item);
-        }
-
-        var totalTokens = PromptSources.Sum(s => s.EstimatedTokens);
-        var tokStr = totalTokens >= 1000 ? $"{totalTokens / 1000.0:0.0}k" : totalTokens.ToString();
-        PromptModalSummary = $"{PromptSources.Count} sources in load order · ~{tokStr} tokens";
-
-        PromptSourceItem? match = null;
-        if (prevKey is not null)
-        {
-            match = PromptSources.FirstOrDefault(s =>
-                string.Equals(s.Title, prevKey.Value.Item1, StringComparison.Ordinal) &&
-                string.Equals(s.DisplayPath, prevKey.Value.Item2, StringComparison.Ordinal));
-        }
-
-        var nextSelection = match ?? PromptSources.FirstOrDefault();
-        if (nextSelection is not null)
-        {
-            SelectPromptSource(nextSelection);
-        }
-        else
-        {
-            SelectedPromptSource = null;
-        }
-    }
-
-    public void SelectPromptSource(PromptSourceItem source)
-    {
-        foreach (var item in PromptSources)
-        {
-            item.IsSelected = ReferenceEquals(item, source);
-        }
-
-        SelectedPromptSource = source;
-    }
-
-    public void SelectAdjacentPromptSource(int delta)
-    {
-        if (PromptSources.Count <= 1)
-        {
-            return;
-        }
-
-        var currentIdx = SelectedPromptSource is not null ? PromptSources.IndexOf(SelectedPromptSource) : 0;
-        if (currentIdx < 0)
-        {
-            currentIdx = 0;
-        }
-
-        var nextIdx = (currentIdx + delta + PromptSources.Count) % PromptSources.Count;
-        SelectPromptSource(PromptSources[nextIdx]);
-    }
+    public void SelectAdjacentPromptSource(int delta) => PromptInspector.SelectAdjacent(delta);
 
     [RelayCommand]
-    public void ClosePromptModal()
-    {
-        IsPromptModalOpen = false;
-    }
+    public void ClosePromptModal() => PromptInspector.Close();
 
     [RelayCommand]
     public void OpenArtifactsInBrowser()
@@ -322,37 +266,8 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        ClosePermissionsModal();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
-        IsSessionsManagerOpen = false;
-        IsHostModalOpen = false;
-
-        AttachRawJsonSource(agent, sub);
-        RawJsonModalTitle = sub is not null
-            ? $"raw json · {sub.HeaderName}"
-            : $"raw json · {agent!.HeaderName}";
-        _suppressRawJsonFilterRefresh = true;
-        try
-        {
-            RawJsonSearchText = string.Empty;
-            RawJsonCategoryFilter = "all";
-        }
-        finally
-        {
-            _suppressRawJsonFilterRefresh = false;
-        }
-
-        RefreshRawJsonFilter(initialEntry ?? GetCurrentRawJsonSource().LastOrDefault());
-        IsRawJsonModalOpen = true;
+        CloseAllModals();
+        RawJsonInspector.Open(agent, sub, initialEntry);
     }
 
     [RelayCommand]
@@ -384,258 +299,38 @@ public sealed partial class MainViewModel : ObservableObject
     public void OpenPermissionsDashboard(AgentViewModel? agent = null)
     {
         var target = agent ?? SelectedSubagent?.Parent ?? SelectedAgent;
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        DetachRawJsonSource();
-        CancelShortcutCapture();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
-        IsSessionsManagerOpen = false;
-        IsHostModalOpen = false;
-
-        AttachPermissionsAgent(target);
-        PermissionsTargetScope = CanUseProjectPermissionScope
-            ? PermissionScopeTarget.ProjectLocal
-            : PermissionScopeTarget.Global;
-        PermissionsCustomRuleText = string.Empty;
-        PermissionsStatusMessage = string.Empty;
-        PermissionsNeedsRestartHint = false;
-        PermissionsModalTitle = target is not null
-            ? $"permissions · {target.HeaderName}"
-            : "permissions · global";
-        RefreshPermissionsDashboard();
-        IsPermissionsModalOpen = true;
+        CloseAllModals();
+        PermissionsDashboard.Open(target);
     }
 
     [RelayCommand]
-    public void ClosePermissionsModal()
-    {
-        IsPermissionsModalOpen = false;
-        DetachPermissionsAgent();
-    }
+    public void ClosePermissionsModal() => PermissionsDashboard.Close();
 
     [RelayCommand]
-    public void RefreshPermissionsDashboard()
-    {
-        var target = _permissionsModalAgent ?? SelectedSubagent?.Parent ?? SelectedAgent;
-        var projectDir = target?.WorkingDirectory;
-        var rules = ClaudePermissionsService.LoadAllRules(projectDir, _userProfileOverride);
-        var conflicts = ClaudePermissionsService.DetectConflicts(rules);
-
-        PermissionConflicts.Clear();
-        foreach (var conflict in conflicts)
-        {
-            PermissionConflicts.Add(conflict);
-        }
-
-        ActivePermissionRules.Clear();
-        foreach (var rule in rules
-            .OrderByDescending(r => r.HasConflict)
-            .ThenBy(r => r.Kind == PermissionRuleKind.Deny ? 0 : r.Kind == PermissionRuleKind.Ask ? 1 : 2)
-            .ThenBy(r => r.Scope)
-            .ThenBy(r => r.Rule, StringComparer.OrdinalIgnoreCase))
-        {
-            ActivePermissionRules.Add(rule);
-        }
-
-        DashboardBlockedPermissions.Clear();
-        if (target is not null)
-        {
-            foreach (var blocked in target.BlockedPermissions.OrderByDescending(b => b.Timestamp))
-            {
-                var deny = rules.FirstOrDefault(r =>
-                    r.Kind == PermissionRuleKind.Deny &&
-                    ClaudePermissionsService.RuleCovers(r.Rule, blocked.ExactRule));
-                var allow = rules.FirstOrDefault(r =>
-                    r.Kind == PermissionRuleKind.Allow &&
-                    ClaudePermissionsService.RuleCovers(r.Rule, blocked.ExactRule));
-
-                DashboardBlockedPermissions.Add(new BlockedPermissionItemViewModel
-                {
-                    Record = blocked,
-                    ConflictingDenyRule = deny,
-                    IsAlreadyAllowed = allow is not null && deny is null
-                });
-            }
-        }
-
-        PermissionsModalSummary = $"{ActivePermissionRules.Count} rules · {PermissionConflicts.Count} conflicts · {DashboardBlockedPermissions.Count} blocked";
-        OnPropertyChanged(nameof(HasPermissionConflicts));
-        OnPropertyChanged(nameof(HasDashboardBlockedPermissions));
-        OnPropertyChanged(nameof(HasActivePermissionRules));
-        OnPropertyChanged(nameof(CanUseProjectPermissionScope));
-        OnPropertyChanged(nameof(PermissionsTargetFilePath));
-    }
+    public void RefreshPermissionsDashboard() => PermissionsDashboard.Refresh();
 
     [RelayCommand]
-    public void SetPermissionsTargetScope(string scope)
-    {
-        PermissionsTargetScope = scope?.Trim().ToLowerInvariant() switch
-        {
-            "project_shared" => CanUseProjectPermissionScope ? PermissionScopeTarget.ProjectShared : PermissionScopeTarget.Global,
-            "global" => PermissionScopeTarget.Global,
-            _ => CanUseProjectPermissionScope ? PermissionScopeTarget.ProjectLocal : PermissionScopeTarget.Global
-        };
-    }
+    public void SetPermissionsTargetScope(string scope) => PermissionsDashboard.SetTargetScope(scope);
 
-    public void AddPermissionRuleToSelectedScope(string rule, PermissionRuleKind kind)
-    {
-        var clean = rule?.Trim();
-        if (string.IsNullOrWhiteSpace(clean))
-        {
-            return;
-        }
-
-        var path = PermissionsTargetFilePath;
-        var added = ClaudePermissionsService.AddRule(path, kind, clean);
-        var kindText = kind == PermissionRuleKind.Allow ? "allow" : kind == PermissionRuleKind.Ask ? "ask" : "deny";
-        PermissionsStatusMessage = added
-            ? $"added {kindText} rule: {clean}"
-            : $"rule already exists: {clean}";
-
-        if (added && (_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
-        {
-            PermissionsNeedsRestartHint = true;
-        }
-
-        RefreshPermissionsDashboard();
-    }
+    public void AddPermissionRuleToSelectedScope(string rule, PermissionRuleKind kind) =>
+        PermissionsDashboard.AddRuleToSelectedScope(rule, kind);
 
     [RelayCommand]
-    public void AddCustomAllowRule()
-    {
-        if (string.IsNullOrWhiteSpace(PermissionsCustomRuleText))
-        {
-            return;
-        }
-
-        var rule = PermissionsCustomRuleText;
-        PermissionsCustomRuleText = string.Empty;
-        AddPermissionRuleToSelectedScope(rule, PermissionRuleKind.Allow);
-    }
+    public void AddCustomAllowRule() => PermissionsDashboard.AddCustomAllowRule();
 
     [RelayCommand]
-    public void AddCustomDenyRule()
-    {
-        if (string.IsNullOrWhiteSpace(PermissionsCustomRuleText))
-        {
-            return;
-        }
+    public void AddCustomDenyRule() => PermissionsDashboard.AddCustomDenyRule();
 
-        var rule = PermissionsCustomRuleText;
-        PermissionsCustomRuleText = string.Empty;
-        AddPermissionRuleToSelectedScope(rule, PermissionRuleKind.Deny);
-    }
+    public void RemovePermissionRule(PermissionRuleEntry entry) => PermissionsDashboard.RemoveRule(entry);
 
-    public void RemovePermissionRule(PermissionRuleEntry entry)
-    {
-        if (ClaudePermissionsService.RemoveRule(entry.FilePath, entry.Kind, entry.Rule))
-        {
-            PermissionsStatusMessage = $"removed {entry.KindLabel} rule: {entry.Rule}";
-            if ((_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
-            {
-                PermissionsNeedsRestartHint = true;
-            }
-        }
+    public void ReplaceConflictWithAllow(PermissionConflictItem conflict) =>
+        PermissionsDashboard.ReplaceConflictWithAllow(conflict);
 
-        RefreshPermissionsDashboard();
-    }
-
-    public void ReplaceConflictWithAllow(PermissionConflictItem conflict)
-    {
-        ClaudePermissionsService.ReplaceDenyWithAllow(conflict.DenyRule, conflict.AllowRule.Rule, PermissionsTargetFilePath);
-        PermissionsStatusMessage = $"replaced deny rule {conflict.DenyRule.Rule} with allow {conflict.AllowRule.Rule}";
-        if ((_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
-        {
-            PermissionsNeedsRestartHint = true;
-        }
-
-        RefreshPermissionsDashboard();
-    }
-
-    public void ReplaceBlockedDenyWithAllow(BlockedPermissionItemViewModel item, bool useBroad = false)
-    {
-        var allowRule = useBroad && item.HasBroadRule ? item.BroadRule! : item.ExactRule;
-        if (item.ConflictingDenyRule is not null)
-        {
-            ClaudePermissionsService.ReplaceDenyWithAllow(item.ConflictingDenyRule, allowRule, PermissionsTargetFilePath);
-            PermissionsStatusMessage = $"replaced deny rule {item.ConflictingDenyRule.Rule} with allow {allowRule}";
-        }
-        else
-        {
-            ClaudePermissionsService.AddRule(PermissionsTargetFilePath, PermissionRuleKind.Allow, allowRule);
-            PermissionsStatusMessage = $"added allow rule: {allowRule}";
-        }
-
-        if ((_permissionsModalAgent ?? SelectedAgent) is { IsProcessRunning: true })
-        {
-            PermissionsNeedsRestartHint = true;
-        }
-
-        RefreshPermissionsDashboard();
-    }
+    public void ReplaceBlockedDenyWithAllow(BlockedPermissionItemViewModel item, bool useBroad = false) =>
+        PermissionsDashboard.ReplaceBlockedDenyWithAllow(item, useBroad);
 
     [RelayCommand]
-    public async Task ApplyPermissionsToRunningAgentAsync()
-    {
-        var target = _permissionsModalAgent ?? SelectedAgent;
-        if (target is null)
-        {
-            return;
-        }
-
-        _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        try
-        {
-            await target.RestartProcessAsync(
-                _claudePath,
-                DisableHooks,
-                _config.PermissionMode,
-                _config.Environment,
-                EnableChrome,
-                _config.AutoRemoteControl);
-            PermissionsNeedsRestartHint = false;
-            PermissionsStatusMessage = $"restarted {target.Name} with updated permissions";
-        }
-        catch (Exception ex)
-        {
-            PermissionsStatusMessage = ex.Message;
-        }
-    }
-
-    private void AttachPermissionsAgent(AgentViewModel? agent)
-    {
-        DetachPermissionsAgent();
-        _permissionsModalAgent = agent;
-        if (_permissionsModalAgent is not null)
-        {
-            _permissionsModalAgent.BlockedPermissionsChanged += OnInspectedBlockedPermissionsChanged;
-        }
-    }
-
-    private void DetachPermissionsAgent()
-    {
-        if (_permissionsModalAgent is not null)
-        {
-            _permissionsModalAgent.BlockedPermissionsChanged -= OnInspectedBlockedPermissionsChanged;
-            _permissionsModalAgent = null;
-        }
-    }
-
-    private void OnInspectedBlockedPermissionsChanged()
-    {
-        if (IsPermissionsModalOpen)
-        {
-            RefreshPermissionsDashboard();
-        }
-    }
+    public Task ApplyPermissionsToRunningAgentAsync() => PermissionsDashboard.ApplyToRunningAgentAsync();
 
     public void BeginShortcutCapture(ShortcutItem item)
     {
@@ -838,255 +533,11 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void CloseRawJsonModal()
-    {
-        IsRawJsonModalOpen = false;
-        _rawJsonFormatVersion++;
-        DetachRawJsonSource();
-        FilteredRawJsonEntries.Clear();
-        SelectedRawJsonEntry = null;
-    }
+    public void CloseRawJsonModal() => RawJsonInspector.Close();
 
-    [RelayCommand]
-    private void SetRawJsonCategoryFilter(string category)
-    {
-        RawJsonCategoryFilter = string.IsNullOrWhiteSpace(category) ? "all" : category.Trim().ToLowerInvariant();
-    }
+    public void SelectRawJsonEntry(RawJsonEntry entry) => RawJsonInspector.SelectEntry(entry);
 
-    [RelayCommand]
-    private void ToggleRawJsonFormat()
-    {
-        IsRawJsonPretty = !IsRawJsonPretty;
-    }
-
-    [RelayCommand]
-    private void ShowFullRawJsonPayload()
-    {
-        ShowFullRawJson = true;
-        UpdateSelectedRawJsonDisplay();
-    }
-
-    public void SelectRawJsonEntry(RawJsonEntry entry)
-    {
-        SelectedRawJsonEntry = entry;
-    }
-
-    public void SelectAdjacentRawJsonEntry(int delta)
-    {
-        if (FilteredRawJsonEntries.Count <= 1)
-        {
-            return;
-        }
-
-        var currentIdx = SelectedRawJsonEntry is not null ? FilteredRawJsonEntries.IndexOf(SelectedRawJsonEntry) : 0;
-        if (currentIdx < 0)
-        {
-            currentIdx = 0;
-        }
-
-        var nextIdx = (currentIdx + delta + FilteredRawJsonEntries.Count) % FilteredRawJsonEntries.Count;
-        SelectedRawJsonEntry = FilteredRawJsonEntries[nextIdx];
-    }
-
-    private void UpdateSelectedRawJsonDisplay()
-    {
-        var version = ++_rawJsonFormatVersion;
-        var entry = SelectedRawJsonEntry;
-        if (entry is null)
-        {
-            SelectedRawJsonDisplayText = string.Empty;
-            IsSelectedRawJsonLoading = false;
-            IsSelectedRawJsonTruncated = false;
-            SelectedRawJsonTruncatedHint = string.Empty;
-            return;
-        }
-
-        var pretty = IsRawJsonPretty;
-        var showFull = ShowFullRawJson;
-        if (!pretty || !entry.IsLargePayload || entry.IsPrettyCached)
-        {
-            var full = pretty ? entry.PrettyJson : entry.RawJson;
-            ApplySelectedRawJsonText(entry, full, showFull);
-            IsSelectedRawJsonLoading = false;
-            return;
-        }
-
-        IsSelectedRawJsonLoading = true;
-        IsSelectedRawJsonTruncated = false;
-        SelectedRawJsonTruncatedHint = string.Empty;
-        SelectedRawJsonDisplayText = $"formatting {entry.SizeLabel} json...";
-        _ = FormatSelectedRawJsonAsync(entry, version);
-    }
-
-    private async Task FormatSelectedRawJsonAsync(RawJsonEntry entry, int version)
-    {
-        var formatted = await Task.Run(() => entry.PrettyJson);
-        if (version != _rawJsonFormatVersion || !ReferenceEquals(SelectedRawJsonEntry, entry))
-        {
-            return;
-        }
-
-        ApplySelectedRawJsonText(entry, formatted, ShowFullRawJson);
-        IsSelectedRawJsonLoading = false;
-    }
-
-    private void ApplySelectedRawJsonText(RawJsonEntry entry, string fullText, bool showFull)
-    {
-        if (showFull)
-        {
-            SelectedRawJsonDisplayText = fullText;
-            IsSelectedRawJsonTruncated = false;
-            SelectedRawJsonTruncatedHint = string.Empty;
-            return;
-        }
-
-        var (displayText, isTruncated) = RawJsonEntry.SliceForDisplay(fullText);
-        SelectedRawJsonDisplayText = displayText;
-        IsSelectedRawJsonTruncated = isTruncated;
-        SelectedRawJsonTruncatedHint = isTruncated
-            ? $"showing first {RawJsonEntry.DefaultDisplayCharLimit / 1024} KB of {entry.SizeLabel} · copy copies full json"
-            : string.Empty;
-    }
-
-    private void AttachRawJsonSource(AgentViewModel? agent, SubagentViewModel? sub)
-    {
-        DetachRawJsonSource();
-        _rawJsonSourceAgent = agent;
-        _rawJsonSourceSubagent = sub;
-        if (_rawJsonSourceAgent is not null)
-        {
-            _rawJsonSourceAgent.RawJsonEntryAdded += OnInspectedRawJsonEntryAdded;
-        }
-
-        if (_rawJsonSourceSubagent is not null)
-        {
-            _rawJsonSourceSubagent.RawJsonEntryAdded += OnInspectedRawJsonEntryAdded;
-        }
-    }
-
-    private void DetachRawJsonSource()
-    {
-        if (_rawJsonSourceAgent is not null)
-        {
-            _rawJsonSourceAgent.RawJsonEntryAdded -= OnInspectedRawJsonEntryAdded;
-            _rawJsonSourceAgent = null;
-        }
-
-        if (_rawJsonSourceSubagent is not null)
-        {
-            _rawJsonSourceSubagent.RawJsonEntryAdded -= OnInspectedRawJsonEntryAdded;
-            _rawJsonSourceSubagent = null;
-        }
-    }
-
-    private void OnInspectedRawJsonEntryAdded(RawJsonEntry entry)
-    {
-        if (!IsRawJsonModalOpen)
-        {
-            return;
-        }
-
-        var category = RawJsonCategoryFilter;
-        var query = RawJsonSearchText.Trim();
-        if (MatchesRawJsonFilter(entry, category, query))
-        {
-            entry.IsSelected = false;
-            FilteredRawJsonEntries.Add(entry);
-            while (FilteredRawJsonEntries.Count > 500)
-            {
-                FilteredRawJsonEntries.RemoveAt(0);
-            }
-        }
-
-        UpdateRawJsonSummary(GetCurrentRawJsonSource());
-
-        if (SelectedRawJsonEntry is null && FilteredRawJsonEntries.Count > 0)
-        {
-            SelectedRawJsonEntry = FilteredRawJsonEntries[^1];
-        }
-    }
-
-    private IReadOnlyList<RawJsonEntry> GetCurrentRawJsonSource()
-    {
-        if (_rawJsonSourceSubagent is not null)
-        {
-            return _rawJsonSourceSubagent.RawJsonEntries;
-        }
-
-        if (_rawJsonSourceAgent is not null)
-        {
-            return _rawJsonSourceAgent.RawJsonEntries;
-        }
-
-        return [];
-    }
-
-    private void RefreshRawJsonFilter(RawJsonEntry? preferredSelection = null)
-    {
-        var source = GetCurrentRawJsonSource();
-        var category = RawJsonCategoryFilter;
-        var query = RawJsonSearchText.Trim();
-        var currentSelected = preferredSelection ?? SelectedRawJsonEntry;
-
-        FilteredRawJsonEntries.Clear();
-        foreach (var entry in source)
-        {
-            if (!MatchesRawJsonFilter(entry, category, query))
-            {
-                continue;
-            }
-
-            entry.IsSelected = false;
-            FilteredRawJsonEntries.Add(entry);
-        }
-
-        UpdateRawJsonSummary(source);
-
-        var nextSelection = currentSelected is not null && FilteredRawJsonEntries.Contains(currentSelected)
-            ? currentSelected
-            : FilteredRawJsonEntries.LastOrDefault();
-
-        if (!ReferenceEquals(SelectedRawJsonEntry, nextSelection))
-        {
-            SelectedRawJsonEntry = nextSelection;
-        }
-        else if (nextSelection is not null)
-        {
-            nextSelection.IsSelected = true;
-            UpdateSelectedRawJsonDisplay();
-        }
-        else
-        {
-            UpdateSelectedRawJsonDisplay();
-        }
-    }
-
-    private static bool MatchesRawJsonFilter(RawJsonEntry entry, string category, string query)
-    {
-        if (!string.Equals(category, "all", StringComparison.Ordinal) &&
-            !string.Equals(entry.FilterCategory, category, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        return entry.MatchesSearch(query);
-    }
-
-    private void UpdateRawJsonSummary(IReadOnlyList<RawJsonEntry> source)
-    {
-        var llmCount = 0;
-        for (var i = 0; i < source.Count; i++)
-        {
-            if (source[i].IsLlmOutput)
-            {
-                llmCount++;
-            }
-        }
-
-        RawJsonModalSummary = FilteredRawJsonEntries.Count == source.Count
-            ? $"{source.Count} raw events ({llmCount} llm)"
-            : $"{FilteredRawJsonEntries.Count} of {source.Count} events";
-    }
+    public void SelectAdjacentRawJsonEntry(int delta) => RawJsonInspector.SelectAdjacent(delta);
 
     public void DismissBackgroundTask(BackgroundTaskViewModel task)
     {

@@ -13,7 +13,7 @@ public partial class SearchModalView : UserControl
         InitializeComponent();
     }
 
-    private MainViewModel? ViewModel => DataContext as MainViewModel;
+    private ChatSearchViewModel? ViewModel => DataContext as ChatSearchViewModel;
 
     public void FocusSearchInput()
     {
@@ -23,14 +23,14 @@ public partial class SearchModalView : UserControl
 
     public void BringResultIntoView(object item)
     {
-        (SearchResultsList.ContainerFromItem(item) as Control)?.BringIntoView();
+        (ResultsList.ContainerFromItem(item) as Control)?.BringIntoView();
     }
 
     private void Backdrop_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (ReferenceEquals(e.Source, sender))
         {
-            ViewModel?.CloseSearchModal();
+            ViewModel?.Close();
         }
     }
 
@@ -43,7 +43,7 @@ public partial class SearchModalView : UserControl
     {
         if (sender is Button { DataContext: ChatSearchResultItem item } && ViewModel is not null)
         {
-            ViewModel.SelectSearchResult(item);
+            ViewModel.SelectResult(item);
         }
     }
 
@@ -51,8 +51,8 @@ public partial class SearchModalView : UserControl
     {
         if (sender is Button { DataContext: ChatSearchResultItem item } && ViewModel is not null)
         {
-            ViewModel.SelectSearchResult(item);
-            _ = ViewModel.JumpToSelectedSearchResultAsync();
+            ViewModel.SelectResult(item);
+            _ = ViewModel.JumpToSelectedAsync();
         }
     }
 }

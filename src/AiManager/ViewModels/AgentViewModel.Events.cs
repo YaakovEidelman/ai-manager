@@ -24,15 +24,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(initEv.Model) && !IsSyntheticModel(initEv.Model))
                 {
                     ModelName = initEv.Model;
-                    if (TryResolveKnownContextWindow(initEv.Model, out var knownWindow))
-                    {
-                        _hasExactContextWindow = true;
-                        ContextWindowTokens = knownWindow;
-                    }
-                    else if (!_hasExactContextWindow)
-                    {
-                        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(initEv.Model);
-                    }
+                    ContextWindowTokens = _usageTracker.ApplyModelContextWindow(initEv.Model, FormatShortModel);
                 }
 
                 if (!string.IsNullOrWhiteSpace(initEv.PermissionMode) &&
@@ -143,8 +135,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
             case ModelChangedEvent modelEv:
                 ModelName = modelEv.Model;
-                _hasExactContextWindow = false;
-                ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(modelEv.Model);
+                ContextWindowTokens = _usageTracker.OnManualModelChanged(modelEv.Model);
                 if (!_isReplayingHostBuffer && !string.IsNullOrWhiteSpace(_pendingExpectedResolvedModel))
                 {
                     var expected = _pendingExpectedResolvedModel;
@@ -385,8 +376,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case PermissionControlRequestEvent permEv:
-                if (!string.IsNullOrWhiteSpace(permEv.Prompt.RequestId) &&
-                    _pendingPermissions.Any(p => string.Equals(p.RequestId, permEv.Prompt.RequestId, StringComparison.Ordinal)))
+                if (_permissions.ContainsRequest(permEv.Prompt.RequestId))
                 {
                     break;
                 }
@@ -405,7 +395,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     }
                 }
 
-                _pendingPermissions.Add(permEv.Prompt);
+                _permissions.TryAddPending(permEv.Prompt);
                 PendingPermission = permEv.Prompt;
                 Status = AgentStatus.NeedsYou;
                 SyncRecord();

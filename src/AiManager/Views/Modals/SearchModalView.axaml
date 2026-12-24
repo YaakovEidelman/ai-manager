@@ -5,9 +5,9 @@
              xmlns:s="using:AiManager.Services"
              xmlns:ctrl="using:AiManager.Controls"
              x:Class="AiManager.Views.Modals.SearchModalView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:ChatSearchViewModel">
   <Grid>
-    <Border IsVisible="{Binding IsSearchModalOpen}"
+    <Border IsVisible="{Binding IsOpen}"
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
       <Border Classes="modal-card"
@@ -23,40 +23,40 @@
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                 <TextBox Grid.Column="0"
                          x:Name="ChatSearchInput"
-                         Text="{Binding SearchQuery, Mode=TwoWay}"
+                         Text="{Binding Query, Mode=TwoWay}"
                          PlaceholderText="Search any chat, message, tool output, shell, notes..."
                          FontSize="{StaticResource FontSizeBase}"
                          Padding="10,7" />
                 <Button Grid.Column="1"
                         Classes="btn-secondary compact"
                         Content="Close"
-                        Command="{Binding CloseSearchModalCommand}" />
+                        Command="{Binding CloseCommand}" />
               </Grid>
 
               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsSearchScopeOpen}"
-                          Command="{Binding SetSearchScopeCommand}"
+                          Classes.active="{Binding IsScopeOpen}"
+                          Command="{Binding SetScopeCommand}"
                           CommandParameter="open">
                     <TextBlock Text="open chats" />
                   </Button>
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsSearchScopeCurrent}"
-                          Command="{Binding SetSearchScopeCommand}"
+                          Classes.active="{Binding IsScopeCurrent}"
+                          Command="{Binding SetScopeCommand}"
                           CommandParameter="current">
                     <TextBlock Text="current chat" />
                   </Button>
                   <Button Classes="json-filter-chip"
-                          Classes.active="{Binding IsSearchScopeHistory}"
-                          Command="{Binding SetSearchScopeCommand}"
+                          Classes.active="{Binding IsScopeHistory}"
+                          Command="{Binding SetScopeCommand}"
                           CommandParameter="history">
                     <TextBlock Text="all history" />
                   </Button>
                 </StackPanel>
 
                 <TextBlock Grid.Column="1"
-                           Text="{Binding SearchStatusSummary}"
+                           Text="{Binding StatusSummary}"
                            FontSize="11.5"
                            Foreground="{StaticResource TextDim}"
                            HorizontalAlignment="Right"
@@ -69,18 +69,18 @@
           <Grid Grid.Row="1" ColumnDefinitions="360,*">
             <Border Grid.Column="0" Classes="prompt-sidebar">
               <Grid>
-                <TextBlock Text="{Binding SearchEmptyStateText}"
-                           IsVisible="{Binding !HasSearchResults}"
+                <TextBlock Text="{Binding EmptyStateText}"
+                           IsVisible="{Binding !HasResults}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextMuted}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
                            Margin="18"
                            TextWrapping="Wrap" />
-                <ScrollViewer IsVisible="{Binding HasSearchResults}"
+                <ScrollViewer IsVisible="{Binding HasResults}"
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto">
-                  <ItemsControl x:Name="SearchResultsList" ItemsSource="{Binding SearchResults}">
+                  <ItemsControl x:Name="ResultsList" ItemsSource="{Binding Results}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="m:ChatSearchResultItem">
                         <Button Classes="prompt-source-row"
@@ -140,12 +140,12 @@
                     Background="{StaticResource BgSurface}">
               <Grid>
                 <TextBlock Text="Select a search match to preview"
-                           IsVisible="{Binding SelectedSearchResult, Converter={x:Static ObjectConverters.IsNull}}"
+                           IsVisible="{Binding SelectedResult, Converter={x:Static ObjectConverters.IsNull}}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextMuted}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center" />
-                <Grid IsVisible="{Binding SelectedSearchResult, Converter={x:Static ObjectConverters.IsNotNull}}"
+                <Grid IsVisible="{Binding SelectedResult, Converter={x:Static ObjectConverters.IsNotNull}}"
                       RowDefinitions="Auto,*">
                   <Border Grid.Row="0"
                           BorderBrush="{StaticResource BorderSubtle}"
@@ -154,7 +154,7 @@
                           Margin="0,0,0,12">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                       <StackPanel Grid.Column="0"
-                                  DataContext="{Binding SelectedSearchResult}"
+                                  DataContext="{Binding SelectedResult}"
                                   Spacing="3"
                                   VerticalAlignment="Center">
                         <SelectableTextBlock x:DataType="m:ChatSearchResultItem"
@@ -173,12 +173,12 @@
                                   Orientation="Horizontal"
                                   Spacing="6"
                                   VerticalAlignment="Center">
-                        <ctrl:CopyIconButton CopyText="{Binding SelectedSearchResult.FullText, FallbackValue=''}"
+                        <ctrl:CopyIconButton CopyText="{Binding SelectedResult.FullText, FallbackValue=''}"
                                              CopyTooltip="copy match text"
                                              VerticalAlignment="Center" />
                         <Button Classes="btn-primary compact"
-                                Content="{Binding SelectedSearchResult.JumpActionLabel, FallbackValue='Jump to chat'}"
-                                Command="{Binding JumpToSelectedSearchResultCommand}" />
+                                Content="{Binding SelectedResult.JumpActionLabel, FallbackValue='Jump to chat'}"
+                                Command="{Binding JumpToSelectedCommand}" />
                       </StackPanel>
                     </Grid>
                   </Border>
@@ -186,7 +186,7 @@
                   <ScrollViewer Grid.Row="1"
                                 HorizontalScrollBarVisibility="Disabled"
                                 VerticalScrollBarVisibility="Auto">
-                    <StackPanel DataContext="{Binding SelectedSearchResult}" Spacing="10">
+                    <StackPanel DataContext="{Binding SelectedResult}" Spacing="10">
                       <ctrl:SimpleMarkdownBlock x:DataType="m:ChatSearchResultItem"
                                                 IsVisible="{Binding CanRenderMarkdown}"
                                                 Markdown="{Binding FullText, FallbackValue=''}" />

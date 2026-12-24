@@ -95,10 +95,20 @@ public sealed class DraftInputPersistenceTests
         }
         finally
         {
-            await Task.Delay(50);
-            if (Directory.Exists(root))
+            for (var attempt = 0; attempt < 15 && Directory.Exists(root); attempt++)
             {
-                Directory.Delete(root, recursive: true);
+                try
+                {
+                    Directory.Delete(root, recursive: true);
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt < 14)
+                    {
+                        await Task.Delay(100);
+                    }
+                }
             }
         }
     }

@@ -11,7 +11,7 @@ public partial class RawJsonModalView : UserControl
         InitializeComponent();
     }
 
-    private MainViewModel? ViewModel => DataContext as MainViewModel;
+    private RawJsonInspectorViewModel? ViewModel => DataContext as RawJsonInspectorViewModel;
 
     public bool IsSearchFocused => RawJsonSearchInput.IsFocused;
 
@@ -21,7 +21,7 @@ public partial class RawJsonModalView : UserControl
     {
         if (ReferenceEquals(e.Source, sender))
         {
-            ViewModel?.CloseRawJsonModal();
+            ViewModel?.Close();
         }
     }
 

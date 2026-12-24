@@ -5,9 +5,9 @@
              xmlns:s="using:AiManager.Services"
              xmlns:ctrl="using:AiManager.Controls"
              x:Class="AiManager.Views.Modals.PermissionsModalView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:PermissionsDashboardViewModel">
   <Grid>
-    <Border IsVisible="{Binding IsPermissionsModalOpen}"
+    <Border IsVisible="{Binding IsOpen}"
             Classes="modal-backdrop"
             PointerPressed="Backdrop_PointerPressed">
       <Border Classes="modal-card"
@@ -21,22 +21,22 @@
             <StackPanel Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                  <TextBlock Text="{Binding PermissionsModalTitle}"
+                  <TextBlock Text="{Binding Title}"
                              FontSize="{StaticResource FontSizeMd}"
                              FontWeight="SemiBold"
                              Foreground="{StaticResource TextPrimary}"
                              TextTrimming="CharacterEllipsis" />
-                  <TextBlock Text="{Binding PermissionsModalSummary}"
+                  <TextBlock Text="{Binding Summary}"
                              FontSize="11.5"
                              Foreground="{StaticResource TextDim}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                   <Button Classes="btn-secondary compact"
                           Content="Refresh"
-                          Command="{Binding RefreshPermissionsDashboardCommand}" />
+                          Command="{Binding RefreshCommand}" />
                   <Button Classes="btn-secondary compact"
                           Content="Close"
-                          Command="{Binding ClosePermissionsModalCommand}" />
+                          Command="{Binding CloseCommand}" />
                 </StackPanel>
               </Grid>
 
@@ -48,25 +48,25 @@
                              VerticalAlignment="Center"
                              Margin="0,0,2,0" />
                   <Button Classes="filter-tab"
-                          Classes.active="{Binding IsPermScopeProjectLocal}"
-                          IsEnabled="{Binding CanUseProjectPermissionScope}"
-                          Command="{Binding SetPermissionsTargetScopeCommand}"
+                          Classes.active="{Binding IsScopeProjectLocal}"
+                          IsEnabled="{Binding CanUseProjectScope}"
+                          Command="{Binding SetTargetScopeCommand}"
                           CommandParameter="project_local"
                           Content="project local" />
                   <Button Classes="filter-tab"
-                          Classes.active="{Binding IsPermScopeProjectShared}"
-                          IsEnabled="{Binding CanUseProjectPermissionScope}"
-                          Command="{Binding SetPermissionsTargetScopeCommand}"
+                          Classes.active="{Binding IsScopeProjectShared}"
+                          IsEnabled="{Binding CanUseProjectScope}"
+                          Command="{Binding SetTargetScopeCommand}"
                           CommandParameter="project_shared"
                           Content="project shared" />
                   <Button Classes="filter-tab"
-                          Classes.active="{Binding IsPermScopeGlobal}"
-                          Command="{Binding SetPermissionsTargetScopeCommand}"
+                          Classes.active="{Binding IsScopeGlobal}"
+                          Command="{Binding SetTargetScopeCommand}"
                           CommandParameter="global"
                           Content="global" />
                 </StackPanel>
                 <TextBlock Grid.Column="1"
-                           Text="{Binding PermissionsTargetFilePath}"
+                           Text="{Binding TargetFilePath}"
                            FontSize="11"
                            Foreground="{StaticResource TextMuted}"
                            TextTrimming="CharacterEllipsis"
@@ -74,13 +74,13 @@
                 <Button Grid.Column="2"
                         Classes="btn-warning compact"
                         Content="apply to running chat"
-                        IsVisible="{Binding PermissionsNeedsRestartHint}"
-                        Command="{Binding ApplyPermissionsToRunningAgentCommand}"
+                        IsVisible="{Binding NeedsRestartHint}"
+                        Command="{Binding ApplyToRunningAgentCommand}"
                         ToolTip.Tip="restart active claude process so edited settings take effect" />
               </Grid>
 
-              <TextBlock Text="{Binding PermissionsStatusMessage}"
-                         IsVisible="{Binding HasPermissionsStatusMessage}"
+              <TextBlock Text="{Binding StatusMessage}"
+                         IsVisible="{Binding HasStatusMessage}"
                          FontSize="11"
                          Foreground="{StaticResource AccentNeedsYou}"
                          TextTrimming="CharacterEllipsis" />
@@ -91,11 +91,11 @@
                         HorizontalScrollBarVisibility="Disabled"
                         VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="20,14,20,20" Spacing="18">
-              <StackPanel Spacing="6" IsVisible="{Binding HasPermissionConflicts}">
+              <StackPanel Spacing="6" IsVisible="{Binding HasConflicts}">
                 <TextBlock Text="ALLOW VS DENY CONFLICTS"
                            Classes="shortcut-section-header"
                            Foreground="{StaticResource AccentNeedsYou}" />
-                <ItemsControl ItemsSource="{Binding PermissionConflicts}">
+                <ItemsControl ItemsSource="{Binding Conflicts}">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                       <StackPanel Spacing="6" />
@@ -144,9 +144,9 @@
                 </ItemsControl>
               </StackPanel>
 
-              <StackPanel Spacing="6" IsVisible="{Binding HasDashboardBlockedPermissions}">
+              <StackPanel Spacing="6" IsVisible="{Binding HasBlockedItems}">
                 <TextBlock Text="BLOCKED IN THIS CHAT" Classes="shortcut-section-header" />
-                <ItemsControl ItemsSource="{Binding DashboardBlockedPermissions}">
+                <ItemsControl ItemsSource="{Binding BlockedItems}">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                       <StackPanel Spacing="6" />
@@ -227,7 +227,7 @@
                   <TextBox Grid.Column="0"
                            x:Name="PermissionRuleInput"
                            Classes="mono-input"
-                           Text="{Binding PermissionsCustomRuleText, Mode=TwoWay}"
+                           Text="{Binding CustomRuleText, Mode=TwoWay}"
                            PlaceholderText="e.g. Bash(dotnet test *) or WebFetch or Edit(./src/**)"
                            FontSize="{StaticResource FontSizeSm}"
                            Padding="8,6" />
@@ -245,11 +245,11 @@
               <StackPanel Spacing="6">
                 <TextBlock Text="ACTIVE RULES" Classes="shortcut-section-header" />
                 <TextBlock Text="No rules configured in global or project settings files yet."
-                           IsVisible="{Binding !HasActivePermissionRules}"
+                           IsVisible="{Binding !HasActiveRules}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextMuted}" />
-                <ItemsControl ItemsSource="{Binding ActivePermissionRules}"
-                              IsVisible="{Binding HasActivePermissionRules}">
+                <ItemsControl ItemsSource="{Binding ActiveRules}"
+                              IsVisible="{Binding HasActiveRules}">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                       <StackPanel Spacing="4" />

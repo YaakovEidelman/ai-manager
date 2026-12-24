@@ -29,15 +29,13 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);
     private readonly List<RunningShellHandle> _activeLocalShells = [];
-    private readonly List<PermissionPromptItem> _pendingPermissions = [];
+    private readonly PermissionQueueController _permissions = new();
+    private readonly RawJsonBuffer _rawJson = new();
+    private readonly UsageAndCacheTracker _usageTracker = new();
     private const int MaxLocalShellOutputChars = 64 * 1024;
-    private const int MaxRawJsonEntries = 500;
-    private int _rawJsonSequence;
     private readonly SemaphoreSlim _processStartLock = new(1, 1);
     private ClaudeAgentProcess? _process;
     private bool _stoppingIntentional;
-    private bool _hasExactContextWindow;
-    private readonly Dictionary<string, int> _knownModelContextWindows = new(StringComparer.OrdinalIgnoreCase);
     private bool? _autoRemoteControlPreference;
     private bool _announceNextRemoteUrl;
     private bool _sendNextQueuedOnTurnEnd;
@@ -63,8 +61,8 @@ public sealed partial class AgentViewModel : ObservableObject
     public TimeSpan InterruptAckGraceDelay { get; set; } = TimeSpan.FromMilliseconds(500);
     public TimeSpan AutoApproveTickInterval { get; set; } = TimeSpan.FromSeconds(1);
     public Func<DateTimeOffset> UtcNowProvider { get; set; } = static () => DateTimeOffset.UtcNow;
-    public DateTimeOffset? LastCacheActivityUtc { get; private set; }
-    public TimeSpan CacheTtl { get; private set; } = PromptCacheHelper.DefaultTtl;
+    public DateTimeOffset? LastCacheActivityUtc => _usageTracker.LastCacheActivityUtc;
+    public TimeSpan CacheTtl => _usageTracker.CacheTtl;
     public event Action<AgentViewModel, AgentNotificationKind, string?>? NotificationRequested;
 
     public AgentViewModel(
@@ -138,16 +136,20 @@ public sealed partial class AgentViewModel : ObservableObject
     public ObservableCollection<BackgroundTaskViewModel> VisibleBackgroundTasks { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
     public ObservableCollection<QueuedMessageItem> QueuedMessages { get; } = [];
-    public ObservableCollection<RawJsonEntry> RawJsonEntries { get; } = [];
-    public ObservableCollection<RawJsonRailItem> RawJsonRailItems { get; } = [];
-    public ObservableCollection<BlockedPermissionRecord> BlockedPermissions { get; } = [];
-    public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
-    public string RawJsonCountText => RawJsonEntries.Count.ToString();
-    public string RawJsonButtonLabel => HasRawJsonEntries ? $"raw json ({RawJsonEntries.Count})" : "raw json";
+    public ObservableCollection<RawJsonEntry> RawJsonEntries => _rawJson.Entries;
+    public ObservableCollection<RawJsonRailItem> RawJsonRailItems => _rawJson.RailItems;
+    public ObservableCollection<BlockedPermissionRecord> BlockedPermissions => _permissions.Blocked;
+    public bool HasRawJsonEntries => _rawJson.HasEntries;
+    public string RawJsonCountText => _rawJson.CountText;
+    public string RawJsonButtonLabel => _rawJson.ButtonLabel;
     public bool HasBlockedPermissions => BlockedPermissions.Count > 0;
     public string BlockedPermissionsCountText => BlockedPermissions.Count.ToString();
     public string PermissionsButtonLabel => BlockedPermissions.Count > 0 ? $"permissions ({BlockedPermissions.Count})" : "permissions";
-    public event Action<RawJsonEntry>? RawJsonEntryAdded;
+    public event Action<RawJsonEntry>? RawJsonEntryAdded
+    {
+        add => _rawJson.EntryAdded += value;
+        remove => _rawJson.EntryAdded -= value;
+    }
     public event Action? BlockedPermissionsChanged;
 
     [ObservableProperty]
@@ -865,10 +867,7 @@ public sealed partial class AgentViewModel : ObservableObject
             if (!string.IsNullOrWhiteSpace(resolved))
             {
                 ModelName = resolved;
-                if (!_hasExactContextWindow)
-                {
-                    ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(resolved);
-                }
+                ContextWindowTokens = _usageTracker.ApplyModelContextWindow(resolved, FormatShortModel);
             }
         }
 

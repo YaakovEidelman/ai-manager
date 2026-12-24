@@ -17,207 +17,27 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void OpenSearchModal()
     {
-        GitDiff.Close();
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsGroupModalOpen = false;
-        IsSessionsManagerOpen = false;
-
-        IsSearchModalOpen = true;
-        if (!string.IsNullOrWhiteSpace(SearchQuery))
-        {
-            _ = ExecuteSearchAsync();
-        }
-        else
-        {
-            SearchResults.Clear();
-            SelectedSearchResult = null;
-            SearchStatusSummary = "Type to search across chats";
-            OnPropertyChanged(nameof(HasSearchResults));
-            OnPropertyChanged(nameof(SearchEmptyStateText));
-        }
+        CloseAllModals();
+        ChatSearch.Open();
     }
 
     [RelayCommand]
-    public void CloseSearchModal()
-    {
-        _searchCts?.Cancel();
-        _searchCts?.Dispose();
-        _searchCts = null;
-        IsSearchingHistory = false;
-        IsSearchModalOpen = false;
-    }
+    public void CloseSearchModal() => ChatSearch.Close();
 
     [RelayCommand]
-    public void SetSearchScope(string? scope)
-    {
-        var normalized = scope switch
-        {
-            "current" => "current",
-            "history" => "history",
-            _ => "open"
-        };
-        SearchScope = normalized;
-    }
+    public void SetSearchScope(string? scope) => ChatSearch.SetScope(scope);
 
-    public async Task ExecuteSearchAsync()
-    {
-        _searchCts?.Cancel();
-        _searchCts?.Dispose();
-        _searchCts = new CancellationTokenSource();
-        var ct = _searchCts.Token;
+    public Task ExecuteSearchAsync() => ChatSearch.ExecuteSearchAsync();
 
-        var query = SearchQuery.Trim();
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            IsSearchingHistory = false;
-            SearchResults.Clear();
-            SelectedSearchResult = null;
-            SearchStatusSummary = "Type to search across chats";
-            OnPropertyChanged(nameof(HasSearchResults));
-            OnPropertyChanged(nameof(SearchEmptyStateText));
-            return;
-        }
+    public void SelectSearchResult(ChatSearchResultItem item) => ChatSearch.SelectResult(item);
 
-        var prevId = SelectedSearchResult?.Id;
-        var restrictAgent = SearchScope == "current" ? SelectedAgent : null;
-        var openMatches = ChatSearchService.SearchOpenAgents(_allAgents, query, restrictAgent);
-        ReplaceSearchResults(openMatches, prevId);
-
-        if (SearchScope != "history")
-        {
-            IsSearchingHistory = false;
-            SearchStatusSummary = FormatSearchSummary(openMatches.Count, includeHistory: false);
-            return;
-        }
-
-        if (query.Length < 2)
-        {
-            IsSearchingHistory = false;
-            SearchStatusSummary = $"{FormatSearchSummary(openMatches.Count, includeHistory: false)} · type 2+ chars for history";
-            return;
-        }
-
-        IsSearchingHistory = true;
-        SearchStatusSummary = $"{FormatSearchSummary(openMatches.Count, includeHistory: false)} · scanning history...";
-
-        try
-        {
-            await Task.Delay(120, ct);
-            var openSessionIds = GetOpenSessionIds();
-            var sessions = await _catalog.ScanAllSessionsAsync(ct);
-            var remaining = Math.Max(0, ChatSearchService.MaxResults - openMatches.Count);
-            var historyMatches = remaining > 0
-                ? await ChatSearchService.SearchHistorySessionsAsync(sessions, openSessionIds, query, remaining, ct)
-                : new List<ChatSearchResultItem>();
-
-            if (ct.IsCancellationRequested)
-            {
-                return;
-            }
-
-            var combined = new List<ChatSearchResultItem>(openMatches.Count + historyMatches.Count);
-            combined.AddRange(openMatches);
-            combined.AddRange(historyMatches);
-            ReplaceSearchResults(combined, SelectedSearchResult?.Id ?? prevId);
-            SearchStatusSummary = FormatSearchSummary(combined.Count, includeHistory: true);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        finally
-        {
-            if (!ct.IsCancellationRequested)
-            {
-                IsSearchingHistory = false;
-                OnPropertyChanged(nameof(SearchEmptyStateText));
-            }
-        }
-    }
-
-    private void ReplaceSearchResults(IReadOnlyList<ChatSearchResultItem> items, string? preferredId)
-    {
-        SearchResults.Clear();
-        foreach (var item in items)
-        {
-            SearchResults.Add(item);
-        }
-
-        OnPropertyChanged(nameof(HasSearchResults));
-        OnPropertyChanged(nameof(SearchEmptyStateText));
-
-        var match = !string.IsNullOrEmpty(preferredId)
-            ? SearchResults.FirstOrDefault(r => string.Equals(r.Id, preferredId, StringComparison.Ordinal))
-            : null;
-        var next = match ?? SearchResults.FirstOrDefault();
-        if (next is not null)
-        {
-            SelectSearchResult(next);
-        }
-        else
-        {
-            SelectedSearchResult = null;
-        }
-    }
-
-    private static string FormatSearchSummary(int count, bool includeHistory)
-    {
-        var label = count == 1 ? "1 match" : $"{count} matches";
-        if (count >= ChatSearchService.MaxResults)
-        {
-            label = $"{ChatSearchService.MaxResults}+ matches";
-        }
-
-        return includeHistory ? $"{label} (open & history)" : label;
-    }
-
-    public void SelectSearchResult(ChatSearchResultItem item)
-    {
-        foreach (var existing in SearchResults)
-        {
-            existing.IsSelected = ReferenceEquals(existing, item);
-        }
-
-        SelectedSearchResult = item;
-    }
-
-    public void SelectAdjacentSearchResult(int delta)
-    {
-        if (SearchResults.Count <= 1)
-        {
-            return;
-        }
-
-        var currentIdx = SelectedSearchResult is not null ? SearchResults.IndexOf(SelectedSearchResult) : 0;
-        if (currentIdx < 0)
-        {
-            currentIdx = 0;
-        }
-
-        var nextIdx = (currentIdx + delta + SearchResults.Count) % SearchResults.Count;
-        SelectSearchResult(SearchResults[nextIdx]);
-    }
+    public void SelectAdjacentSearchResult(int delta) => ChatSearch.SelectAdjacent(delta);
 
     [RelayCommand]
-    public async Task JumpToSelectedSearchResultAsync()
+    public Task JumpToSelectedSearchResultAsync() => ChatSearch.JumpToSelectedAsync();
+
+    private void HandleSearchJump(ChatSearchResultItem item)
     {
-        var item = SelectedSearchResult;
-        if (item is null)
-        {
-            return;
-        }
-
-        CloseSearchModal();
-
         if (item.Subagent is not null)
         {
             SelectSubagent(item.Subagent);
@@ -254,8 +74,6 @@ public sealed partial class MainViewModel : ObservableObject
 
             FocusInputRequested?.Invoke();
         }
-
-        await Task.CompletedTask;
     }
 
     public void ExecuteSelectedPaletteItem()
@@ -1202,29 +1020,9 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedShellTask = null;
         }
 
-        if (ReferenceEquals(PromptModalAgent, agent))
-        {
-            IsPromptModalOpen = false;
-            PromptModalAgent = null;
-            SelectedPromptSource = null;
-            PromptSources.Clear();
-        }
-
-        if (ReferenceEquals(_rawJsonSourceAgent, agent) ||
-            (_rawJsonSourceSubagent is not null && ReferenceEquals(_rawJsonSourceSubagent.Parent, agent)))
-        {
-            CloseRawJsonModal();
-            FilteredRawJsonEntries.Clear();
-            SelectedRawJsonEntry = null;
-        }
-
-        if (ReferenceEquals(_permissionsModalAgent, agent))
-        {
-            ClosePermissionsModal();
-            ActivePermissionRules.Clear();
-            PermissionConflicts.Clear();
-            DashboardBlockedPermissions.Clear();
-        }
+        PromptInspector.ClearIfAgent(agent);
+        RawJsonInspector.ClearIfAgent(agent);
+        PermissionsDashboard.ClearIfAgent(agent);
 
         if (ReferenceEquals(_editingAgent, agent))
         {

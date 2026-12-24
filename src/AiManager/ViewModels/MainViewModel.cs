@@ -98,6 +98,52 @@ public sealed partial class MainViewModel : ObservableObject
             ApplySessionMetadataToActiveAgent,
             OpenSessionFromManagerAsync);
         GitDiff = new GitDiffViewModel(copyToClipboard: text => CopyToClipboardRequested?.Invoke(text));
+        RawJsonInspector = new RawJsonInspectorViewModel();
+        RawJsonInspector.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(RawJsonInspectorViewModel.IsOpen))
+            {
+                OnPropertyChanged(nameof(IsRawJsonModalOpen));
+                OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
+            }
+        };
+        PromptInspector = new PromptInspectorViewModel(
+            getGlobalEnvironment: () => _config.Environment,
+            getFallbackAgent: () => SelectedSubagent?.Parent ?? SelectedAgent);
+        PromptInspector.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PromptInspectorViewModel.IsOpen))
+            {
+                OnPropertyChanged(nameof(IsPromptModalOpen));
+                OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
+            }
+        };
+        PermissionsDashboard = new PermissionsDashboardViewModel(
+            userProfileOverride: _userProfileOverride,
+            getFallbackAgent: () => SelectedSubagent?.Parent ?? SelectedAgent,
+            restartAgentAsync: RestartAgentWithCurrentSettingsAsync);
+        PermissionsDashboard.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PermissionsDashboardViewModel.IsOpen))
+            {
+                OnPropertyChanged(nameof(IsPermissionsModalOpen));
+                OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
+            }
+        };
+        ChatSearch = new ChatSearchViewModel(
+            _catalog,
+            getOpenAgents: () => _allAgents,
+            getSelectedAgent: () => SelectedAgent,
+            getOpenSessionIds: GetOpenSessionIds,
+            onJump: HandleSearchJump);
+        ChatSearch.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ChatSearchViewModel.IsOpen))
+            {
+                OnPropertyChanged(nameof(IsSearchModalOpen));
+                OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
+            }
+        };
         _claudePath = ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
         _liveSlashCommands = _store.LoadCachedSlashCommands();
         _userSkills = SkillDiscoveryService.DiscoverUserSkills();
@@ -117,6 +163,10 @@ public sealed partial class MainViewModel : ObservableObject
     public KeybindRegistry Keybinds { get; private set; }
     public SessionsManagerViewModel SessionsManager { get; }
     public GitDiffViewModel GitDiff { get; }
+    public RawJsonInspectorViewModel RawJsonInspector { get; }
+    public PromptInspectorViewModel PromptInspector { get; }
+    public PermissionsDashboardViewModel PermissionsDashboard { get; }
+    public ChatSearchViewModel ChatSearch { get; }
     public VoiceDictationController Voice { get; }
     public event Action<string>? CopyToClipboardRequested;
     public double DetectedDesktopScale { get; }
@@ -613,128 +663,69 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private BackgroundTaskViewModel? _selectedShellTask;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PromptModalTitle))]
-    private bool _isPromptModalOpen;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PromptModalTitle))]
-    private AgentViewModel? _promptModalAgent;
-
-    [ObservableProperty]
-    private PromptSourceItem? _selectedPromptSource;
-
-    [ObservableProperty]
-    private string _promptModalSummary = string.Empty;
-
-    public ObservableCollection<PromptSourceItem> PromptSources { get; } = [];
-    public string PromptModalTitle => PromptModalAgent is not null
-        ? $"agent prompt & memory · {PromptModalAgent.HeaderName}"
-        : "agent prompt & memory";
+    public bool IsPromptModalOpen
+    {
+        get => PromptInspector.IsOpen;
+        private set
+        {
+            if (!value)
+            {
+                PromptInspector.Close();
+            }
+        }
+    }
+    public AgentViewModel? PromptModalAgent => PromptInspector.TargetAgent;
+    public PromptSourceItem? SelectedPromptSource => PromptInspector.SelectedSource;
+    public string PromptModalSummary => PromptInspector.Summary;
+    public ObservableCollection<PromptSourceItem> PromptSources => PromptInspector.Sources;
+    public string PromptModalTitle => PromptInspector.Title;
 
     public const string DefaultClaudeArtifactsUrl = "https://claude.ai/artifacts";
     public Func<string, bool> ExternalUrlLauncher { get; set; } = url => LinkLauncher.Open(url);
 
-    [ObservableProperty]
-    private bool _isRawJsonModalOpen;
-
-    [ObservableProperty]
-    private string _rawJsonModalTitle = "raw json";
-
-    [ObservableProperty]
-    private string _rawJsonModalSummary = string.Empty;
-
-    [ObservableProperty]
-    private string _rawJsonSearchText = string.Empty;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterAll))]
-    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterAssistant))]
-    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterResult))]
-    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterSystem))]
-    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterUser))]
-    [NotifyPropertyChangedFor(nameof(IsRawJsonFilterControl))]
-    private string _rawJsonCategoryFilter = "all";
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedRawJson))]
-    [NotifyPropertyChangedFor(nameof(SelectedRawJsonCopyText))]
-    private RawJsonEntry? _selectedRawJsonEntry;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RawJsonFormatToggleLabel))]
-    [NotifyPropertyChangedFor(nameof(SelectedRawJsonCopyText))]
-    private bool _isRawJsonPretty = true;
-
-    [ObservableProperty]
-    private string _selectedRawJsonDisplayText = string.Empty;
-
-    [ObservableProperty]
-    private bool _isSelectedRawJsonLoading;
-
-    [ObservableProperty]
-    private bool _isSelectedRawJsonTruncated;
-
-    [ObservableProperty]
-    private bool _showFullRawJson;
-
-    [ObservableProperty]
-    private string _selectedRawJsonTruncatedHint = string.Empty;
-
-    private int _rawJsonFormatVersion;
-    private bool _suppressRawJsonFilterRefresh;
-    private AgentViewModel? _rawJsonSourceAgent;
-    private SubagentViewModel? _rawJsonSourceSubagent;
-
-    public ObservableCollection<RawJsonEntry> FilteredRawJsonEntries { get; } = [];
-    public bool HasSelectedRawJson => SelectedRawJsonEntry is not null;
-    public string SelectedRawJsonCopyText => SelectedRawJsonEntry is null
-        ? string.Empty
-        : IsRawJsonPretty ? SelectedRawJsonEntry.PrettyJson : SelectedRawJsonEntry.RawJson;
-    public string RawJsonFormatToggleLabel => IsRawJsonPretty ? "pretty" : "raw";
-    public bool IsRawJsonFilterAll => string.Equals(RawJsonCategoryFilter, "all", StringComparison.Ordinal);
-    public bool IsRawJsonFilterAssistant => string.Equals(RawJsonCategoryFilter, "assistant", StringComparison.Ordinal);
-    public bool IsRawJsonFilterResult => string.Equals(RawJsonCategoryFilter, "result", StringComparison.Ordinal);
-    public bool IsRawJsonFilterSystem => string.Equals(RawJsonCategoryFilter, "system", StringComparison.Ordinal);
-    public bool IsRawJsonFilterUser => string.Equals(RawJsonCategoryFilter, "user", StringComparison.Ordinal);
-    public bool IsRawJsonFilterControl => string.Equals(RawJsonCategoryFilter, "control", StringComparison.Ordinal);
-
-    partial void OnRawJsonSearchTextChanged(string value)
+    public bool IsRawJsonModalOpen
     {
-        if (!_suppressRawJsonFilterRefresh)
+        get => RawJsonInspector.IsOpen;
+        private set
         {
-            RefreshRawJsonFilter();
+            if (!value)
+            {
+                RawJsonInspector.Close();
+            }
         }
     }
-
-    partial void OnRawJsonCategoryFilterChanged(string value)
+    public string RawJsonModalTitle => RawJsonInspector.Title;
+    public string RawJsonModalSummary => RawJsonInspector.Summary;
+    public string RawJsonSearchText
     {
-        if (!_suppressRawJsonFilterRefresh)
-        {
-            RefreshRawJsonFilter();
-        }
+        get => RawJsonInspector.SearchText;
+        set => RawJsonInspector.SearchText = value;
     }
-
-    partial void OnSelectedRawJsonEntryChanged(RawJsonEntry? oldValue, RawJsonEntry? newValue)
+    public string RawJsonCategoryFilter
     {
-        if (oldValue is not null)
-        {
-            oldValue.IsSelected = false;
-        }
-
-        if (newValue is not null)
-        {
-            newValue.IsSelected = true;
-        }
-
-        ShowFullRawJson = false;
-        UpdateSelectedRawJsonDisplay();
+        get => RawJsonInspector.CategoryFilter;
+        set => RawJsonInspector.CategoryFilter = value;
     }
-
-    partial void OnIsRawJsonPrettyChanged(bool value)
-    {
-        UpdateSelectedRawJsonDisplay();
-    }
+    public RawJsonEntry? SelectedRawJsonEntry => RawJsonInspector.SelectedEntry;
+    public bool IsRawJsonPretty => RawJsonInspector.IsPretty;
+    public string SelectedRawJsonDisplayText => RawJsonInspector.SelectedDisplayText;
+    public bool IsSelectedRawJsonLoading => RawJsonInspector.IsSelectedLoading;
+    public bool IsSelectedRawJsonTruncated => RawJsonInspector.IsSelectedTruncated;
+    public bool ShowFullRawJson => RawJsonInspector.ShowFullPayload;
+    public string SelectedRawJsonTruncatedHint => RawJsonInspector.SelectedTruncatedHint;
+    public ObservableCollection<RawJsonEntry> FilteredRawJsonEntries => RawJsonInspector.FilteredEntries;
+    public bool HasSelectedRawJson => RawJsonInspector.HasSelectedEntry;
+    public string SelectedRawJsonCopyText => RawJsonInspector.SelectedCopyText;
+    public string RawJsonFormatToggleLabel => RawJsonInspector.FormatToggleLabel;
+    public bool IsRawJsonFilterAll => RawJsonInspector.IsFilterAll;
+    public bool IsRawJsonFilterAssistant => RawJsonInspector.IsFilterAssistant;
+    public bool IsRawJsonFilterResult => RawJsonInspector.IsFilterResult;
+    public bool IsRawJsonFilterSystem => RawJsonInspector.IsFilterSystem;
+    public bool IsRawJsonFilterUser => RawJsonInspector.IsFilterUser;
+    public bool IsRawJsonFilterControl => RawJsonInspector.IsFilterControl;
+    public IRelayCommand ToggleRawJsonFormatCommand => RawJsonInspector.ToggleFormatCommand;
+    public IRelayCommand<string> SetRawJsonCategoryFilterCommand => RawJsonInspector.SetCategoryFilterCommand;
+    public IRelayCommand ShowFullRawJsonPayloadCommand => RawJsonInspector.ShowFullCommand;
 
     [ObservableProperty]
     private bool _isSidebarOpen = true;
@@ -756,49 +747,43 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasShortcutsStatusMessage => !string.IsNullOrWhiteSpace(ShortcutsStatusMessage);
     public bool HasAnyCustomShortcuts => _config.Keybindings is { Count: > 0 };
 
-    [ObservableProperty]
-    private bool _isPermissionsModalOpen;
-
-    [ObservableProperty]
-    private string _permissionsModalTitle = "permissions";
-
-    [ObservableProperty]
-    private string _permissionsModalSummary = string.Empty;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPermScopeProjectLocal))]
-    [NotifyPropertyChangedFor(nameof(IsPermScopeProjectShared))]
-    [NotifyPropertyChangedFor(nameof(IsPermScopeGlobal))]
-    [NotifyPropertyChangedFor(nameof(PermissionsTargetFilePath))]
-    private PermissionScopeTarget _permissionsTargetScope = PermissionScopeTarget.ProjectLocal;
-
-    [ObservableProperty]
-    private string _permissionsCustomRuleText = string.Empty;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasPermissionsStatusMessage))]
-    private string _permissionsStatusMessage = string.Empty;
-
-    [ObservableProperty]
-    private bool _permissionsNeedsRestartHint;
-
-    private AgentViewModel? _permissionsModalAgent;
-
-    public ObservableCollection<PermissionConflictItem> PermissionConflicts { get; } = [];
-    public ObservableCollection<BlockedPermissionItemViewModel> DashboardBlockedPermissions { get; } = [];
-    public ObservableCollection<PermissionRuleEntry> ActivePermissionRules { get; } = [];
-    public bool HasPermissionsStatusMessage => !string.IsNullOrWhiteSpace(PermissionsStatusMessage);
-    public bool IsPermScopeProjectLocal => PermissionsTargetScope == PermissionScopeTarget.ProjectLocal;
-    public bool IsPermScopeProjectShared => PermissionsTargetScope == PermissionScopeTarget.ProjectShared;
-    public bool IsPermScopeGlobal => PermissionsTargetScope == PermissionScopeTarget.Global;
-    public bool HasPermissionConflicts => PermissionConflicts.Count > 0;
-    public bool HasDashboardBlockedPermissions => DashboardBlockedPermissions.Count > 0;
-    public bool HasActivePermissionRules => ActivePermissionRules.Count > 0;
-    public bool CanUseProjectPermissionScope => !string.IsNullOrWhiteSpace((_permissionsModalAgent ?? SelectedAgent)?.WorkingDirectory);
-    public string PermissionsTargetFilePath => ClaudePermissionsService.GetSettingsFilePath(
-        PermissionsTargetScope,
-        (_permissionsModalAgent ?? SelectedAgent)?.WorkingDirectory,
-        _userProfileOverride);
+    public bool IsPermissionsModalOpen
+    {
+        get => PermissionsDashboard.IsOpen;
+        private set
+        {
+            if (!value)
+            {
+                PermissionsDashboard.Close();
+            }
+        }
+    }
+    public string PermissionsModalTitle => PermissionsDashboard.Title;
+    public string PermissionsModalSummary => PermissionsDashboard.Summary;
+    public PermissionScopeTarget PermissionsTargetScope
+    {
+        get => PermissionsDashboard.TargetScope;
+        set => PermissionsDashboard.TargetScope = value;
+    }
+    public string PermissionsCustomRuleText
+    {
+        get => PermissionsDashboard.CustomRuleText;
+        set => PermissionsDashboard.CustomRuleText = value;
+    }
+    public string PermissionsStatusMessage => PermissionsDashboard.StatusMessage;
+    public bool PermissionsNeedsRestartHint => PermissionsDashboard.NeedsRestartHint;
+    public ObservableCollection<PermissionConflictItem> PermissionConflicts => PermissionsDashboard.Conflicts;
+    public ObservableCollection<BlockedPermissionItemViewModel> DashboardBlockedPermissions => PermissionsDashboard.BlockedItems;
+    public ObservableCollection<PermissionRuleEntry> ActivePermissionRules => PermissionsDashboard.ActiveRules;
+    public bool HasPermissionsStatusMessage => PermissionsDashboard.HasStatusMessage;
+    public bool IsPermScopeProjectLocal => PermissionsDashboard.IsScopeProjectLocal;
+    public bool IsPermScopeProjectShared => PermissionsDashboard.IsScopeProjectShared;
+    public bool IsPermScopeGlobal => PermissionsDashboard.IsScopeGlobal;
+    public bool HasPermissionConflicts => PermissionsDashboard.HasConflicts;
+    public bool HasDashboardBlockedPermissions => PermissionsDashboard.HasBlockedItems;
+    public bool HasActivePermissionRules => PermissionsDashboard.HasActiveRules;
+    public bool CanUseProjectPermissionScope => PermissionsDashboard.CanUseProjectScope;
+    public string PermissionsTargetFilePath => PermissionsDashboard.TargetFilePath;
 
     partial void OnShortcutsSearchTextChanged(string value)
     {
@@ -827,47 +812,31 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(DeleteGroupAllChatsLabel))]
     private int _pendingDeleteGroupChatCount;
 
-    [ObservableProperty]
-    private bool _isSearchModalOpen;
-
-    [ObservableProperty]
-    private string _searchQuery = string.Empty;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSearchScopeOpen))]
-    [NotifyPropertyChangedFor(nameof(IsSearchScopeCurrent))]
-    [NotifyPropertyChangedFor(nameof(IsSearchScopeHistory))]
-    private string _searchScope = "open";
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SearchEmptyStateText))]
-    private bool _isSearchingHistory;
-
-    [ObservableProperty]
-    private string _searchStatusSummary = "Type to search across chats";
-
-    [ObservableProperty]
-    private ChatSearchResultItem? _selectedSearchResult;
-
-    public ObservableCollection<ChatSearchResultItem> SearchResults { get; } = [];
-    private CancellationTokenSource? _searchCts;
-
-    partial void OnSearchQueryChanged(string value)
+    public bool IsSearchModalOpen
     {
-        OnPropertyChanged(nameof(SearchEmptyStateText));
-        if (IsSearchModalOpen)
+        get => ChatSearch.IsOpen;
+        private set
         {
-            _ = ExecuteSearchAsync();
+            if (!value)
+            {
+                ChatSearch.Close();
+            }
         }
     }
-
-    partial void OnSearchScopeChanged(string value)
+    public string SearchQuery
     {
-        if (IsSearchModalOpen)
-        {
-            _ = ExecuteSearchAsync();
-        }
+        get => ChatSearch.Query;
+        set => ChatSearch.Query = value;
     }
+    public string SearchScope
+    {
+        get => ChatSearch.Scope;
+        set => ChatSearch.Scope = value;
+    }
+    public bool IsSearchingHistory => ChatSearch.IsSearchingHistory;
+    public string SearchStatusSummary => ChatSearch.StatusSummary;
+    public ChatSearchResultItem? SelectedSearchResult => ChatSearch.SelectedResult;
+    public ObservableCollection<ChatSearchResultItem> SearchResults => ChatSearch.Results;
 
     [ObservableProperty]
     private bool _isPaletteOpen;

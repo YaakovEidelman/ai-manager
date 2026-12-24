@@ -13,7 +13,7 @@ public partial class PermissionsModalView : UserControl
         InitializeComponent();
     }
 
-    private MainViewModel? ViewModel => DataContext as MainViewModel;
+    private PermissionsDashboardViewModel? ViewModel => DataContext as PermissionsDashboardViewModel;
 
     public bool IsRuleInputFocused => PermissionRuleInput.IsFocused;
 
@@ -21,7 +21,7 @@ public partial class PermissionsModalView : UserControl
     {
         if (ReferenceEquals(e.Source, sender))
         {
-            ViewModel?.ClosePermissionsModal();
+            ViewModel?.Close();
         }
     }
 
@@ -42,7 +42,7 @@ public partial class PermissionsModalView : UserControl
     {
         if (sender is Button { DataContext: PermissionConflictItem conflict } && ViewModel is not null)
         {
-            ViewModel.RemovePermissionRule(conflict.DenyRule);
+            ViewModel.RemoveRule(conflict.DenyRule);
         }
     }
 
@@ -50,7 +50,7 @@ public partial class PermissionsModalView : UserControl
     {
         if (sender is Button { DataContext: PermissionConflictItem conflict } && ViewModel is not null)
         {
-            ViewModel.RemovePermissionRule(conflict.AllowRule);
+            ViewModel.RemoveRule(conflict.AllowRule);
         }
     }
 
@@ -58,7 +58,7 @@ public partial class PermissionsModalView : UserControl
     {
         if (sender is Button { DataContext: BlockedPermissionItemViewModel item } && ViewModel is not null)
         {
-            ViewModel.AddPermissionRuleToSelectedScope(item.ExactRule, PermissionRuleKind.Allow);
+            ViewModel.AddRuleToSelectedScope(item.ExactRule, PermissionRuleKind.Allow);
         }
     }
 
@@ -68,7 +68,7 @@ public partial class PermissionsModalView : UserControl
             item.HasBroadRule &&
             ViewModel is not null)
         {
-            ViewModel.AddPermissionRuleToSelectedScope(item.BroadRule!, PermissionRuleKind.Allow);
+            ViewModel.AddRuleToSelectedScope(item.BroadRule!, PermissionRuleKind.Allow);
         }
     }
 
@@ -84,7 +84,7 @@ public partial class PermissionsModalView : UserControl
     {
         if (sender is Button { DataContext: PermissionRuleEntry rule } && ViewModel is not null)
         {
-            ViewModel.RemovePermissionRule(rule);
+            ViewModel.RemoveRule(rule);
         }
     }
 }
