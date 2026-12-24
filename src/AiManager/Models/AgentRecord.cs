@@ -26,4 +26,5 @@ public sealed class AgentRecord
     public List<string>? DismissedSubagentIds { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? LastViewedAtUtc { get; set; }
 }

@@ -109,6 +109,9 @@ public sealed partial class AgentViewModel : ObservableObject
             if (e.PropertyName == nameof(BuiltInTerminalViewModel.IsRunning))
             {
                 OnPropertyChanged(nameof(TerminalButtonLabel));
+                OnPropertyChanged(nameof(IsTerminalActive));
+                OnPropertyChanged(nameof(TerminalStatusBadge));
+                OnPropertyChanged(nameof(HasTerminalStatusBadge));
             }
         };
         Items.CollectionChanged += OnItemsCollectionChanged;
@@ -140,6 +143,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public string RawJsonCountText => RawJsonEntries.Count.ToString();
     public string RawJsonButtonLabel => HasRawJsonEntries ? $"raw json ({RawJsonEntries.Count})" : "raw json";
     public bool HasBlockedPermissions => BlockedPermissions.Count > 0;
+    public string BlockedPermissionsCountText => BlockedPermissions.Count.ToString();
     public string PermissionsButtonLabel => BlockedPermissions.Count > 0 ? $"permissions ({BlockedPermissions.Count})" : "permissions";
     public event Action<RawJsonEntry>? RawJsonEntryAdded;
     public event Action? BlockedPermissionsChanged;
@@ -317,6 +321,9 @@ public sealed partial class AgentViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TerminalButtonLabel))]
+    [NotifyPropertyChangedFor(nameof(IsTerminalActive))]
+    [NotifyPropertyChangedFor(nameof(TerminalStatusBadge))]
+    [NotifyPropertyChangedFor(nameof(HasTerminalStatusBadge))]
     private bool _isTerminalOpen;
 
     [ObservableProperty]
@@ -441,12 +448,16 @@ public sealed partial class AgentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(RemoteControlButtonLabel))]
     [NotifyPropertyChangedFor(nameof(RemoteControlTooltip))]
     [NotifyPropertyChangedFor(nameof(IsRemoteControlActive))]
+    [NotifyPropertyChangedFor(nameof(RemoteControlStatusBadge))]
+    [NotifyPropertyChangedFor(nameof(HasRemoteControlStatusBadge))]
     private bool _isRemoteControlConnected;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemoteControlButtonLabel))]
     [NotifyPropertyChangedFor(nameof(RemoteControlTooltip))]
     [NotifyPropertyChangedFor(nameof(IsRemoteControlActive))]
+    [NotifyPropertyChangedFor(nameof(RemoteControlStatusBadge))]
+    [NotifyPropertyChangedFor(nameof(HasRemoteControlStatusBadge))]
     private bool _isRemoteControlConnecting;
 
     [ObservableProperty]
@@ -458,6 +469,11 @@ public sealed partial class AgentViewModel : ObservableObject
     public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
     public string NotesButtonLabel => HasNotes ? "notes \u25cf" : "notes";
     public string TerminalButtonLabel => Terminal.IsRunning ? "terminal \u25cf" : "terminal";
+    public bool IsTerminalActive => Terminal.IsRunning || IsTerminalOpen;
+    public string TerminalStatusBadge => Terminal.IsRunning ? "running" : IsTerminalOpen ? "open" : string.Empty;
+    public bool HasTerminalStatusBadge => !string.IsNullOrEmpty(TerminalStatusBadge);
+    public string RemoteControlStatusBadge => IsRemoteControlConnected ? "live" : IsRemoteControlConnecting ? "connecting" : string.Empty;
+    public bool HasRemoteControlStatusBadge => !string.IsNullOrEmpty(RemoteControlStatusBadge);
     public string BedrockLabel => !string.IsNullOrWhiteSpace(BedrockRegion) ? $"bedrock \u00b7 {BedrockRegion}" : "bedrock";
     public bool HasRemoteControlUrl => !string.IsNullOrWhiteSpace(RemoteControlUrl);
     public bool IsRemoteControlActive => IsRemoteControlConnected || IsRemoteControlConnecting;
@@ -1038,6 +1054,7 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             IsViewed = true;
             Record.IsViewed = true;
+            Record.LastViewedAtUtc = DateTimeOffset.UtcNow;
             _onChanged(this);
         }
     }
@@ -2878,9 +2895,10 @@ public sealed partial class AgentViewModel : ObservableObject
         var wasViewed = IsViewed;
         var wasStatus = Status;
         var recordUpdatedAtUtc = Record.UpdatedAtUtc;
-        var itemCountBeforeReplay = Items.Count;
-        var lastItemBeforeReplay = Items.LastOrDefault();
-        var lastAssistantLengthBeforeReplay = (lastItemBeforeReplay as AssistantMessageItem)?.Markdown.Length ?? 0;
+        var baselineReadUtc = Record.LastViewedAtUtc is { } viewedUtc && viewedUtc > recordUpdatedAtUtc
+            ? viewedUtc
+            : recordUpdatedAtUtc;
+        var preReplaySnapshot = GetMeaningfulItemsSnapshot(Items);
         var lastLoadedTimestamp = Items.Count > 0 ? Items[^1].Timestamp : (DateTimeOffset?)null;
 
         _stoppingIntentional = false;
@@ -2913,7 +2931,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 continue;
             }
 
-            if (stdinEv.TimestampUtc > recordUpdatedAtUtc.AddSeconds(2))
+            if (stdinEv.TimestampUtc > baselineReadUtc.AddSeconds(2))
             {
                 hasNewUserStdinAfterRecord = true;
             }
@@ -2976,6 +2994,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 RecordRawJsonLine(line);
                 foreach (var ev in ClaudeProtocol.ParseStreamLine(line))
                 {
+                    if (ev is AssistantTextDeltaEvent)
+                    {
+                        continue;
+                    }
+
                     if (ev is PermissionControlRequestEvent permReqEv && resolvedIds.Contains(permReqEv.Prompt.RequestId))
                     {
                         continue;
@@ -3042,9 +3065,10 @@ public sealed partial class AgentViewModel : ObservableObject
             Status = AgentStatus.Done;
         }
 
-        var hasNewReplayItems = Items.Count != itemCountBeforeReplay ||
-                                !ReferenceEquals(Items.LastOrDefault(), lastItemBeforeReplay) ||
-                                ((Items.LastOrDefault() as AssistantMessageItem)?.Markdown.Length ?? 0) != lastAssistantLengthBeforeReplay;
+        var postReplaySnapshot = GetMeaningfulItemsSnapshot(Items);
+        var hasNewReplayItems = postReplaySnapshot.Count != preReplaySnapshot.Count ||
+                                !ReferenceEquals(postReplaySnapshot.LastItem, preReplaySnapshot.LastItem) ||
+                                postReplaySnapshot.LastAssistantLength != preReplaySnapshot.LastAssistantLength;
 
         if (Status != AgentStatus.Done)
         {
@@ -3795,10 +3819,17 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     ErrorMessage = null;
                     Status = AgentStatus.Done;
-                    IsViewed = IsSelected;
+                    if (!_isReplayingHostBuffer)
+                    {
+                        IsViewed = IsSelected;
+                    }
                 }
 
-                SyncRecord();
+                if (!_isReplayingHostBuffer)
+                {
+                    SyncRecord();
+                }
+
                 ConversationUpdated?.Invoke();
 
                 if (QueuedMessages.Count > 0)
@@ -3863,7 +3894,7 @@ public sealed partial class AgentViewModel : ObservableObject
             case ToolUseEvent toolEv:
                 _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
 
-                if (toolEv.Entry.ParentToolUseId is null && Status == AgentStatus.Done)
+                if (!_isReplayingHostBuffer && toolEv.Entry.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
                     Status = AgentStatus.Working;
                     IsViewed = false;
@@ -4033,7 +4064,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case AssistantTextDeltaEvent deltaEv:
-                if (deltaEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                if (!_isReplayingHostBuffer && deltaEv.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
                     Status = AgentStatus.Working;
                     IsViewed = false;
@@ -4068,7 +4099,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     break;
                 }
 
-                if (textEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                if (!_isReplayingHostBuffer && textEv.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
                     Status = AgentStatus.Working;
                     IsViewed = false;
@@ -4090,7 +4121,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case AssistantAttachmentEvent attEv:
-                if (attEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                if (!_isReplayingHostBuffer && attEv.ParentToolUseId is null && Status == AgentStatus.Done)
                 {
                     Status = AgentStatus.Working;
                     IsViewed = false;
@@ -5095,7 +5126,27 @@ public sealed partial class AgentViewModel : ObservableObject
         });
 
         OnPropertyChanged(nameof(HasBlockedPermissions));
+        OnPropertyChanged(nameof(BlockedPermissionsCountText));
         OnPropertyChanged(nameof(PermissionsButtonLabel));
         BlockedPermissionsChanged?.Invoke();
+    }
+
+    private static (int Count, ConversationItem? LastItem, int LastAssistantLength) GetMeaningfulItemsSnapshot(
+        ObservableCollection<ConversationItem> items)
+    {
+        var count = items.Count;
+        if (count > 0 && items[count - 1] is ResponseTimestampItem)
+        {
+            count--;
+        }
+
+        if (count == 0)
+        {
+            return (0, null, 0);
+        }
+
+        var last = items[count - 1];
+        var len = (last as AssistantMessageItem)?.Markdown.Length ?? 0;
+        return (count, last, len);
     }
 }

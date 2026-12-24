@@ -30,6 +30,13 @@ public sealed class App : Application
 
             desktop.ShutdownRequested += (_, _) => ShutdownSync();
             AppDomain.CurrentDomain.ProcessExit += (_, _) => ShutdownSync();
+            try
+            {
+                Console.CancelKeyPress += (_, _) => ShutdownSync();
+            }
+            catch
+            {
+            }
             _ = _mainViewModel.InitializeHostAsync();
             _ = _mainViewModel.RefreshAvailableModelsAsync();
         }

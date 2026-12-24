@@ -5405,6 +5405,17 @@ public sealed partial class MainViewModel : ObservableObject
                     existing.Record.IsFork = true;
                 }
 
+                if (!string.IsNullOrWhiteSpace(record.EffortLevel) && string.IsNullOrWhiteSpace(existing.EffortLevel))
+                {
+                    existing.EffortLevel = record.EffortLevel;
+                }
+
+                if (record.LastViewedAtUtc is { } diskViewedUtc &&
+                    (existing.Record.LastViewedAtUtc is null || diskViewedUtc > existing.Record.LastViewedAtUtc.Value))
+                {
+                    existing.Record.LastViewedAtUtc = diskViewedUtc;
+                }
+
                 existing.MergeDismissedSubagentIds(record.DismissedSubagentIds);
                 if (!string.IsNullOrWhiteSpace(record.SessionId) && string.IsNullOrWhiteSpace(existing.SessionId))
                 {
@@ -5576,6 +5587,7 @@ public sealed partial class MainViewModel : ObservableObject
                 WorktreePath = a.Record.WorktreePath,
                 PermissionMode = a.Record.PermissionMode,
                 Model = a.Record.Model,
+                EffortLevel = a.Record.EffortLevel,
                 GroupName = a.Record.GroupName,
                 Notes = a.Record.Notes,
                 DraftInput = a.Record.DraftInput,
@@ -5593,7 +5605,8 @@ public sealed partial class MainViewModel : ObservableObject
                     ? new List<string>(a.Record.DismissedSubagentIds)
                     : null,
                 CreatedAtUtc = a.Record.CreatedAtUtc,
-                UpdatedAtUtc = a.Record.UpdatedAtUtc
+                UpdatedAtUtc = a.Record.UpdatedAtUtc,
+                LastViewedAtUtc = a.Record.LastViewedAtUtc
             })
             .ToList();
     }

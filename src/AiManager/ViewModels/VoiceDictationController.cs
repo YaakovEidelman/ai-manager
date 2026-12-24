@@ -42,6 +42,8 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
     private string _lastEmittedTranscript = string.Empty;
     private Action<string>? _activeLiveCallback;
     private Action? _activeCancelledCallback;
+    private bool _isStarting;
+    private bool _stopRequestedWhileStarting;
     private bool _disposed;
 
     [ObservableProperty]
@@ -210,6 +212,13 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
 
         lock (_opLock)
         {
+            if (_isStarting)
+            {
+                return;
+            }
+
+            _isStarting = true;
+            _stopRequestedWhileStarting = false;
             _activeCts?.Dispose();
             _liveLoopCts?.Dispose();
             _activeCts = cts;
@@ -272,6 +281,29 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
             await _recorder.StartAsync(cts.Token).ConfigureAwait(false);
             _ = warmUpTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
+            bool abortedEarly;
+            lock (_opLock)
+            {
+                abortedEarly = _stopRequestedWhileStarting || cts.IsCancellationRequested;
+            }
+
+            if (abortedEarly)
+            {
+                try
+                {
+                    if (_recorder.IsRecording)
+                    {
+                        _ = await _recorder.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                }
+
+                ClearActiveState();
+                return;
+            }
+
             _recordingStartedUtc = DateTimeOffset.UtcNow;
             _dispatchToUi(() =>
             {
@@ -297,6 +329,14 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         {
             ShowError(ex.Message);
             ClearActiveState();
+        }
+        finally
+        {
+            lock (_opLock)
+            {
+                _isStarting = false;
+                _stopRequestedWhileStarting = false;
+            }
         }
     }
 
@@ -420,8 +460,34 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
 
     public async Task StopAndTranscribeAsync(Action<string> onFinalTranscript)
     {
-        if (_disposed || !IsRecording)
+        if (_disposed)
         {
+            return;
+        }
+
+        if (!IsRecording)
+        {
+            CancellationTokenSource? pendingStartCts = null;
+            lock (_opLock)
+            {
+                if (_isStarting)
+                {
+                    _stopRequestedWhileStarting = true;
+                    pendingStartCts = _activeCts;
+                }
+            }
+
+            if (pendingStartCts is not null)
+            {
+                try
+                {
+                    pendingStartCts.Cancel();
+                }
+                catch
+                {
+                }
+            }
+
             return;
         }
 
@@ -560,6 +626,7 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
             _liveLoopTask = null;
             _activeLiveCallback = null;
             _activeCancelledCallback = null;
+            _stopRequestedWhileStarting = true;
         }
 
         if (liveCts is not null)

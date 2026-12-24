@@ -2718,6 +2718,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenShellsModal_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         if (sender is Button { DataContext: AgentViewModel agent })
         {
             ViewModel?.OpenShellsModal(agent);
@@ -2768,6 +2769,7 @@ public sealed partial class MainWindow : Window
 
     private void ToggleNotes_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         if (ViewModel?.SelectedAgent is not { } agent)
         {
             return;
@@ -2782,6 +2784,7 @@ public sealed partial class MainWindow : Window
 
     private void ToggleTerminal_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         ViewModel?.ToggleSelectedTerminal();
     }
 
@@ -2804,18 +2807,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void CloseToolsFlyout()
+    {
+        ChatToolsButton.Flyout?.Hide();
+    }
+
     private void OpenPromptInspector_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         ViewModel?.OpenPromptInspector();
     }
 
     private void OpenArtifacts_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         ViewModel?.OpenArtifactsInBrowser();
     }
 
     private void OpenInExternalTerminal_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         if (ViewModel is not null)
         {
             _ = ViewModel.OpenInTerminalAsync();
@@ -3069,6 +3080,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenSearch_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         ViewModel?.OpenSearchModal();
     }
 
@@ -3099,6 +3111,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenRawJson_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         ViewModel?.OpenRawJsonInspector();
     }
 
@@ -3145,6 +3158,7 @@ public sealed partial class MainWindow : Window
 
     private void RemoteControlButton_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         var vm = ViewModel;
         var target = vm?.SelectedSubagent?.Parent ?? vm?.SelectedAgent;
         if (vm is null || target is null)
@@ -4578,7 +4592,7 @@ public sealed partial class MainWindow : Window
         var itemsControl = new ItemsControl
         {
             ItemsSource = itemsSource,
-            Margin = new Thickness(60, 22, 60, 22),
+            Margin = new Thickness(44, 22, 52, 22),
             MaxWidth = 820,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
@@ -5073,6 +5087,7 @@ public sealed partial class MainWindow : Window
 
     private void SidebarSessions_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         if (ViewModel is not null)
         {
             _ = ViewModel.OpenSessionsManagerAsync();
@@ -5107,6 +5122,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenPermissions_Click(object? sender, RoutedEventArgs e)
     {
+        CloseToolsFlyout();
         ViewModel?.OpenPermissionsDashboard();
     }
 

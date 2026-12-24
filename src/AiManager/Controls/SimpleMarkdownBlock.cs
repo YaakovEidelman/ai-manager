@@ -103,6 +103,10 @@ public sealed class SimpleMarkdownBlock : StackPanel
         _isAttachedToVisualTree = false;
         StopRevealAnimation();
         ClearRevealVisuals();
+        _initializedRevealForItem = false;
+        _isRevealingHeight = false;
+        _revealedHeight = 0;
+        _targetRevealHeight = 0;
         _lastRenderedMarkdown = null;
         _lastRenderedBlocks = null;
         ClearBitmaps();
@@ -164,6 +168,19 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
         if (!_isRevealingHeight || !SmoothReveal)
         {
+            return natural;
+        }
+
+        if (DataContext is AssistantMessageItem { IsStreaming: false } finishedItem &&
+            (DateTimeOffset.UtcNow - finishedItem.LastUpdatedUtc > LiveRevealStaleThreshold ||
+             (_initializedRevealForItem && _revealedHeight >= _targetRevealHeight - 0.5 && _targetRevealHeight > 0.5)))
+        {
+            finishedItem.RevealedLength = (Markdown ?? string.Empty).Length;
+            finishedItem.RevealedHeight = natural.Height;
+            finishedItem.IsLiveReveal = false;
+            _isRevealingHeight = false;
+            StopRevealAnimation();
+            ClearRevealVisuals();
             return natural;
         }
 
@@ -293,6 +310,16 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
         _revealedHeight = SmoothStreamRevealHelper.ComputeNextRevealHeight(_revealedHeight, _targetRevealHeight, dt);
         var item = DataContext as AssistantMessageItem;
+        if (item is { IsStreaming: false } &&
+            DateTimeOffset.UtcNow - item.LastUpdatedUtc > LiveRevealStaleThreshold)
+        {
+            _revealedHeight = _targetRevealHeight;
+            item.RevealedHeight = _targetRevealHeight;
+            item.RevealedLength = (Markdown ?? string.Empty).Length;
+            item.IsLiveReveal = false;
+            FinishRevealImmediately();
+            return;
+        }
         if (item is not null)
         {
             item.RevealedHeight = _revealedHeight;
@@ -837,7 +864,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
         {
             FontSize = 12.5,
             Foreground = palette.Dim,
-            TextWrapping = TextWrapping.Wrap
+            TextWrapping = TextWrapping.WrapWithOverflow
         };
         linkText.SetInlineRuns(
             [new InlineSegment(InlineSegmentKind.Link, label, image.Source)],
@@ -863,7 +890,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
             FontSize = fontSize,
             FontWeight = defaultWeight,
             Foreground = defaultBrush,
-            TextWrapping = TextWrapping.Wrap,
+            TextWrapping = TextWrapping.WrapWithOverflow,
             LineHeight = fontSize * 1.55
         };
 
