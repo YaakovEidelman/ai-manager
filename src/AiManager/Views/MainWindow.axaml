@@ -1169,6 +1169,7 @@
                            Foreground="{StaticResource TextDim}"
                            VerticalAlignment="Center"
                            MaxWidth="220"
+                           MaxLines="1"
                            TextTrimming="CharacterEllipsis" />
                 <Border Classes="tag-pill"
                         IsVisible="{Binding HasGitBranch}"
@@ -1189,37 +1190,47 @@
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource TextMuted}"
                            VerticalAlignment="Center"
+                           MaxLines="1"
                            TextTrimming="CharacterEllipsis" />
               </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <TextBlock Text="{Binding ErrorMessage}"
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock Text="{Binding ErrorMessageSingleLine}"
+                           ToolTip.Tip="{Binding ErrorMessage}"
                            IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
                            FontSize="{StaticResource FontSizeSm}"
                            Foreground="{StaticResource AccentNeedsYou}"
                            VerticalAlignment="Center"
                            MaxWidth="300"
+                           MaxLines="1"
                            TextTrimming="CharacterEllipsis" />
                 <Button x:Name="ChatToolsButton"
                         Classes="header-tools-btn"
                         Classes.has-alert="{Binding HasBlockedPermissions}"
                         ToolTip.Tip="search, sessions, terminal, notes, prompt, artifacts, raw json, permissions, remote control">
                   <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock Text="&#9679;"
-                               FontSize="7.5"
-                               Foreground="{StaticResource RemoteOnText}"
-                               IsVisible="{Binding IsRemoteControlConnected}"
+                    <Border Width="6"
+                            Height="6"
+                            CornerRadius="999"
+                            Background="{StaticResource RemoteOnText}"
+                            IsVisible="{Binding IsRemoteControlConnected}"
+                            VerticalAlignment="Center" />
+                    <Border Width="6"
+                            Height="6"
+                            CornerRadius="999"
+                            Background="{StaticResource AccentNeedsYou}"
+                            IsVisible="{Binding HasBlockedPermissions}"
+                            VerticalAlignment="Center" />
+                    <PathIcon Width="13"
+                              Height="13"
+                              Data="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"
+                              VerticalAlignment="Center" />
+                    <TextBlock Text="Tools"
                                VerticalAlignment="Center" />
-                    <TextBlock Text="&#9679;"
-                               FontSize="7.5"
-                               Foreground="{StaticResource AccentNeedsYou}"
-                               IsVisible="{Binding HasBlockedPermissions}"
-                               VerticalAlignment="Center" />
-                    <TextBlock Text="tools"
-                               VerticalAlignment="Center" />
-                    <TextBlock Text="&#9662;"
-                               FontSize="10"
-                               Foreground="{StaticResource TextMuted}"
-                               VerticalAlignment="Center" />
+                    <PathIcon Width="9"
+                              Height="9"
+                              Opacity="0.7"
+                              Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"
+                              VerticalAlignment="Center" />
                   </StackPanel>
                   <Button.Flyout>
                     <MenuFlyout Placement="BottomEdgeAlignedRight">
@@ -1247,28 +1258,41 @@
                       Classes.has-alert="{Binding SelectedAgent.HasNeedsYouSubagent, FallbackValue=False}"
                       IsVisible="{Binding IsThreadRibbonVisible}"
                       Click="ToggleThreadDeck_Click"
-                      Margin="8,0,0,0"
+                      Margin="6,0,0,0"
                       VerticalAlignment="Center"
                       ToolTip.Tip="show or hide subagents panel">
-                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                  <TextBlock Text="&#9679;"
-                             FontSize="7.5"
-                             Foreground="{StaticResource AccentNeedsYou}"
-                             IsVisible="{Binding SelectedAgent.HasNeedsYouSubagent, FallbackValue=False}"
-                             VerticalAlignment="Center" />
-                  <TextBlock Text="&#9680;"
-                             FontSize="9.5"
-                             Foreground="{StaticResource TextDim}"
-                             VerticalAlignment="Center">
-                    <TextBlock.IsVisible>
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Border Width="6"
+                          Height="6"
+                          CornerRadius="999"
+                          Background="{StaticResource AccentNeedsYou}"
+                          IsVisible="{Binding SelectedAgent.HasNeedsYouSubagent, FallbackValue=False}"
+                          VerticalAlignment="Center" />
+                  <Border Width="6"
+                          Height="6"
+                          CornerRadius="999"
+                          Background="{StaticResource AccentPrimary}"
+                          VerticalAlignment="Center">
+                    <Border.IsVisible>
                       <MultiBinding Converter="{x:Static BoolConverters.And}">
                         <Binding Path="SelectedAgent.HasWorkingSubagent" FallbackValue="False" />
                         <Binding Path="!SelectedAgent.HasNeedsYouSubagent" FallbackValue="True" />
                       </MultiBinding>
-                    </TextBlock.IsVisible>
-                  </TextBlock>
-                  <TextBlock Text="{Binding SubagentsPanelButtonText}"
+                    </Border.IsVisible>
+                  </Border>
+                  <PathIcon Width="13"
+                            Height="13"
+                            Data="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"
+                            VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding SubagentsPanelButtonLabel}"
                              VerticalAlignment="Center" />
+                  <Border Classes="header-count-pill"
+                          IsVisible="{Binding HasSubagentsPanelCountBadge}">
+                    <TextBlock Text="{Binding SubagentsPanelCountBadge}"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                  </Border>
                 </StackPanel>
               </Button>
             </Grid>
@@ -1334,11 +1358,18 @@
                        Foreground="{StaticResource TextDim}"
                        VerticalAlignment="Center"
                        MaxWidth="240"
+                       MaxLines="1"
                        TextTrimming="CharacterEllipsis" />
             <Button Classes="header-tools-btn"
                     Click="OpenRawJson_Click"
                     ToolTip.Tip="inspect raw JSON responses">
-              <TextBlock Text="{Binding RawJsonButtonLabel}" />
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <PathIcon Width="13"
+                          Height="13"
+                          Data="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"
+                          VerticalAlignment="Center" />
+                <TextBlock Text="{Binding RawJsonButtonLabel}" VerticalAlignment="Center" />
+              </StackPanel>
             </Button>
             <Button Classes="danger-action"
                     IsVisible="{Binding IsWorking}"
@@ -1353,28 +1384,41 @@
                       Classes.has-alert="{Binding SelectedAgent.HasNeedsYouSubagent, FallbackValue=False}"
                       IsVisible="{Binding IsThreadRibbonVisible}"
                       Click="ToggleThreadDeck_Click"
-                      Margin="8,0,0,0"
+                      Margin="6,0,0,0"
                       VerticalAlignment="Center"
                       ToolTip.Tip="show or hide subagents panel">
-                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                  <TextBlock Text="&#9679;"
-                             FontSize="7.5"
-                             Foreground="{StaticResource AccentNeedsYou}"
-                             IsVisible="{Binding SelectedAgent.HasNeedsYouSubagent, FallbackValue=False}"
-                             VerticalAlignment="Center" />
-                  <TextBlock Text="&#9680;"
-                             FontSize="9.5"
-                             Foreground="{StaticResource TextDim}"
-                             VerticalAlignment="Center">
-                    <TextBlock.IsVisible>
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Border Width="6"
+                          Height="6"
+                          CornerRadius="999"
+                          Background="{StaticResource AccentNeedsYou}"
+                          IsVisible="{Binding SelectedAgent.HasNeedsYouSubagent, FallbackValue=False}"
+                          VerticalAlignment="Center" />
+                  <Border Width="6"
+                          Height="6"
+                          CornerRadius="999"
+                          Background="{StaticResource AccentPrimary}"
+                          VerticalAlignment="Center">
+                    <Border.IsVisible>
                       <MultiBinding Converter="{x:Static BoolConverters.And}">
                         <Binding Path="SelectedAgent.HasWorkingSubagent" FallbackValue="False" />
                         <Binding Path="!SelectedAgent.HasNeedsYouSubagent" FallbackValue="True" />
                       </MultiBinding>
-                    </TextBlock.IsVisible>
-                  </TextBlock>
-                  <TextBlock Text="{Binding SubagentsPanelButtonText}"
+                    </Border.IsVisible>
+                  </Border>
+                  <PathIcon Width="13"
+                            Height="13"
+                            Data="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"
+                            VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding SubagentsPanelButtonLabel}"
                              VerticalAlignment="Center" />
+                  <Border Classes="header-count-pill"
+                          IsVisible="{Binding HasSubagentsPanelCountBadge}">
+                    <TextBlock Text="{Binding SubagentsPanelCountBadge}"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                  </Border>
                 </StackPanel>
               </Button>
         </Grid>
@@ -1647,6 +1691,116 @@
 
               <StackPanel IsVisible="{Binding IsViewingParentAgent}" Spacing="8">
                 <Border DataContext="{Binding SelectedAgent}"
+                        IsVisible="{Binding IsTodoPanelVisible, FallbackValue=False, TargetNullValue=False}"
+                        Classes="todo-panel">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <Button Grid.Column="0"
+                              Classes="todo-header-btn"
+                              Command="{Binding ToggleTodoPanelCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding TodoExpandChevron}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource TextMuted}"
+                                     VerticalAlignment="Center" />
+                          <PathIcon Width="12"
+                                    Height="12"
+                                    Foreground="{StaticResource TextDim}"
+                                    Data="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"
+                                    VerticalAlignment="Center" />
+                          <TextBlock Text="tasks"
+                                     FontSize="11.5"
+                                     FontWeight="SemiBold"
+                                     Foreground="{StaticResource TextPrimary}"
+                                     VerticalAlignment="Center" />
+                          <Border Classes="todo-count-pill">
+                            <TextBlock Text="{Binding TodoProgressText}"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextDim}" />
+                          </Border>
+                          <TextBlock Text="{Binding TodoActiveSummary}"
+                                     IsVisible="{Binding !IsTodoPanelExpanded}"
+                                     FontSize="11.5"
+                                     Foreground="{StaticResource TextMuted}"
+                                     TextTrimming="CharacterEllipsis"
+                                     MaxLines="1"
+                                     VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Grid.Column="1"
+                              Classes="todo-dismiss-btn"
+                              Content="&#215;"
+                              FontSize="12"
+                              Command="{Binding DismissTodoPanelCommand}"
+                              ToolTip.Tip="hide task list" />
+                    </Grid>
+                    <ScrollViewer IsVisible="{Binding IsTodoPanelExpanded}"
+                                  MaxHeight="170"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                      <ItemsControl ItemsSource="{Binding TodoItems}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <StackPanel Spacing="3" />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="m:TodoListItem">
+                            <Grid ColumnDefinitions="16,*" ColumnSpacing="5">
+                              <TextBlock Grid.Column="0"
+                                         Text="&#10003;"
+                                         IsVisible="{Binding IsCompleted}"
+                                         FontSize="11"
+                                         FontWeight="Bold"
+                                         Foreground="{StaticResource RemoteOnText}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Top"
+                                         Margin="0,1,0,0" />
+                              <TextBlock Grid.Column="0"
+                                         Text="&#9679;"
+                                         IsVisible="{Binding IsInProgress}"
+                                         FontSize="8.5"
+                                         Foreground="{StaticResource AccentPrimary}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Top"
+                                         Margin="0,3,0,0" />
+                              <TextBlock Grid.Column="0"
+                                         Text="&#9675;"
+                                         IsVisible="{Binding IsPending}"
+                                         FontSize="10"
+                                         Foreground="{StaticResource TextMuted}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Top"
+                                         Margin="0,1,0,0" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding DisplayText}"
+                                         IsVisible="{Binding IsCompleted}"
+                                         FontSize="12"
+                                         Foreground="{StaticResource TextMuted}"
+                                         TextDecorations="Strikethrough"
+                                         TextWrapping="Wrap" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding DisplayText}"
+                                         IsVisible="{Binding IsInProgress}"
+                                         FontSize="12"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextWrapping="Wrap" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding DisplayText}"
+                                         IsVisible="{Binding IsPending}"
+                                         FontSize="12"
+                                         Foreground="{StaticResource TextDim}"
+                                         TextWrapping="Wrap" />
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </StackPanel>
+                </Border>
+                <Border DataContext="{Binding SelectedAgent}"
                         IsVisible="{Binding HasQueuedMessages, FallbackValue=False, TargetNullValue=False}"
                         Classes="queued-panel">
                   <StackPanel Spacing="6">
@@ -1736,11 +1890,122 @@
                 </Border>
               </StackPanel>
 
-              <TextBlock IsVisible="{Binding IsViewingSubagent}"
-                         Text="{Binding SelectedSubagent.RoutingHint, FallbackValue=''}"
-                         FontSize="11"
-                         Foreground="{StaticResource AccentNeedsYou}"
-                         Margin="4,0,0,0" />
+              <StackPanel IsVisible="{Binding IsViewingSubagent}" Spacing="6">
+                <Border DataContext="{Binding SelectedSubagent}"
+                        IsVisible="{Binding IsTodoPanelVisible, FallbackValue=False, TargetNullValue=False}"
+                        Classes="todo-panel">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <Button Grid.Column="0"
+                              Classes="todo-header-btn"
+                              Command="{Binding ToggleTodoPanelCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding TodoExpandChevron}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource TextMuted}"
+                                     VerticalAlignment="Center" />
+                          <PathIcon Width="12"
+                                    Height="12"
+                                    Foreground="{StaticResource TextDim}"
+                                    Data="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"
+                                    VerticalAlignment="Center" />
+                          <TextBlock Text="tasks"
+                                     FontSize="11.5"
+                                     FontWeight="SemiBold"
+                                     Foreground="{StaticResource TextPrimary}"
+                                     VerticalAlignment="Center" />
+                          <Border Classes="todo-count-pill">
+                            <TextBlock Text="{Binding TodoProgressText}"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextDim}" />
+                          </Border>
+                          <TextBlock Text="{Binding TodoActiveSummary}"
+                                     IsVisible="{Binding !IsTodoPanelExpanded}"
+                                     FontSize="11.5"
+                                     Foreground="{StaticResource TextMuted}"
+                                     TextTrimming="CharacterEllipsis"
+                                     MaxLines="1"
+                                     VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Grid.Column="1"
+                              Classes="todo-dismiss-btn"
+                              Content="&#215;"
+                              FontSize="12"
+                              Command="{Binding DismissTodoPanelCommand}"
+                              ToolTip.Tip="hide task list" />
+                    </Grid>
+                    <ScrollViewer IsVisible="{Binding IsTodoPanelExpanded}"
+                                  MaxHeight="170"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                      <ItemsControl ItemsSource="{Binding TodoItems}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <StackPanel Spacing="3" />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="m:TodoListItem">
+                            <Grid ColumnDefinitions="16,*" ColumnSpacing="5">
+                              <TextBlock Grid.Column="0"
+                                         Text="&#10003;"
+                                         IsVisible="{Binding IsCompleted}"
+                                         FontSize="11"
+                                         FontWeight="Bold"
+                                         Foreground="{StaticResource RemoteOnText}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Top"
+                                         Margin="0,1,0,0" />
+                              <TextBlock Grid.Column="0"
+                                         Text="&#9679;"
+                                         IsVisible="{Binding IsInProgress}"
+                                         FontSize="8.5"
+                                         Foreground="{StaticResource AccentPrimary}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Top"
+                                         Margin="0,3,0,0" />
+                              <TextBlock Grid.Column="0"
+                                         Text="&#9675;"
+                                         IsVisible="{Binding IsPending}"
+                                         FontSize="10"
+                                         Foreground="{StaticResource TextMuted}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Top"
+                                         Margin="0,1,0,0" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding DisplayText}"
+                                         IsVisible="{Binding IsCompleted}"
+                                         FontSize="12"
+                                         Foreground="{StaticResource TextMuted}"
+                                         TextDecorations="Strikethrough"
+                                         TextWrapping="Wrap" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding DisplayText}"
+                                         IsVisible="{Binding IsInProgress}"
+                                         FontSize="12"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextWrapping="Wrap" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding DisplayText}"
+                                         IsVisible="{Binding IsPending}"
+                                         FontSize="12"
+                                         Foreground="{StaticResource TextDim}"
+                                         TextWrapping="Wrap" />
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </StackPanel>
+                </Border>
+                <TextBlock Text="{Binding SelectedSubagent.RoutingHint, FallbackValue=''}"
+                           FontSize="11"
+                           Foreground="{StaticResource AccentNeedsYou}"
+                           Margin="4,0,0,0" />
+              </StackPanel>
 
               <Border HorizontalAlignment="Center"
                       Classes="message-nav-pill"

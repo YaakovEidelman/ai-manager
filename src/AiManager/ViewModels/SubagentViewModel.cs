@@ -12,6 +12,7 @@ public sealed partial class SubagentViewModel : ObservableObject
 {
     private const int MaxRawJsonEntries = 500;
     private readonly ConversationBuilder _builder = new(acceptSubagentEvents: true);
+    private readonly TodoListTracker _todoTracker = new();
     private bool _transcriptLoaded;
     private bool _hasExactContextWindow;
     private int _rawJsonSequence;
@@ -60,6 +61,70 @@ public sealed partial class SubagentViewModel : ObservableObject
     public ObservableCollection<SubagentViewModel> VisibleChildSubagents { get; } = [];
     public ObservableCollection<RawJsonEntry> RawJsonEntries { get; } = [];
     public ObservableCollection<RawJsonRailItem> RawJsonRailItems { get; } = [];
+    public ObservableCollection<TodoListItem> TodoItems => _todoTracker.Items;
+    public bool HasTodoItems => _todoTracker.HasItems;
+    public bool IsTodoPanelVisible => HasTodoItems && !IsTodoPanelDismissed;
+    public string TodoProgressText => _todoTracker.GetProgressText();
+    public string TodoActiveSummary => _todoTracker.GetActiveSummary();
+    public string TodoExpandChevron => IsTodoPanelExpanded ? "\u25be" : "\u25b8";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TodoExpandChevron))]
+    private bool _isTodoPanelExpanded = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTodoPanelVisible))]
+    private bool _isTodoPanelDismissed;
+
+    [RelayCommand]
+    private void ToggleTodoPanel() => IsTodoPanelExpanded = !IsTodoPanelExpanded;
+
+    [RelayCommand]
+    private void DismissTodoPanel() => IsTodoPanelDismissed = true;
+
+    private void NotifyTodoStateChanged()
+    {
+        OnPropertyChanged(nameof(HasTodoItems));
+        OnPropertyChanged(nameof(IsTodoPanelVisible));
+        OnPropertyChanged(nameof(TodoProgressText));
+        OnPropertyChanged(nameof(TodoActiveSummary));
+    }
+
+    public bool ApplyTodoEvent(ClaudeEvent ev)
+    {
+        switch (ev)
+        {
+            case TodoListReplacedEvent todoEv:
+                _todoTracker.ApplyReplaced(todoEv.Todos);
+                IsTodoPanelDismissed = false;
+                NotifyTodoStateChanged();
+                return true;
+
+            case TaskItemCreatedEvent createEv:
+                _todoTracker.ApplyTaskCreated(createEv.ToolUseId, createEv.Subject, createEv.ActiveForm);
+                IsTodoPanelDismissed = false;
+                NotifyTodoStateChanged();
+                return true;
+
+            case TaskItemUpdatedEvent updateEv:
+                if (_todoTracker.ApplyTaskUpdated(updateEv.TaskId, updateEv.Status, updateEv.Subject, updateEv.ActiveForm))
+                {
+                    NotifyTodoStateChanged();
+                }
+                return true;
+
+            case ToolResultEvent resEv:
+                if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.Preview))
+                {
+                    NotifyTodoStateChanged();
+                    return true;
+                }
+                return false;
+
+            default:
+                return false;
+        }
+    }
     public bool HasRawJsonEntries => RawJsonEntries.Count > 0;
     public string RawJsonCountText => RawJsonEntries.Count.ToString();
     public string RawJsonButtonLabel => HasRawJsonEntries ? $"raw json ({RawJsonEntries.Count})" : "raw json";
@@ -368,6 +433,7 @@ public sealed partial class SubagentViewModel : ObservableObject
 
         _builder.EnableLiveReveal = enableLiveReveal;
         _builder.Apply(Items, ev);
+        ApplyTodoEvent(ev);
         if (ev is CompactBoundaryEvent compactEv)
         {
             ApplyCompactBoundary(compactEv);
@@ -459,6 +525,9 @@ public sealed partial class SubagentViewModel : ObservableObject
             : ClaudeProtocol.InferContextWindowFromModel(ModelName ?? Parent.ModelName);
         RawJsonEntries.Clear();
         RawJsonRailItems.Clear();
+        _todoTracker.Clear();
+        IsTodoPanelDismissed = false;
+        NotifyTodoStateChanged();
         Interlocked.Exchange(ref _rawJsonSequence, 0);
         var pendingLines = new Queue<string>(MaxRawJsonEntries + 1);
         var totalLines = 0;
@@ -471,6 +540,10 @@ public sealed partial class SubagentViewModel : ObservableObject
             else if (ev is CompactBoundaryEvent compactEv)
             {
                 ApplyCompactBoundary(compactEv);
+            }
+            else
+            {
+                ApplyTodoEvent(ev);
             }
         }, line =>
         {

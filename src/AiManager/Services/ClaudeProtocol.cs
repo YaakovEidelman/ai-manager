@@ -33,6 +33,9 @@ public sealed record AssistantAttachmentEvent(
     DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null) : ClaudeEvent;
+public sealed record TodoListReplacedEvent(List<TodoItemSnapshot> Todos, string? ParentToolUseId) : ClaudeEvent;
+public sealed record TaskItemCreatedEvent(string ToolUseId, string Subject, string? ActiveForm, string? ParentToolUseId) : ClaudeEvent;
+public sealed record TaskItemUpdatedEvent(string TaskId, string? Status, string? Subject, string? ActiveForm, string? ParentToolUseId) : ClaudeEvent;
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
 public sealed record AskUserQuestionEvent(AskUserQuestionPromptItem Prompt) : ClaudeEvent;
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText, DateTimeOffset? Timestamp = null) : ClaudeEvent;
@@ -1127,6 +1130,7 @@ public static class ClaudeProtocol
                 var input = block.TryGetProperty("input", out var inp) ? inp : default;
                 var entry = CreateToolCallEntry(toolUseId, parentToolUseId, toolName, input);
                 events.Add(new ToolUseEvent($"{uuid}:tool:{toolUseId}", entry, timestamp));
+                TryEmitTodoEvent(toolUseId, parentToolUseId, toolName, input, events);
             }
             else if (blockType == "redacted_thinking")
             {
@@ -1375,11 +1379,122 @@ public static class ClaudeProtocol
         };
     }
 
+    private static void TryEmitTodoEvent(
+        string toolUseId,
+        string? parentToolUseId,
+        string toolName,
+        JsonElement input,
+        List<ClaudeEvent> events)
+    {
+        if (input.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (toolName.Equals("TodoWrite", StringComparison.OrdinalIgnoreCase) &&
+            input.TryGetProperty("todos", out var todosEl) &&
+            todosEl.ValueKind == JsonValueKind.Array)
+        {
+            var todos = new List<TodoItemSnapshot>();
+            var seq = 1;
+            foreach (var itemEl in todosEl.EnumerateArray())
+            {
+                if (itemEl.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var content = GetString(itemEl, "content") ?? GetString(itemEl, "subject") ?? GetString(itemEl, "title");
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    continue;
+                }
+
+                var id = GetString(itemEl, "id");
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    id = seq.ToString();
+                }
+
+                seq++;
+                var activeForm = GetString(itemEl, "activeForm") ?? GetString(itemEl, "active_form");
+                var status = GetString(itemEl, "status") ?? "pending";
+                todos.Add(new TodoItemSnapshot(id, content, activeForm, status));
+            }
+
+            events.Add(new TodoListReplacedEvent(todos, parentToolUseId));
+            return;
+        }
+
+        if (toolName.Equals("TaskCreate", StringComparison.OrdinalIgnoreCase))
+        {
+            var subject = GetString(input, "subject") ?? GetString(input, "content") ?? GetString(input, "title");
+            if (!string.IsNullOrWhiteSpace(subject))
+            {
+                var activeForm = GetString(input, "activeForm") ?? GetString(input, "active_form");
+                events.Add(new TaskItemCreatedEvent(toolUseId, subject, activeForm, parentToolUseId));
+            }
+
+            return;
+        }
+
+        if (toolName.Equals("TaskUpdate", StringComparison.OrdinalIgnoreCase))
+        {
+            string? taskId = null;
+            if (input.TryGetProperty("taskId", out var tidEl) ||
+                input.TryGetProperty("task_id", out tidEl) ||
+                input.TryGetProperty("id", out tidEl))
+            {
+                taskId = tidEl.ValueKind switch
+                {
+                    JsonValueKind.String => tidEl.GetString(),
+                    JsonValueKind.Number => tidEl.ToString(),
+                    _ => null
+                };
+            }
+
+            if (!string.IsNullOrWhiteSpace(taskId))
+            {
+                var status = GetString(input, "status");
+                var subject = GetString(input, "subject") ?? GetString(input, "content") ?? GetString(input, "title");
+                var activeForm = GetString(input, "activeForm") ?? GetString(input, "active_form");
+                events.Add(new TaskItemUpdatedEvent(taskId, status, subject, activeForm, parentToolUseId));
+            }
+        }
+    }
+
     private static string ExtractToolTarget(string toolName, ToolCategory category, JsonElement input)
     {
         if (input.ValueKind != JsonValueKind.Object)
         {
             return string.Empty;
+        }
+
+        if (toolName.Equals("TodoWrite", StringComparison.OrdinalIgnoreCase) &&
+            input.TryGetProperty("todos", out var todoArr) &&
+            todoArr.ValueKind == JsonValueKind.Array)
+        {
+            var count = todoArr.GetArrayLength();
+            return count == 1 ? "1 task" : $"{count} tasks";
+        }
+
+        if (toolName.Equals("TaskCreate", StringComparison.OrdinalIgnoreCase))
+        {
+            var subject = GetString(input, "subject") ?? GetString(input, "content") ?? GetString(input, "title");
+            if (!string.IsNullOrWhiteSpace(subject))
+            {
+                return Truncate(FirstLine(subject), 60);
+            }
+        }
+
+        if (toolName.Equals("TaskUpdate", StringComparison.OrdinalIgnoreCase))
+        {
+            var taskId = GetString(input, "taskId") ?? GetString(input, "task_id") ?? GetString(input, "id");
+            var status = GetString(input, "status");
+            if (!string.IsNullOrWhiteSpace(taskId))
+            {
+                return string.IsNullOrWhiteSpace(status) ? $"#{taskId}" : $"#{taskId} {status}";
+            }
         }
 
         if (toolName.Equals("Skill", StringComparison.OrdinalIgnoreCase))

@@ -14,6 +14,7 @@ namespace AiManager.ViewModels;
 public sealed partial class AgentViewModel : ObservableObject
 {
     private readonly ConversationBuilder _builder = new();
+    private readonly TodoListTracker _todoTracker = new();
     private readonly Action<Action> _dispatch;
     private readonly Action<AgentViewModel> _onChanged;
     private readonly Action<List<SlashCommandInfo>> _onSlashCommands;
@@ -966,7 +967,50 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _isInExternalTerminal;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ErrorMessageSingleLine))]
     private string? _errorMessage;
+
+    public string? ErrorMessageSingleLine => FormatSingleLineText(ErrorMessage);
+
+    public ObservableCollection<TodoListItem> TodoItems => _todoTracker.Items;
+    public bool HasTodoItems => _todoTracker.HasItems;
+    public bool IsTodoPanelVisible => HasTodoItems && !IsTodoPanelDismissed;
+    public string TodoProgressText => _todoTracker.GetProgressText();
+    public string TodoActiveSummary => _todoTracker.GetActiveSummary();
+    public string TodoExpandChevron => IsTodoPanelExpanded ? "\u25be" : "\u25b8";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TodoExpandChevron))]
+    private bool _isTodoPanelExpanded = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTodoPanelVisible))]
+    private bool _isTodoPanelDismissed;
+
+    [RelayCommand]
+    private void ToggleTodoPanel() => IsTodoPanelExpanded = !IsTodoPanelExpanded;
+
+    [RelayCommand]
+    private void DismissTodoPanel() => IsTodoPanelDismissed = true;
+
+    private void NotifyTodoStateChanged()
+    {
+        OnPropertyChanged(nameof(HasTodoItems));
+        OnPropertyChanged(nameof(IsTodoPanelVisible));
+        OnPropertyChanged(nameof(TodoProgressText));
+        OnPropertyChanged(nameof(TodoActiveSummary));
+    }
+
+    public static string? FormatSingleLineText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var parts = text.Split(['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? null : string.Join(' ', parts);
+    }
 
     [ObservableProperty]
     private bool _isSelected;
@@ -1037,6 +1081,9 @@ public sealed partial class AgentViewModel : ObservableObject
         BlockedPermissionsChanged?.Invoke();
         RawJsonEntries.Clear();
         RawJsonRailItems.Clear();
+        _todoTracker.Clear();
+        IsTodoPanelDismissed = false;
+        NotifyTodoStateChanged();
         Interlocked.Exchange(ref _rawJsonSequence, 0);
         _hasExactContextWindow = false;
         _knownModelContextWindows.Clear();
@@ -1142,7 +1189,53 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
                 break;
 
+            case TodoListReplacedEvent todoEv:
+                if (!string.IsNullOrWhiteSpace(todoEv.ParentToolUseId))
+                {
+                    FindSubagent(todoEv.ParentToolUseId)?.ApplyTodoEvent(todoEv);
+                }
+                else
+                {
+                    _todoTracker.ApplyReplaced(todoEv.Todos);
+                    IsTodoPanelDismissed = false;
+                    NotifyTodoStateChanged();
+                }
+                break;
+
+            case TaskItemCreatedEvent createTaskEv:
+                if (!string.IsNullOrWhiteSpace(createTaskEv.ParentToolUseId))
+                {
+                    FindSubagent(createTaskEv.ParentToolUseId)?.ApplyTodoEvent(createTaskEv);
+                }
+                else
+                {
+                    _todoTracker.ApplyTaskCreated(createTaskEv.ToolUseId, createTaskEv.Subject, createTaskEv.ActiveForm);
+                    IsTodoPanelDismissed = false;
+                    NotifyTodoStateChanged();
+                }
+                break;
+
+            case TaskItemUpdatedEvent updateTaskEv:
+                if (!string.IsNullOrWhiteSpace(updateTaskEv.ParentToolUseId))
+                {
+                    FindSubagent(updateTaskEv.ParentToolUseId)?.ApplyTodoEvent(updateTaskEv);
+                }
+                else if (_todoTracker.ApplyTaskUpdated(updateTaskEv.TaskId, updateTaskEv.Status, updateTaskEv.Subject, updateTaskEv.ActiveForm))
+                {
+                    NotifyTodoStateChanged();
+                }
+                break;
+
             case ToolResultEvent resEv:
+                if (!string.IsNullOrWhiteSpace(resEv.ParentToolUseId))
+                {
+                    FindSubagent(resEv.ParentToolUseId)?.ApplyTodoEvent(resEv);
+                }
+                else if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.Preview))
+                {
+                    NotifyTodoStateChanged();
+                }
+
                 if (resEv.IsError && ClaudePermissionsService.LooksLikePermissionError(resEv.Preview))
                 {
                     var hasMeta = _toolMetaById.TryGetValue(resEv.ToolUseId, out var meta);
@@ -1988,6 +2081,9 @@ public sealed partial class AgentViewModel : ObservableObject
         BlockedPermissionsChanged?.Invoke();
         RawJsonEntries.Clear();
         RawJsonRailItems.Clear();
+        _todoTracker.Clear();
+        IsTodoPanelDismissed = false;
+        NotifyTodoStateChanged();
         Interlocked.Exchange(ref _rawJsonSequence, 0);
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
@@ -3716,7 +3812,56 @@ public sealed partial class AgentViewModel : ObservableObject
                 ConversationUpdated?.Invoke();
                 break;
 
+            case TodoListReplacedEvent todoEv:
+                if (!string.IsNullOrWhiteSpace(todoEv.ParentToolUseId))
+                {
+                    var todoSub = FindSubagent(todoEv.ParentToolUseId);
+                    todoSub?.ApplyTodoEvent(todoEv);
+                }
+                else
+                {
+                    _todoTracker.ApplyReplaced(todoEv.Todos);
+                    IsTodoPanelDismissed = false;
+                    NotifyTodoStateChanged();
+                }
+                break;
+
+            case TaskItemCreatedEvent createTaskEv:
+                if (!string.IsNullOrWhiteSpace(createTaskEv.ParentToolUseId))
+                {
+                    var createSub = FindSubagent(createTaskEv.ParentToolUseId);
+                    createSub?.ApplyTodoEvent(createTaskEv);
+                }
+                else
+                {
+                    _todoTracker.ApplyTaskCreated(createTaskEv.ToolUseId, createTaskEv.Subject, createTaskEv.ActiveForm);
+                    IsTodoPanelDismissed = false;
+                    NotifyTodoStateChanged();
+                }
+                break;
+
+            case TaskItemUpdatedEvent updateTaskEv:
+                if (!string.IsNullOrWhiteSpace(updateTaskEv.ParentToolUseId))
+                {
+                    var updateSub = FindSubagent(updateTaskEv.ParentToolUseId);
+                    updateSub?.ApplyTodoEvent(updateTaskEv);
+                }
+                else if (_todoTracker.ApplyTaskUpdated(updateTaskEv.TaskId, updateTaskEv.Status, updateTaskEv.Subject, updateTaskEv.ActiveForm))
+                {
+                    NotifyTodoStateChanged();
+                }
+                break;
+
             case ToolResultEvent toolResEv:
+                if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))
+                {
+                    FindSubagent(toolResEv.ParentToolUseId)?.ApplyTodoEvent(toolResEv);
+                }
+                else if (_todoTracker.ApplyTaskCreateResult(toolResEv.ToolUseId, toolResEv.Preview))
+                {
+                    NotifyTodoStateChanged();
+                }
+
                 if (toolResEv.IsError && ClaudePermissionsService.LooksLikePermissionError(toolResEv.Preview))
                 {
                     var hasMeta = _toolMetaById.TryGetValue(toolResEv.ToolUseId, out var meta);

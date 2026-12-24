@@ -130,6 +130,17 @@ public sealed partial class MainViewModel : ObservableObject
         : HasActiveForkFamily
             ? $"forks ({ActiveForkFamily.Count})"
             : "subagents";
+    public string SubagentsPanelButtonLabel => SelectedAgent is { HasSubagents: true }
+        ? "Subagents"
+        : HasActiveForkFamily
+            ? "Forks"
+            : "Subagents";
+    public string SubagentsPanelCountBadge => SelectedAgent is { HasSubagents: true } a
+        ? a.Subagents.Count.ToString()
+        : HasActiveForkFamily
+            ? ActiveForkFamily.Count.ToString()
+            : string.Empty;
+    public bool HasSubagentsPanelCountBadge => !string.IsNullOrEmpty(SubagentsPanelCountBadge);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveSelection))]
@@ -2522,6 +2533,9 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ThreadDeckToggleLabel));
         OnPropertyChanged(nameof(ThreadDeckChevron));
         OnPropertyChanged(nameof(SubagentsPanelButtonText));
+        OnPropertyChanged(nameof(SubagentsPanelButtonLabel));
+        OnPropertyChanged(nameof(SubagentsPanelCountBadge));
+        OnPropertyChanged(nameof(HasSubagentsPanelCountBadge));
         if (!IsThreadRibbonVisible && IsThreadDeckOpen)
         {
             IsThreadDeckOpen = false;

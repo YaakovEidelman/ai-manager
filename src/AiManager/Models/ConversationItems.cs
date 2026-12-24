@@ -938,3 +938,30 @@ public sealed partial class AssistantAttachmentItem : ConversationItem
         IsExpanded = !IsExpanded;
     }
 }
+
+public sealed record TodoItemSnapshot(string Id, string Content, string? ActiveForm, string Status);
+
+public sealed partial class TodoListItem : ObservableObject
+{
+    public string Id { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayText))]
+    private string _content = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayText))]
+    private string? _activeForm;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCompleted))]
+    [NotifyPropertyChangedFor(nameof(IsInProgress))]
+    [NotifyPropertyChangedFor(nameof(IsPending))]
+    [NotifyPropertyChangedFor(nameof(DisplayText))]
+    private string _status = "pending";
+
+    public bool IsCompleted => string.Equals(Status, "completed", StringComparison.OrdinalIgnoreCase);
+    public bool IsInProgress => string.Equals(Status, "in_progress", StringComparison.OrdinalIgnoreCase);
+    public bool IsPending => !IsCompleted && !IsInProgress;
+    public string DisplayText => IsInProgress && !string.IsNullOrWhiteSpace(ActiveForm) ? ActiveForm! : Content;
+}
