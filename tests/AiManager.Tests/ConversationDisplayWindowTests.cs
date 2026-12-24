@@ -125,4 +125,52 @@ public sealed class ConversationDisplayWindowTests
         Assert.False(window.HasHiddenItems);
         Assert.Empty(window.VisibleItems);
     }
+
+    [Fact]
+    public void DeferredLoad_ReplaceAll_KeepsDisplayWindowCappedAtTail()
+    {
+        var source = new BulkObservableCollection<ConversationItem>();
+        using var window = new ConversationDisplayWindow(source);
+        var tailRebuiltCount = 0;
+        window.TailRebuilt += () => tailRebuiltCount++;
+
+        var items = new List<ConversationItem>(200);
+        for (var i = 0; i < 200; i++)
+        {
+            items.Add(new UserMessageItem { Text = $"deferred-{i}" });
+        }
+
+        source.ReplaceAll(items);
+
+        Assert.Equal(170, window.StartIndex);
+        Assert.Equal(170, window.HiddenCount);
+        Assert.True(window.HasHiddenItems);
+        Assert.Equal(ConversationDisplayWindow.DefaultInitialTailCount, window.VisibleItems.Count);
+        Assert.Equal("deferred-170", ((UserMessageItem)window.VisibleItems[0]).Text);
+        Assert.Equal("deferred-199", ((UserMessageItem)window.VisibleItems[^1]).Text);
+        Assert.Equal(1, tailRebuiltCount);
+    }
+
+    [Fact]
+    public void ToolActivityGroupItem_VisibleEntries_IsNullWhenCollapsedAndPopulatedWhenExpanded()
+    {
+        var group = new ToolActivityGroupItem();
+        group.AddOrUpdateEntry(new ToolCallEntry
+        {
+            ToolUseId = "t1",
+            ToolName = "Read",
+            Target = "Program.cs",
+            Category = ToolCategory.Read
+        });
+
+        Assert.False(group.IsExpanded);
+        Assert.Null(group.VisibleEntries);
+
+        group.IsExpanded = true;
+        Assert.NotNull(group.VisibleEntries);
+        Assert.Single(group.VisibleEntries!);
+
+        group.IsExpanded = false;
+        Assert.Null(group.VisibleEntries);
+    }
 }

@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             x:Class="AiManager.Views.Modals.CommandPaletteModalView"
+             x:DataType="vm:MainViewModel">
+  <Border IsVisible="{Binding IsPaletteOpen}"
+          Classes="modal-backdrop"
+          PointerPressed="Backdrop_PointerPressed">
+    <Border Classes="modal-card"
+            Width="540"
+            MaxHeight="420"
+            Padding="14"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="0,72,0,0"
+            PointerPressed="ModalCard_PointerPressed">
+      <StackPanel Spacing="10">
+        <TextBox x:Name="PaletteSearchInput"
+                 Text="{Binding PaletteQuery, Mode=TwoWay}"
+                 PlaceholderText="search actions and agents..."
+                 FontSize="{StaticResource FontSizeBody}"
+                 Padding="10,8" />
+        <ListBox x:Name="PaletteList"
+                 Classes="minimal-list"
+                 ItemsSource="{Binding FilteredPaletteItems}"
+                 SelectedIndex="{Binding SelectedPaletteIndex, Mode=TwoWay}"
+                 MaxHeight="320"
+                 PointerReleased="PaletteList_PointerReleased">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:CommandPaletteItem">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding Title}"
+                           FontSize="{StaticResource FontSizeBase}"
+                           Foreground="{StaticResource TextPrimary}" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Shortcut}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextDim}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </StackPanel>
+    </Border>
+  </Border>
+</UserControl>

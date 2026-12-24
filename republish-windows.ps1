@@ -21,9 +21,15 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-Get-ChildItem -Path $publishDir -File | ForEach-Object {
+Get-ChildItem -Path $publishDir -File | Where-Object { $_.Extension -ne ".pdb" } | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination (Join-Path $installDir $_.Name) -Force
 }
+
+Get-ChildItem -Path $installDir -Filter "*.pdb" -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -notlike "ai-manager-host*" } |
+    ForEach-Object {
+        Remove-Item -Path $_.FullName -Force -ErrorAction SilentlyContinue
+    }
 
 $hostRunning = Get-Process -Name "ai-manager-host" -ErrorAction SilentlyContinue
 if (-not $hostRunning) {

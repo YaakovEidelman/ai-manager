@@ -197,7 +197,7 @@ public sealed partial class MainWindow : Window
 
         if (vm.IsNewAgentOpen)
         {
-            if (NewAgentEnvInput.IsFocused && !(e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Enter))
+            if (_newAgentModal is { IsEnvFocused: true } && !(e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Enter))
             {
                 return;
             }
@@ -219,7 +219,7 @@ public sealed partial class MainWindow : Window
                 vm.SaveEditAgent();
                 e.Handled = true;
             }
-            else if (EditAgentEnvInput.IsFocused)
+            else if (_editAgentModal is { IsEnvFocused: true })
             {
                 return;
             }
@@ -228,9 +228,9 @@ public sealed partial class MainWindow : Window
                 vm.SaveEditAgent();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Enter && shift && EditAgentDescriptionInput.IsFocused)
+            else if (e.Key == Key.Enter && shift && _editAgentModal is { IsDescriptionFocused: true } editModal)
             {
-                InsertNewline(EditAgentDescriptionInput);
+                InsertNewline(editModal.DescriptionBox);
                 e.Handled = true;
             }
 
@@ -760,13 +760,13 @@ public sealed partial class MainWindow : Window
                 return true;
             }
 
-            if (SessionsSearchInput.IsFocused && !string.IsNullOrEmpty(vm.SessionsManager.SearchQuery))
+            if (_sessionsManagerModal is { IsSearchFocused: true } && !string.IsNullOrEmpty(vm.SessionsManager.SearchQuery))
             {
                 vm.SessionsManager.SearchQuery = string.Empty;
                 return true;
             }
 
-            if (SessionsSearchInput.IsFocused || SessionEditNameInput.IsFocused || SessionEditDescriptionInput.IsFocused)
+            if (_sessionsManagerModal is { } smModal && (smModal.IsSearchFocused || smModal.IsEditNameFocused || smModal.IsEditDescriptionFocused))
             {
                 Focus();
                 return true;
@@ -883,7 +883,7 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     vm.OpenNewAgent();
-                    Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => EnsureNewAgentModal().FocusNameInput(), DispatcherPriority.Background);
                 }
                 return true;
 
@@ -895,7 +895,7 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     vm.OpenPalette();
-                    Dispatcher.UIThread.Post(() => PaletteSearchInput.Focus(), DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => EnsureCommandPaletteModal().FocusSearchInput(), DispatcherPriority.Background);
                 }
                 return true;
 
@@ -944,7 +944,7 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     _ = vm.OpenSessionsManagerAsync();
-                    Dispatcher.UIThread.Post(() => SessionsSearchInput.Focus(), DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => EnsureSessionsManagerModal().FocusSearchInput(), DispatcherPriority.Background);
                 }
                 return true;
 
@@ -956,7 +956,7 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     vm.OpenEditAgent();
-                    Dispatcher.UIThread.Post(() => EditAgentNameInput.Focus(), DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => EnsureEditAgentModal().FocusNameInput(), DispatcherPriority.Background);
                 }
                 return true;
 
@@ -1286,46 +1286,55 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var smModal = EnsureSessionsManagerModal();
         if (ctrl && e.Key == Key.A &&
-            !SessionsSearchInput.IsFocused &&
-            !SessionEditNameInput.IsFocused &&
-            !SessionEditDescriptionInput.IsFocused)
+            !smModal.IsSearchFocused &&
+            !smModal.IsEditNameFocused &&
+            !smModal.IsEditDescriptionFocused)
         {
             sm.ToggleSelectAllFiltered();
             e.Handled = true;
             return;
         }
 
-        var isEditingMeta = SessionEditNameInput.IsFocused || SessionEditDescriptionInput.IsFocused;
+        var isEditingMeta = smModal.IsEditNameFocused || smModal.IsEditDescriptionFocused;
         if (isEditingMeta)
         {
-            if (e.Key == Key.Enter && !shift && SessionEditNameInput.IsFocused)
+            if (e.Key == Key.Enter && !shift && smModal.IsEditNameFocused)
             {
                 sm.SaveSelectedDetails();
                 Focus();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Enter && shift && SessionEditDescriptionInput.IsFocused)
+            else if (e.Key == Key.Enter && shift && smModal.IsEditDescriptionFocused)
             {
-                InsertNewline(SessionEditDescriptionInput);
+                InsertNewline(smModal.EditDescriptionBox);
                 e.Handled = true;
             }
 
             return;
         }
 
-        if (SessionsSearchInput.IsFocused)
+        if (smModal.IsSearchFocused)
         {
             if (e.Key == Key.Up)
             {
                 sm.MoveSelection(-1);
-                SessionsList.ScrollIntoView(sm.SelectedSession!);
+                if (sm.SelectedSession is not null)
+                {
+                    smModal.ScrollSessionIntoView(sm.SelectedSession);
+                }
+
                 e.Handled = true;
             }
             else if (e.Key == Key.Down)
             {
                 sm.MoveSelection(1);
-                SessionsList.ScrollIntoView(sm.SelectedSession!);
+                if (sm.SelectedSession is not null)
+                {
+                    smModal.ScrollSessionIntoView(sm.SelectedSession);
+                }
+
                 e.Handled = true;
             }
             else if (e.Key == Key.Enter)
@@ -1359,7 +1368,7 @@ public sealed partial class MainWindow : Window
             sm.MoveSelectionAndToggle(-1);
             if (sm.SelectedSession is not null)
             {
-                SessionsList.ScrollIntoView(sm.SelectedSession);
+                smModal.ScrollSessionIntoView(sm.SelectedSession);
             }
             e.Handled = true;
             return;
@@ -1370,7 +1379,7 @@ public sealed partial class MainWindow : Window
             sm.MoveSelectionAndToggle(1);
             if (sm.SelectedSession is not null)
             {
-                SessionsList.ScrollIntoView(sm.SelectedSession);
+                smModal.ScrollSessionIntoView(sm.SelectedSession);
             }
             e.Handled = true;
             return;
@@ -1381,7 +1390,7 @@ public sealed partial class MainWindow : Window
             sm.MoveSelection(-1);
             if (sm.SelectedSession is not null)
             {
-                SessionsList.ScrollIntoView(sm.SelectedSession);
+                smModal.ScrollSessionIntoView(sm.SelectedSession);
             }
             e.Handled = true;
             return;
@@ -1392,7 +1401,7 @@ public sealed partial class MainWindow : Window
             sm.MoveSelection(1);
             if (sm.SelectedSession is not null)
             {
-                SessionsList.ScrollIntoView(sm.SelectedSession);
+                smModal.ScrollSessionIntoView(sm.SelectedSession);
             }
             e.Handled = true;
             return;
@@ -1423,11 +1432,11 @@ public sealed partial class MainWindow : Window
                     break;
                 case Key.OemQuestion:
                 case Key.Divide:
-                    SessionsSearchInput.Focus();
+                    smModal.FocusSearchInput();
                     e.Handled = true;
                     break;
                 case Key.E:
-                    SessionEditNameInput.Focus();
+                    smModal.FocusEditNameInput();
                     e.Handled = true;
                     break;
                 case Key.A:

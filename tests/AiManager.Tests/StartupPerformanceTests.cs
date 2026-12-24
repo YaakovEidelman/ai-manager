@@ -101,4 +101,91 @@ public sealed class StartupPerformanceTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void RawJsonBuffer_LoadLines_IsLazyAndAccurateBeforeMaterialization()
+    {
+        var buffer = new RawJsonBuffer();
+        buffer.LoadLines(
+        [
+            """{"type":"user","message":{"content":"hello"}}""",
+            """{"type":"assistant","message":{"content":[{"type":"text","text":"world"}]}}"""
+        ], totalLinesCount: 10);
+
+        Assert.False(buffer.IsMaterialized);
+        Assert.True(buffer.HasEntries);
+        Assert.Equal("2", buffer.CountText);
+        Assert.Equal("raw json (2)", buffer.ButtonLabel);
+
+        var entries = buffer.Entries;
+        Assert.True(buffer.IsMaterialized);
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(9, entries[0].SequenceNumber);
+        Assert.Equal(10, entries[1].SequenceNumber);
+    }
+
+    [Fact]
+    public void ParseStreamLine_TopLevelTypeFilter_SkipsAttachmentContainingHandledKeywords()
+    {
+        var attachmentLine = """{"type":"attachment","payload":{"nested":"{\"type\":\"assistant\",\"text\":\"user system result\"}"}}""";
+        var blobLine = """{"type":"api-request-blob","messages":[{"role":"user"},{"role":"assistant"}],"kind":"system"}""";
+        Assert.Empty(ClaudeProtocol.ParseStreamLine(attachmentLine));
+        Assert.Empty(ClaudeProtocol.ParseStreamLine(blobLine));
+        Assert.Empty(ClaudeProtocol.ParseStreamLine("not valid json {"));
+
+        var validLine = """{"uuid":"u1","message":{"content":"hi"},"type":"user"}""";
+        Assert.Single(ClaudeProtocol.ParseStreamLine(validLine).OfType<UserTextEvent>());
+    }
+
+    [Fact]
+    public async Task EnsureTranscriptLoadedAsync_LoadsHistoricalSubagentsOffThreadAndCapsWindow()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ai-mgr-lazy-sub-{Guid.NewGuid():N}");
+        var projectsDir = Path.Combine(root, ".claude", "projects");
+        var workDir = Path.Combine(root, "work");
+        Directory.CreateDirectory(workDir);
+        var encoded = PlatformPaths.EncodeClaudeProjectPath(workDir);
+        var sessionDir = Path.Combine(projectsDir, encoded);
+        var sessionId = "sess-sub-cap";
+        var subDir = Path.Combine(sessionDir, sessionId, "subagents");
+        Directory.CreateDirectory(subDir);
+
+        var transcriptLines = new List<string>();
+        for (var i = 0; i < 60; i++)
+        {
+            transcriptLines.Add($$$"""{"type":"user","uuid":"u{{{i}}}","message":{"content":"Prompt {{{i}}}"}}""");
+        }
+
+        var transcriptPath = Path.Combine(sessionDir, $"{sessionId}.jsonl");
+        File.WriteAllLines(transcriptPath, transcriptLines);
+        File.WriteAllText(Path.Combine(subDir, "agent-abc123.jsonl"), """{"type":"user","uuid":"su1","message":{"content":"sub prompt"}}""" + "\n");
+        File.WriteAllText(Path.Combine(subDir, "agent-abc123.meta.json"), """{"agentType":"Explore","description":"Find files","toolUseId":"toolu_1"}""");
+        try
+        {
+            var record = new AgentRecord
+            {
+                Name = "BigAgent",
+                SessionId = sessionId,
+                WorkingDirectory = workDir
+            };
+            var agent = new AgentViewModel(record, _ => { }, _ => { }, dispatch: a => a());
+            agent.MarkTranscriptDeferred(projectsDir);
+
+            using var window = new ConversationDisplayWindow(agent.Items);
+            Assert.Empty(window.VisibleItems);
+
+            await agent.EnsureTranscriptLoadedAsync();
+
+            Assert.Equal(60, agent.Items.Count);
+            Assert.Equal(ConversationDisplayWindow.DefaultInitialTailCount, window.VisibleItems.Count);
+            Assert.Equal(30, window.StartIndex);
+            Assert.Single(agent.Subagents);
+            Assert.Equal("Find files", agent.Subagents[0].Name);
+            Assert.Equal("Explore", agent.Subagents[0].SubagentType);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

@@ -55,6 +55,9 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _restoreExpandedWhenSubagentsAppear;
     private bool _isAutoCollapsingSubagents;
     private bool _isLoadingTranscript;
+    private bool _suppressItemsChanged;
+    private bool _suppressSubagentRefresh;
+    private bool _suppressMetadataNotifications;
     private bool _hasLoadedTranscript = true;
     private Task? _transcriptLoadTask;
     private readonly object _transcriptLoadLock = new();
@@ -124,7 +127,13 @@ public sealed partial class AgentViewModel : ObservableObject
             }
         };
         Items.CollectionChanged += OnItemsCollectionChanged;
-        Subagents.CollectionChanged += (_, _) => RefreshVisibleSubagents();
+        Subagents.CollectionChanged += (_, _) =>
+        {
+            if (!_suppressSubagentRefresh)
+            {
+                RefreshVisibleSubagents();
+            }
+        };
         BackgroundTasks.CollectionChanged += (_, _) => RefreshVisibleBackgroundTasks();
     }
 
@@ -134,7 +143,7 @@ public sealed partial class AgentViewModel : ObservableObject
     public string WorkingDirectory => Record.WorkingDirectory;
     public string FolderShortName => GetFolderShortName(Record.WorkingDirectory);
 
-    public ObservableCollection<ConversationItem> Items { get; } = [];
+    public BulkObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<SubagentViewModel> Subagents { get; } = [];
     public ObservableCollection<SubagentViewModel> VisibleSubagents { get; } = [];
     public ObservableCollection<SubagentViewModel> FlatVisibleSubagents { get; } = [];
@@ -845,9 +854,10 @@ public sealed partial class AgentViewModel : ObservableObject
         IReadOnlyList<ModelOptionInfo>? availableModels = null,
         string? claudeRootOverride = null,
         string? userProfileOverride = null,
-        Func<string, string?>? getProcessEnv = null)
+        Func<string, string?>? getProcessEnv = null,
+        ClaudeUserSettings? preloadedSettings = null)
     {
-        var settings = ClaudeSettingsReader.Read(WorkingDirectory, claudeRootOverride);
+        var settings = preloadedSettings ?? ClaudeSettingsReader.Read(WorkingDirectory, claudeRootOverride);
         IsBedrock = BedrockHelper.IsBedrockEnabled(Record.Environment, globalEnvironment, settings.Env, getProcessEnv);
         BedrockRegion = IsBedrock
             ? BedrockHelper.GetEffectiveAwsRegion(Record.Environment, globalEnvironment, settings.Env, getProcessEnv, userProfileOverride)

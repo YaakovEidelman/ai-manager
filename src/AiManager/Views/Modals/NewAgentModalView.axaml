@@ -1,0 +1,107 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             x:Class="AiManager.Views.Modals.NewAgentModalView"
+             x:DataType="vm:MainViewModel">
+  <Border IsVisible="{Binding IsNewAgentOpen}"
+          Classes="modal-backdrop"
+          PointerPressed="Backdrop_PointerPressed">
+    <Border Classes="modal-card"
+            Width="520"
+            Padding="22"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            PointerPressed="ModalCard_PointerPressed">
+      <StackPanel Spacing="14">
+        <TextBlock Text="new agent"
+                   FontSize="{StaticResource FontSizeMd}"
+                   FontWeight="SemiBold"
+                   Foreground="{StaticResource TextPrimary}" />
+
+        <StackPanel Spacing="6">
+          <TextBlock Text="folder" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBox Grid.Column="0"
+                     x:Name="NewAgentFolderInput"
+                     Text="{Binding NewAgentFolder, Mode=TwoWay}"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,8" />
+            <Button Grid.Column="1"
+                    Classes="btn-secondary"
+                    Margin="8,0,0,0"
+                    Content="browse"
+                    Click="BrowseFolder_Click" />
+          </Grid>
+        </StackPanel>
+
+        <Grid ColumnDefinitions="*,180" ColumnSpacing="10">
+          <StackPanel Grid.Column="0" Spacing="6">
+            <TextBlock Text="task name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <TextBox x:Name="NewAgentNameInput"
+                     Text="{Binding NewAgentName, Mode=TwoWay}"
+                     PlaceholderText="optional short name"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,8" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="6">
+            <TextBlock Text="add to group" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <ComboBox ItemsSource="{Binding NewAgentGroupOptions}"
+                      SelectedItem="{Binding NewAgentSelectedGroup, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" />
+          </StackPanel>
+        </Grid>
+
+        <StackPanel Spacing="6">
+          <TextBlock Text="description" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+          <TextBox x:Name="NewAgentDescriptionInput"
+                   Text="{Binding NewAgentDescription, Mode=TwoWay}"
+                   PlaceholderText="optional short note"
+                   FontSize="{StaticResource FontSizeBase}"
+                   Padding="10,8" />
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0"
+                       Text="environment variables (optional)"
+                       FontSize="11.5"
+                       Foreground="{StaticResource TextDim}"
+                       VerticalAlignment="Center" />
+            <Button Grid.Column="1"
+                    Classes="btn-subtle compact"
+                    Content="+ bedrock env"
+                    Command="{Binding AddNewAgentBedrockEnvCommand}"
+                    ToolTip.Tip="fill CLAUDE_CODE_USE_BEDROCK=1 and AWS_REGION defaults" />
+          </Grid>
+          <TextBox x:Name="NewAgentEnvInput"
+                   Classes="mono-input"
+                   Text="{Binding NewAgentEnvText, Mode=TwoWay}"
+                   PlaceholderText="KEY=VALUE (one per line)"
+                   FontSize="{StaticResource FontSizeSm}"
+                   Padding="10,8"
+                   AcceptsReturn="True"
+                   TextWrapping="NoWrap"
+                   Height="78" />
+        </StackPanel>
+
+        <TextBlock Text="{Binding NewAgentError}"
+                   IsVisible="{Binding NewAgentError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                   FontSize="{StaticResource FontSizeSm}"
+                   Foreground="{StaticResource AccentNeedsYou}" />
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Classes="btn-primary"
+                  Content="create"
+                  Command="{Binding CreateAgentCommand}" />
+          <Button Classes="btn-secondary"
+                  Content="cancel"
+                  Command="{Binding CloseNewAgentCommand}" />
+        </StackPanel>
+
+        <TextBlock Text="enter to create · esc to cancel"
+                   FontSize="11.5"
+                   Foreground="{StaticResource TextMuted}" />
+      </StackPanel>
+    </Border>
+  </Border>
+</UserControl>

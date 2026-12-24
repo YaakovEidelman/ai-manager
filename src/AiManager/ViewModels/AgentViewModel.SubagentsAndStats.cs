@@ -108,7 +108,11 @@ public sealed partial class AgentViewModel : ObservableObject
 
         created.PropertyChanged += OnSubagentPropertyChanged;
         Subagents.Add(created);
-        NotifySubagentsSummaryChanged();
+        if (!_suppressSubagentRefresh)
+        {
+            NotifySubagentsSummaryChanged();
+        }
+
         return created;
     }
 
@@ -139,11 +143,26 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void RefreshVisibleSubagents()
     {
+        var byId = new Dictionary<string, SubagentViewModel>(StringComparer.Ordinal);
+        foreach (var sub in Subagents)
+        {
+            if (!string.IsNullOrWhiteSpace(sub.ToolUseId) && !byId.ContainsKey(sub.ToolUseId))
+            {
+                byId[sub.ToolUseId] = sub;
+            }
+
+            if (!string.IsNullOrWhiteSpace(sub.TaskId) && !byId.ContainsKey(sub.TaskId))
+            {
+                byId[sub.TaskId] = sub;
+            }
+        }
+
         var childrenByParent = new Dictionary<SubagentViewModel, List<SubagentViewModel>>();
         foreach (var sub in Subagents)
         {
-            var candidateParent = !string.IsNullOrWhiteSpace(sub.ParentSubagentId)
-                ? FindSubagent(sub.ParentSubagentId)
+            var candidateParent = !string.IsNullOrWhiteSpace(sub.ParentSubagentId) &&
+                                  byId.TryGetValue(sub.ParentSubagentId, out var foundParent)
+                ? foundParent
                 : null;
             if (candidateParent is not null && !WouldCreateCycle(sub, candidateParent))
             {
@@ -332,106 +351,56 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private void LoadHistoricalSubagentsFromDisk(string parentTranscriptPath)
     {
-        var parentDir = Path.GetDirectoryName(parentTranscriptPath);
-        if (string.IsNullOrWhiteSpace(parentDir) || string.IsNullOrWhiteSpace(SessionId))
-        {
-            return;
-        }
-
-        var subDir = Path.Combine(parentDir, SessionId, "subagents");
-        if (!Directory.Exists(subDir))
-        {
-            return;
-        }
-
-        List<string> jsonlFiles;
-        try
-        {
-            jsonlFiles = Directory.EnumerateFiles(subDir, "agent-*.jsonl", SearchOption.TopDirectoryOnly)
-                .OrderBy(f => File.GetLastWriteTimeUtc(f))
-                .ToList();
-        }
-        catch
-        {
-            return;
-        }
-
-        foreach (var filePath in jsonlFiles)
-        {
-            var fileName = Path.GetFileNameWithoutExtension(filePath);
-            var taskId = fileName.StartsWith("agent-", StringComparison.Ordinal) ? fileName[6..] : fileName;
-            var metaPath = Path.Combine(subDir, $"{fileName}.meta.json");
-
-            var subagentType = "Agent";
-            var description = taskId;
-            var toolUseId = taskId;
-            var spawnDepth = 1;
-            string? parentSubagentId = null;
-
-            if (File.Exists(metaPath))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
-                    var root = doc.RootElement;
-                    if (root.TryGetProperty("agentType", out var at) && at.ValueKind == JsonValueKind.String)
-                    {
-                        subagentType = at.GetString() ?? subagentType;
-                    }
-
-                    if (root.TryGetProperty("description", out var desc) && desc.ValueKind == JsonValueKind.String)
-                    {
-                        description = desc.GetString() ?? description;
-                    }
-
-                    if (root.TryGetProperty("toolUseId", out var tuid) && tuid.ValueKind == JsonValueKind.String)
-                    {
-                        toolUseId = tuid.GetString() ?? toolUseId;
-                    }
-
-                    if (root.TryGetProperty("spawnDepth", out var sd) && sd.ValueKind == JsonValueKind.Number && sd.TryGetInt32(out var depth))
-                    {
-                        spawnDepth = depth;
-                    }
-
-                    parentSubagentId = ReadOptionalString(root, "parentToolUseId")
-                        ?? ReadOptionalString(root, "parent_tool_use_id")
-                        ?? ReadOptionalString(root, "parentTaskId")
-                        ?? ReadOptionalString(root, "parentAgentId");
-                }
-                catch
-                {
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(parentSubagentId) &&
-                _subagentParentByToolUseId.TryGetValue(toolUseId, out var mappedParent))
-            {
-                parentSubagentId = mappedParent;
-            }
-
-            if (IsSubagentDismissed(toolUseId, taskId))
-            {
-                continue;
-            }
-
-            var sub = GetOrCreateSubagent(toolUseId, taskId, description, subagentType, spawnDepth, isLive: false, parentSubagentId: parentSubagentId);
-            sub.TranscriptFilePath = filePath;
-            if (_subagentPromptByToolUseId.TryGetValue(toolUseId, out var savedPrompt))
-            {
-                sub.SetInitialPrompt(savedPrompt.Prompt, savedPrompt.Timestamp);
-            }
-            sub.Status = AgentStatus.Done;
-        }
-
-        NotifySubagentsSummaryChanged();
+        var snapshots = TranscriptLoader.ScanHistoricalSubagents(parentTranscriptPath, SessionId);
+        ApplyHistoricalSubagentSnapshots(snapshots);
     }
 
-    private static string? ReadOptionalString(JsonElement root, string propName)
+    private void ApplyHistoricalSubagentSnapshots(IReadOnlyList<HistoricalSubagentSnapshot> snapshots)
     {
-        return root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String
-            ? prop.GetString()
-            : null;
+        if (snapshots.Count == 0)
+        {
+            return;
+        }
+
+        _suppressSubagentRefresh = true;
+        try
+        {
+            foreach (var snap in snapshots)
+            {
+                var parentSubagentId = snap.ParentSubagentId;
+                if (string.IsNullOrWhiteSpace(parentSubagentId) &&
+                    _subagentParentByToolUseId.TryGetValue(snap.ToolUseId, out var mappedParent))
+                {
+                    parentSubagentId = mappedParent;
+                }
+
+                if (IsSubagentDismissed(snap.ToolUseId, snap.TaskId))
+                {
+                    continue;
+                }
+
+                var sub = GetOrCreateSubagent(
+                    snap.ToolUseId,
+                    snap.TaskId,
+                    snap.Description,
+                    snap.SubagentType,
+                    snap.SpawnDepth,
+                    isLive: false,
+                    parentSubagentId: parentSubagentId);
+                sub.TranscriptFilePath = snap.FilePath;
+                if (_subagentPromptByToolUseId.TryGetValue(snap.ToolUseId, out var savedPrompt))
+                {
+                    sub.SetInitialPrompt(savedPrompt.Prompt, savedPrompt.Timestamp);
+                }
+
+                sub.Status = AgentStatus.Done;
+            }
+        }
+        finally
+        {
+            _suppressSubagentRefresh = false;
+            NotifySubagentsSummaryChanged();
+        }
     }
 
     private void HandleProcessExited(int exitCode, string? stderr)
@@ -649,7 +618,10 @@ public sealed partial class AgentViewModel : ObservableObject
     private void ApplyCompactBoundaryStats(CompactBoundaryEvent compactEv)
     {
         _usageTracker.ApplyCompactBoundary(compactEv);
-        SyncUsagePropertiesFromTracker();
+        if (!_suppressMetadataNotifications)
+        {
+            SyncUsagePropertiesFromTracker();
+        }
     }
 
     private void ApplyUsageUpdate(UsageUpdateEvent u)
@@ -660,13 +632,24 @@ public sealed partial class AgentViewModel : ObservableObject
             ModelName = result.UpdatedModel;
         }
 
-        if (result.ContextWindowChanged || result.CostChanged || result.CacheStatsChanged)
+        if (!_suppressMetadataNotifications &&
+            (result.ContextWindowChanged || result.CostChanged || result.CacheStatsChanged))
         {
             SyncUsagePropertiesFromTracker();
         }
     }
 
     private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_suppressItemsChanged)
+        {
+            return;
+        }
+
+        RebuildUserMessageDots();
+    }
+
+    private void RebuildUserMessageDots()
     {
         UserMessageDots.Clear();
         foreach (var dot in UserMessageDotViewModel.BuildDots(Items))

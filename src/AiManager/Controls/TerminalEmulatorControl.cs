@@ -38,6 +38,7 @@ public sealed class TerminalEmulatorControl : Control
     private readonly Dictionary<uint, IBrush> _brushCache = new();
     private double _cellWidth = 7.5;
     private double _cellHeight = 18.0;
+    private bool _cellMeasured;
     private int _currentCols = 80;
     private int _currentRows = 24;
     private int _scrollBackOffset;
@@ -56,7 +57,6 @@ public sealed class TerminalEmulatorControl : Control
     {
         Focusable = true;
         ClipToBounds = true;
-        MeasureCell();
     }
 
     public BuiltInTerminalViewModel? Session
@@ -105,6 +105,11 @@ public sealed class TerminalEmulatorControl : Control
     {
         base.OnAttachedToVisualTree(e);
         HookSession(Session);
+        if (IsVisible)
+        {
+            EnsureCellMeasured();
+        }
+
         SyncSizeAndMaybeStart();
         QueueRedraw();
     }
@@ -112,13 +117,19 @@ public sealed class TerminalEmulatorControl : Control
     protected override Size ArrangeOverride(Size finalSize)
     {
         var arranged = base.ArrangeOverride(finalSize);
-        UpdateGridSize(arranged);
+        if (IsVisible)
+        {
+            EnsureCellMeasured();
+            UpdateGridSize(arranged);
+        }
+
         return arranged;
     }
 
     public override void Render(DrawingContext context)
     {
         base.Render(context);
+        EnsureCellMeasured();
         context.FillRectangle(DefaultBgBrush, new Rect(Bounds.Size));
 
         var session = Session;
@@ -558,8 +569,14 @@ public sealed class TerminalEmulatorControl : Control
 
     private void SyncSizeAndMaybeStart()
     {
+        if (!IsVisible)
+        {
+            return;
+        }
+
+        EnsureCellMeasured();
         UpdateGridSize(Bounds.Size);
-        if (IsVisible && Session is { IsRunning: false, HasExited: false } session && Bounds.Width > 20 && Bounds.Height > 20)
+        if (Session is { IsRunning: false, HasExited: false } session && Bounds.Width > 20 && Bounds.Height > 20)
         {
             session.EnsureStarted(EnvProvider?.Invoke(), _currentCols, _currentRows);
         }
@@ -572,6 +589,7 @@ public sealed class TerminalEmulatorControl : Control
             return;
         }
 
+        EnsureCellMeasured();
         var cols = Math.Max(2, (int)Math.Floor((size.Width - PaddingX * 2) / _cellWidth));
         var rows = Math.Max(2, (int)Math.Floor((size.Height - PaddingY * 2) / _cellHeight));
         if (cols != _currentCols || rows != _currentRows)
@@ -582,8 +600,14 @@ public sealed class TerminalEmulatorControl : Control
         }
     }
 
-    private void MeasureCell()
+    private void EnsureCellMeasured()
     {
+        if (_cellMeasured)
+        {
+            return;
+        }
+
+        _cellMeasured = true;
         var probe = new FormattedText(
             "WWWWWWWWWW",
             CultureInfo.InvariantCulture,

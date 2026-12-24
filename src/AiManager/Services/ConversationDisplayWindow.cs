@@ -37,6 +37,7 @@ public sealed class ConversationDisplayWindow : IDisposable
     public int HiddenCount => StartIndex;
     public bool HasHiddenItems => StartIndex > 0;
     public event Action? HiddenCountChanged;
+    public event Action? TailRebuilt;
 
     public int LoadMore(int count = DefaultLoadMoreBatchSize)
     {
@@ -183,6 +184,10 @@ public sealed class ConversationDisplayWindow : IDisposable
     private void RebuildTail()
     {
         RebuildFrom(Math.Max(0, _source.Count - _initialTailCount));
+        if (VisibleItems.Count > 0)
+        {
+            TailRebuilt?.Invoke();
+        }
     }
 
     private void RebuildFrom(int startIndex)

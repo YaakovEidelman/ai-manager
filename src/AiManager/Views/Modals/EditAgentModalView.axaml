@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             x:Class="AiManager.Views.Modals.EditAgentModalView"
+             x:DataType="vm:MainViewModel">
+  <Border IsVisible="{Binding IsEditAgentOpen}"
+          Classes="modal-backdrop"
+          PointerPressed="Backdrop_PointerPressed">
+    <Border Classes="modal-card"
+            Width="520"
+            Padding="22"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            PointerPressed="ModalCard_PointerPressed">
+      <StackPanel Spacing="14">
+        <TextBlock Text="edit agent"
+                   FontSize="{StaticResource FontSizeMd}"
+                   FontWeight="Medium"
+                   Foreground="{StaticResource TextPrimary}" />
+
+        <StackPanel Spacing="6">
+          <TextBlock Text="name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+          <TextBox x:Name="EditAgentNameInput"
+                   Text="{Binding EditAgentName, Mode=TwoWay}"
+                   FontSize="{StaticResource FontSizeBase}"
+                   Padding="10,8" />
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <TextBlock Text="description" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+          <TextBox x:Name="EditAgentDescriptionInput"
+                   Text="{Binding EditAgentDescription, Mode=TwoWay}"
+                   PlaceholderText="optional short description"
+                   FontSize="{StaticResource FontSizeBase}"
+                   Padding="10,8"
+                   AcceptsReturn="True"
+                   TextWrapping="Wrap"
+                   MaxHeight="100" />
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0"
+                       Text="environment variables (overrides global)"
+                       FontSize="11.5"
+                       Foreground="{StaticResource TextDim}"
+                       VerticalAlignment="Center" />
+            <Button Grid.Column="1"
+                    Classes="btn-subtle compact"
+                    Content="+ bedrock env"
+                    Command="{Binding AddEditAgentBedrockEnvCommand}"
+                    ToolTip.Tip="fill CLAUDE_CODE_USE_BEDROCK=1 and AWS_REGION defaults" />
+          </Grid>
+          <TextBox x:Name="EditAgentEnvInput"
+                   Classes="mono-input"
+                   Text="{Binding EditAgentEnvText, Mode=TwoWay}"
+                   PlaceholderText="KEY=VALUE (one per line)"
+                   FontSize="{StaticResource FontSizeSm}"
+                   Padding="10,8"
+                   AcceptsReturn="True"
+                   TextWrapping="NoWrap"
+                   Height="104" />
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Classes="btn-primary"
+                  Content="save"
+                  Command="{Binding SaveEditAgentCommand}" />
+          <Button Classes="btn-warning"
+                  Content="save &amp; restart"
+                  IsVisible="{Binding EditAgentIsRunning}"
+                  Command="{Binding SaveAndRestartEditAgentCommand}" />
+          <Button Classes="btn-secondary"
+                  Content="cancel"
+                  Command="{Binding CloseEditAgentCommand}" />
+        </StackPanel>
+
+        <TextBlock Text="enter to save · esc to cancel"
+                   FontSize="11.5"
+                   Foreground="{StaticResource TextMuted}" />
+      </StackPanel>
+    </Border>
+  </Border>
+</UserControl>

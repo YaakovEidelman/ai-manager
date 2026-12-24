@@ -181,12 +181,24 @@ public sealed partial class MainViewModel : ObservableObject
 
         var profileOverride = _userProfileOverride;
         var configuredClaudePath = _config.ClaudePath;
+        var uniqueDirs = _allAgents
+            .Select(a => a.WorkingDirectory)
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         var scanResult = await Task.Run(() =>
         {
             var claudePath = ClaudeLocator.FindClaudeExecutable(configuredClaudePath);
-            var voiceMode = ClaudeSettingsReader.Read(null, profileOverride is not null ? Path.Combine(profileOverride, ".claude") : null).VoiceMode;
+            var claudeRootOverride = profileOverride is not null ? Path.Combine(profileOverride, ".claude") : null;
+            var voiceMode = ClaudeSettingsReader.Read(null, claudeRootOverride).VoiceMode;
             var userSkills = SkillDiscoveryService.DiscoverUserSkills();
-            return (claudePath, voiceMode, userSkills);
+            var settingsByDir = new Dictionary<string, ClaudeUserSettings>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dir in uniqueDirs)
+            {
+                settingsByDir[dir] = ClaudeSettingsReader.Read(dir, claudeRootOverride);
+            }
+
+            return (claudePath, voiceMode, userSkills, settingsByDir);
         }).ConfigureAwait(false);
 
         DispatchToUi(() =>
@@ -194,20 +206,31 @@ public sealed partial class MainViewModel : ObservableObject
             _claudePath = scanResult.claudePath;
             _detectedClaudeVoiceMode = scanResult.voiceMode;
             _userSkills = scanResult.userSkills;
-            RefreshAllAgentsStartupInfo();
+            RefreshAllAgentsStartupInfo(scanResult.settingsByDir);
             RefreshProjectSkills(SelectedAgent?.WorkingDirectory);
             RebuildSlashCommands();
         });
 
-        var pendingAgents = _allAgents.Where(a => !a.HasLoadedTranscript).ToList();
-        foreach (var agent in pendingAgents)
+        await Task.Delay(500).ConfigureAwait(false);
+
+        while (true)
         {
-            if (agent.HasLoadedTranscript)
+            AgentViewModel? next = null;
+            if (SelectedAgent is { HasLoadedTranscript: false } currentSelected)
             {
-                continue;
+                next = currentSelected;
+            }
+            else
+            {
+                next = _allAgents.FirstOrDefault(a => !a.HasLoadedTranscript);
             }
 
-            await agent.EnsureTranscriptLoadedAsync().ConfigureAwait(false);
+            if (next is null)
+            {
+                break;
+            }
+
+            await next.EnsureTranscriptLoadedAsync().ConfigureAwait(false);
             await Task.Delay(25).ConfigureAwait(false);
         }
     }
@@ -243,6 +266,8 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsRightSidebarVisible));
         OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
         OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(ActiveRightSidebarSubagents));
+        OnPropertyChanged(nameof(CompletedRightSidebarSubagents));
         OnPropertyChanged(nameof(RightSidebarWidth));
         OnPropertyChanged(nameof(ThreadDeckToggleLabel));
         OnPropertyChanged(nameof(ThreadDeckChevron));
@@ -256,6 +281,8 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsRightSidebarVisible));
         OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
         OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(ActiveRightSidebarSubagents));
+        OnPropertyChanged(nameof(CompletedRightSidebarSubagents));
         OnPropertyChanged(nameof(RightSidebarWidth));
         OnPropertyChanged(nameof(IsSelectedSideChatWorking));
     }
@@ -268,6 +295,8 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsRightSidebarVisible));
         OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
         OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(ActiveRightSidebarSubagents));
+        OnPropertyChanged(nameof(CompletedRightSidebarSubagents));
         OnPropertyChanged(nameof(RightSidebarWidth));
         OnPropertyChanged(nameof(IsSelectedSideChatWorking));
     }
@@ -281,6 +310,10 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsRightSidebarShowingSideChat => IsSideChatOpen && ActiveSideChat is not null;
     public bool IsRightSidebarShowingSubagents => !IsRightSidebarShowingSideChat && IsThreadDeckVisible;
     public bool IsRightSidebarVisible => IsRightSidebarShowingSideChat || IsThreadDeckVisible;
+    public ObservableCollection<SubagentViewModel>? ActiveRightSidebarSubagents =>
+        IsRightSidebarShowingSubagents ? SelectedAgent?.ActiveFlatSubagents : null;
+    public ObservableCollection<SubagentViewModel>? CompletedRightSidebarSubagents =>
+        IsRightSidebarShowingSubagents ? SelectedAgent?.CompletedFlatSubagents : null;
     public double RightSidebarWidth => IsRightSidebarShowingSideChat ? 388.0 : 264.0;
     public string ThreadDeckToggleLabel => IsThreadDeckVisible ? "hide crew" : "crew";
     public string ThreadDeckChevron => IsThreadDeckVisible ? "\u25b4" : "\u25be";
@@ -1236,6 +1269,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(IsSelectedSideChatWorking));
+        OnPropertyChanged(nameof(ActiveRightSidebarSubagents));
+        OnPropertyChanged(nameof(CompletedRightSidebarSubagents));
         LoadActiveDraft();
     }
 

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using AiManager.Models;
 
@@ -284,25 +286,72 @@ public static class ClaudeProtocol
         }
     }
 
-    private static bool MayContainHandledEventType(ReadOnlySpan<char> span) =>
-        span.IndexOf("\"assistant\"", StringComparison.Ordinal) >= 0 ||
-        span.IndexOf("\"user\"", StringComparison.Ordinal) >= 0 ||
-        span.IndexOf("\"system\"", StringComparison.Ordinal) >= 0 ||
-        span.IndexOf("\"result\"", StringComparison.Ordinal) >= 0 ||
-        span.IndexOf("\"stream_event\"", StringComparison.Ordinal) >= 0 ||
-        span.IndexOf("\"control_request\"", StringComparison.Ordinal) >= 0 ||
-        span.IndexOf("\"control_response\"", StringComparison.Ordinal) >= 0;
+    private static bool IsHandledEventType(ReadOnlySpan<byte> utf8Type) =>
+        utf8Type.SequenceEqual("assistant"u8) ||
+        utf8Type.SequenceEqual("user"u8) ||
+        utf8Type.SequenceEqual("system"u8) ||
+        utf8Type.SequenceEqual("result"u8) ||
+        utf8Type.SequenceEqual("stream_event"u8) ||
+        utf8Type.SequenceEqual("control_request"u8) ||
+        utf8Type.SequenceEqual("control_response"u8);
+
+    private static bool HasHandledTopLevelType(ReadOnlySpan<byte> utf8)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(utf8);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return false;
+            }
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    return false;
+                }
+
+                if (reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    if (reader.ValueTextEquals("type"u8))
+                    {
+                        return reader.Read() &&
+                               reader.TokenType == JsonTokenType.String &&
+                               !reader.HasValueSequence &&
+                               IsHandledEventType(reader.ValueSpan);
+                    }
+
+                    reader.Skip();
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
 
     public static IReadOnlyList<ClaudeEvent> ParseStreamLine(string line)
     {
-        if (string.IsNullOrWhiteSpace(line) || !MayContainHandledEventType(line.AsSpan()))
+        if (string.IsNullOrWhiteSpace(line))
         {
             return [];
         }
 
+        var maxBytes = Encoding.UTF8.GetMaxByteCount(line.Length);
+        var rented = ArrayPool<byte>.Shared.Rent(maxBytes);
         try
         {
-            using var doc = JsonDocument.Parse(line);
+            var byteCount = Encoding.UTF8.GetBytes(line, rented);
+            var utf8Span = rented.AsSpan(0, byteCount);
+            if (!HasHandledTopLevelType(utf8Span))
+            {
+                return [];
+            }
+
+            using var doc = JsonDocument.Parse(new ReadOnlyMemory<byte>(rented, 0, byteCount));
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
@@ -360,6 +409,10 @@ public static class ClaudeProtocol
         catch
         {
             return [];
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
         }
     }
 

@@ -83,7 +83,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         var parseResult = await Task.Run(() =>
         {
-            var snapshot = TranscriptLoader.ParseFileOffThread(path, RawJsonBuffer.MaxEntries);
+            var snapshot = TranscriptLoader.ParseFileOffThread(path, RawJsonBuffer.MaxEntries, sessionId);
             var branch = GitBranchReader.ReadBranch(workDir);
             return (snapshot, branch);
         }).ConfigureAwait(false);
@@ -132,22 +132,29 @@ public sealed partial class AgentViewModel : ObservableObject
             SyncUsagePropertiesFromTracker();
 
             _builder = snapshot.Builder;
-            Items.Clear();
-            foreach (var item in snapshot.Items)
+            Items.ReplaceAll(snapshot.Items);
+
+            _suppressMetadataNotifications = true;
+            try
             {
-                Items.Add(item);
+                foreach (var ev in snapshot.MetadataEvents)
+                {
+                    ApplyMetadataEvent(ev);
+                }
+            }
+            finally
+            {
+                _suppressMetadataNotifications = false;
             }
 
-            foreach (var ev in snapshot.MetadataEvents)
-            {
-                ApplyMetadataEvent(ev);
-            }
+            SyncUsagePropertiesFromTracker();
+            NotifyTodoStateChanged();
 
             _rawJson.LoadLines(snapshot.TailRawLines, snapshot.TotalRawLines);
             OnPropertyChanged(nameof(HasRawJsonEntries));
             OnPropertyChanged(nameof(RawJsonCountText));
             OnPropertyChanged(nameof(RawJsonButtonLabel));
-            LoadHistoricalSubagentsFromDisk(transcriptPath);
+            ApplyHistoricalSubagentSnapshots(snapshot.HistoricalSubagents);
             GitBranch = branch;
             _hasLoadedTranscript = true;
             NotifyTasksChanged();
@@ -211,18 +218,26 @@ public sealed partial class AgentViewModel : ObservableObject
         NotifyTodoStateChanged();
         _usageTracker.Reset(ModelName);
         SyncUsagePropertiesFromTracker();
-        var pendingLines = new Queue<string>(RawJsonBuffer.MaxEntries + 1);
-        var totalLines = 0;
-        TranscriptLoader.LoadFromFile(transcriptPath, Items, _builder, ApplyMetadataEvent, line =>
+        var snapshot = TranscriptLoader.ParseFileOffThread(transcriptPath, RawJsonBuffer.MaxEntries);
+        _builder = snapshot.Builder;
+        Items.ReplaceAll(snapshot.Items);
+
+        _suppressMetadataNotifications = true;
+        try
         {
-            totalLines++;
-            pendingLines.Enqueue(line);
-            if (pendingLines.Count > RawJsonBuffer.MaxEntries)
+            foreach (var ev in snapshot.MetadataEvents)
             {
-                pendingLines.Dequeue();
+                ApplyMetadataEvent(ev);
             }
-        });
-        _rawJson.LoadLines(pendingLines, totalLines);
+        }
+        finally
+        {
+            _suppressMetadataNotifications = false;
+        }
+
+        SyncUsagePropertiesFromTracker();
+        NotifyTodoStateChanged();
+        _rawJson.LoadLines(snapshot.TailRawLines, snapshot.TotalRawLines);
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
@@ -297,7 +312,10 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     _todoTracker.ApplyReplaced(todoEv.Todos);
                     IsTodoPanelDismissed = false;
-                    NotifyTodoStateChanged();
+                    if (!_suppressMetadataNotifications)
+                    {
+                        NotifyTodoStateChanged();
+                    }
                 }
                 break;
 
@@ -310,7 +328,10 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     _todoTracker.ApplyTaskCreated(createTaskEv.ToolUseId, createTaskEv.Subject, createTaskEv.ActiveForm);
                     IsTodoPanelDismissed = false;
-                    NotifyTodoStateChanged();
+                    if (!_suppressMetadataNotifications)
+                    {
+                        NotifyTodoStateChanged();
+                    }
                 }
                 break;
 
@@ -319,7 +340,8 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     FindSubagent(updateTaskEv.ParentToolUseId)?.ApplyTodoEvent(updateTaskEv);
                 }
-                else if (_todoTracker.ApplyTaskUpdated(updateTaskEv.TaskId, updateTaskEv.Status, updateTaskEv.Subject, updateTaskEv.ActiveForm))
+                else if (_todoTracker.ApplyTaskUpdated(updateTaskEv.TaskId, updateTaskEv.Status, updateTaskEv.Subject, updateTaskEv.ActiveForm) &&
+                         !_suppressMetadataNotifications)
                 {
                     NotifyTodoStateChanged();
                 }
@@ -330,7 +352,8 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     FindSubagent(resEv.ParentToolUseId)?.ApplyTodoEvent(resEv);
                 }
-                else if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.Preview))
+                else if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.Preview) &&
+                         !_suppressMetadataNotifications)
                 {
                     NotifyTodoStateChanged();
                 }

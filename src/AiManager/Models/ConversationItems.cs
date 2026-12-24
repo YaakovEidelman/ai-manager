@@ -267,7 +267,10 @@ public sealed partial class ToolActivityGroupItem : ConversationItem
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PrefixSymbol))]
     [NotifyPropertyChangedFor(nameof(SummaryLine))]
+    [NotifyPropertyChangedFor(nameof(VisibleEntries))]
     private bool _isExpanded;
+
+    public IReadOnlyList<ToolCallEntry>? VisibleEntries => IsExpanded ? Entries : null;
 
     public string PrefixSymbol => IsExpanded ? "▾" : "▸";
 

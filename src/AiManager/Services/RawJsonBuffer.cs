@@ -8,15 +8,37 @@ public sealed class RawJsonBuffer
     public const int MaxEntries = 500;
     public const int MaxRailItems = 12;
 
+    private readonly ObservableCollection<RawJsonEntry> _entries = [];
+    private readonly ObservableCollection<RawJsonRailItem> _railItems = [];
+    private List<string>? _pendingLines;
+    private int _pendingStartSequence;
     private int _sequence;
 
-    public ObservableCollection<RawJsonEntry> Entries { get; } = [];
-    public ObservableCollection<RawJsonRailItem> RailItems { get; } = [];
+    public ObservableCollection<RawJsonEntry> Entries
+    {
+        get
+        {
+            EnsureMaterialized();
+            return _entries;
+        }
+    }
+
+    public ObservableCollection<RawJsonRailItem> RailItems
+    {
+        get
+        {
+            EnsureMaterialized();
+            return _railItems;
+        }
+    }
+
     public event Action<RawJsonEntry>? EntryAdded;
 
-    public bool HasEntries => Entries.Count > 0;
-    public string CountText => Entries.Count.ToString();
-    public string ButtonLabel => HasEntries ? $"raw json ({Entries.Count})" : "raw json";
+    private int PendingOrMaterializedCount => _pendingLines?.Count ?? _entries.Count;
+    public bool IsMaterialized => _pendingLines is null;
+    public bool HasEntries => PendingOrMaterializedCount > 0;
+    public string CountText => PendingOrMaterializedCount.ToString();
+    public string ButtonLabel => HasEntries ? $"raw json ({PendingOrMaterializedCount})" : "raw json";
 
     public RawJsonEntry? ParseNext(string line)
     {
@@ -31,21 +53,22 @@ public sealed class RawJsonBuffer
 
     public void AppendEntry(RawJsonEntry entry)
     {
-        Entries.Add(entry);
-        while (Entries.Count > MaxEntries)
+        EnsureMaterialized();
+        _entries.Add(entry);
+        while (_entries.Count > MaxEntries)
         {
-            Entries.RemoveAt(0);
+            _entries.RemoveAt(0);
         }
 
-        RailItems.Add(new RawJsonRailItem
+        _railItems.Add(new RawJsonRailItem
         {
             Entry = entry,
             TooltipText = entry.TooltipText,
             IsLlmOutput = entry.IsLlmOutput
         });
-        while (RailItems.Count > MaxRailItems)
+        while (_railItems.Count > MaxRailItems)
         {
-            RailItems.RemoveAt(0);
+            _railItems.RemoveAt(0);
         }
 
         EntryAdded?.Invoke(entry);
@@ -53,6 +76,7 @@ public sealed class RawJsonBuffer
 
     public RawJsonEntry? AppendLine(string line)
     {
+        EnsureMaterialized();
         var entry = ParseNext(line);
         if (entry is null)
         {
@@ -67,22 +91,43 @@ public sealed class RawJsonBuffer
     {
         Clear();
         Interlocked.Exchange(ref _sequence, totalLinesCount);
-        var seq = totalLinesCount - tailLines.Count;
-        foreach (var line in tailLines)
+        if (tailLines.Count == 0)
         {
-            Entries.Add(RawJsonEntry.Parse(line, ++seq));
+            return;
         }
 
-        foreach (var railItem in RawJsonRailItem.BuildRailItems(Entries))
+        _pendingLines = [.. tailLines];
+        _pendingStartSequence = totalLinesCount - _pendingLines.Count;
+    }
+
+    public void EnsureMaterialized()
+    {
+        var pending = _pendingLines;
+        if (pending is null)
         {
-            RailItems.Add(railItem);
+            return;
+        }
+
+        _pendingLines = null;
+        var seq = _pendingStartSequence;
+        _pendingStartSequence = 0;
+        foreach (var line in pending)
+        {
+            _entries.Add(RawJsonEntry.Parse(line, ++seq));
+        }
+
+        foreach (var railItem in RawJsonRailItem.BuildRailItems(_entries))
+        {
+            _railItems.Add(railItem);
         }
     }
 
     public void Clear()
     {
-        Entries.Clear();
-        RailItems.Clear();
+        _pendingLines = null;
+        _pendingStartSequence = 0;
+        _entries.Clear();
+        _railItems.Clear();
         Interlocked.Exchange(ref _sequence, 0);
     }
 }

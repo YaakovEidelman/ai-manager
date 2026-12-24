@@ -385,6 +385,14 @@ public sealed partial class MainWindow : Window
 
         loadEarlierBtn.Click += (_, _) => PrependOlderMessagesPreservingScroll(slot);
         displayWindow.HiddenCountChanged += () => UpdateLoadEarlierButton(slot);
+        displayWindow.TailRebuilt += () =>
+        {
+            var currentVersion = isSubagent ? _subagentSwitchVersion : _agentSwitchVersion;
+            if (IsSlotStillCurrent(slot, currentVersion, isSubagent))
+            {
+                RestoreColdSlotScroll(slot, scrollState, currentVersion, isSubagent);
+            }
+        };
         scroll.AddHandler(InputElement.PointerWheelChangedEvent, (_, args) => OnSlotPointerWheelChanged(slot, args), RoutingStrategies.Tunnel);
         scroll.ScrollChanged += (_, args) => OnSlotScrollChanged(slot, args);
         return slot;
@@ -659,16 +667,21 @@ public sealed partial class MainWindow : Window
         QueueActiveDotUpdate(slot.IsSubagent);
 
         if (slot.HasCompletedInitialLayout &&
+            slot.UserScrolledManually &&
+            e.OffsetDelta.Y < -0.5 &&
             !slot.IsLoadingEarlier &&
             slot.DisplayWindow.HasHiddenItems &&
-            slot.Scroll.Offset.Y <= 360)
+            slot.Scroll.Offset.Y <= 360 &&
+            GetOwnerScrollState(slot.Owner) is not { IsPinnedToBottom: true })
         {
             Dispatcher.UIThread.Post(() =>
             {
                 if (slot.Scroll.IsVisible &&
+                    slot.UserScrolledManually &&
                     !slot.IsLoadingEarlier &&
                     slot.DisplayWindow.HasHiddenItems &&
-                    slot.Scroll.Offset.Y <= 360)
+                    slot.Scroll.Offset.Y <= 360 &&
+                    GetOwnerScrollState(slot.Owner) is not { IsPinnedToBottom: true })
                 {
                     PrependOlderMessagesPreservingScroll(slot);
                 }
@@ -821,11 +834,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void PaletteList_PointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        ViewModel?.ExecuteSelectedPaletteItem();
-    }
-
     private void Backdrop_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (ViewModel is null)
@@ -866,7 +874,7 @@ public sealed partial class MainWindow : Window
         if (ViewModel is not null)
         {
             _ = ViewModel.OpenSessionsManagerAsync();
-            Dispatcher.UIThread.Post(() => SessionsSearchInput.Focus(), DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() => EnsureSessionsManagerModal().FocusSearchInput(), DispatcherPriority.Background);
         }
     }
 
@@ -881,75 +889,8 @@ public sealed partial class MainWindow : Window
         ViewModel?.OpenSettings();
     }
 
-    private void RefreshSessions_Click(object? sender, RoutedEventArgs e)
-    {
-        if (ViewModel is not null)
-        {
-            _ = ViewModel.OpenSessionsManagerAsync();
-        }
-    }
-
-    private void SessionCheck_PointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (sender is Border { DataContext: SessionItemViewModel item } && ViewModel is not null)
-        {
-            var extendRange = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-            ViewModel.SessionsManager.ToggleChecked(item, extendRange);
-            e.Handled = true;
-        }
-    }
-
-    private void SessionsList_DoubleTapped(object? sender, TappedEventArgs e)
-    {
-        if (IsInsideCheckHit(e.Source as Visual))
-        {
-            return;
-        }
-
-        if (ViewModel?.SessionsManager.SelectedSession is not null)
-        {
-            _ = ViewModel.SessionsManager.OpenSelectedAsync();
-        }
-    }
-
-    private static bool IsInsideCheckHit(Visual? source)
-    {
-        var current = source;
-        while (current is not null)
-        {
-            if (current is Border { Name: "SessionCheckHit" })
-            {
-                return true;
-            }
-
-            current = current.GetVisualParent();
-        }
-
-        return false;
-    }
-
     private void ModalCard_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         e.Handled = true;
-    }
-
-    private async void BrowseFolder_Click(object? sender, RoutedEventArgs e)
-    {
-        if (ViewModel is null)
-        {
-            return;
-        }
-
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "Select working folder",
-            AllowMultiple = false
-        });
-
-        var first = folders.FirstOrDefault();
-        if (first is not null)
-        {
-            ViewModel.NewAgentFolder = first.Path.LocalPath;
-        }
     }
 }

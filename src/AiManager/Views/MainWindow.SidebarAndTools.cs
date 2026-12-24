@@ -999,7 +999,7 @@ public sealed partial class MainWindow : Window
         if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
         {
             ViewModel.OpenEditAgentFor(agent);
-            Dispatcher.UIThread.Post(() => EditAgentNameInput.Focus(), DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() => EnsureEditAgentModal().FocusNameInput(), DispatcherPriority.Background);
         }
     }
 
@@ -1073,7 +1073,7 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             ViewModel.OpenNewAgentForGroup(group.Name);
-            Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() => EnsureNewAgentModal().FocusNameInput(), DispatcherPriority.Background);
         }
     }
 
@@ -1082,7 +1082,7 @@ public sealed partial class MainWindow : Window
         if (ViewModel is not null)
         {
             ViewModel.OpenNewAgent();
-            Dispatcher.UIThread.Post(() => NewAgentNameInput.Focus(), DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() => EnsureNewAgentModal().FocusNameInput(), DispatcherPriority.Background);
         }
     }
 

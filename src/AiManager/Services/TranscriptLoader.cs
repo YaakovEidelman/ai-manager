@@ -1,7 +1,17 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using AiManager.Models;
 
 namespace AiManager.Services;
+
+public sealed record HistoricalSubagentSnapshot(
+    string FilePath,
+    string TaskId,
+    string ToolUseId,
+    string Description,
+    string SubagentType,
+    int SpawnDepth,
+    string? ParentSubagentId);
 
 public sealed class ParsedTranscriptSnapshot
 {
@@ -10,13 +20,15 @@ public sealed class ParsedTranscriptSnapshot
     public required List<string> TailRawLines { get; init; }
     public required int TotalRawLines { get; init; }
     public required ConversationBuilder Builder { get; init; }
+    public List<HistoricalSubagentSnapshot> HistoricalSubagents { get; init; } = [];
 }
 
 public static class TranscriptLoader
 {
     public static ParsedTranscriptSnapshot ParseFileOffThread(
         string transcriptPath,
-        int maxRawJsonLines = RawJsonBuffer.MaxEntries)
+        int maxRawJsonLines = RawJsonBuffer.MaxEntries,
+        string? sessionId = null)
     {
         var builder = new ConversationBuilder { EnableLiveReveal = false };
         var tempItems = new ObservableCollection<ConversationItem>();
@@ -54,14 +66,114 @@ public static class TranscriptLoader
             builder.CompletePendingTurn(tempItems, markAsTrailing: true);
         }
 
+        var historicalSubagents = !string.IsNullOrWhiteSpace(sessionId)
+            ? ScanHistoricalSubagents(transcriptPath, sessionId)
+            : [];
+
         return new ParsedTranscriptSnapshot
         {
             Items = [.. tempItems],
             MetadataEvents = metadataEvents,
             TailRawLines = [.. pendingLines],
             TotalRawLines = totalLines,
-            Builder = builder
+            Builder = builder,
+            HistoricalSubagents = historicalSubagents
         };
+    }
+
+    public static List<HistoricalSubagentSnapshot> ScanHistoricalSubagents(string parentTranscriptPath, string? sessionId)
+    {
+        var parentDir = Path.GetDirectoryName(parentTranscriptPath);
+        if (string.IsNullOrWhiteSpace(parentDir) || string.IsNullOrWhiteSpace(sessionId))
+        {
+            return [];
+        }
+
+        var subDir = Path.Combine(parentDir, sessionId, "subagents");
+        if (!Directory.Exists(subDir))
+        {
+            return [];
+        }
+
+        List<string> jsonlFiles;
+        try
+        {
+            jsonlFiles = Directory.EnumerateFiles(subDir, "agent-*.jsonl", SearchOption.TopDirectoryOnly)
+                .OrderBy(f => File.GetLastWriteTimeUtc(f))
+                .ToList();
+        }
+        catch
+        {
+            return [];
+        }
+
+        var result = new List<HistoricalSubagentSnapshot>(jsonlFiles.Count);
+        foreach (var filePath in jsonlFiles)
+        {
+            var fileName = Path.GetFileNameWithoutExtension(filePath);
+            var taskId = fileName.StartsWith("agent-", StringComparison.Ordinal) ? fileName[6..] : fileName;
+            var metaPath = Path.Combine(subDir, $"{fileName}.meta.json");
+
+            var subagentType = "Agent";
+            var description = taskId;
+            var toolUseId = taskId;
+            var spawnDepth = 1;
+            string? parentSubagentId = null;
+
+            if (File.Exists(metaPath))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("agentType", out var at) && at.ValueKind == JsonValueKind.String)
+                    {
+                        subagentType = at.GetString() ?? subagentType;
+                    }
+
+                    if (root.TryGetProperty("description", out var desc) && desc.ValueKind == JsonValueKind.String)
+                    {
+                        description = desc.GetString() ?? description;
+                    }
+
+                    if (root.TryGetProperty("toolUseId", out var tuid) && tuid.ValueKind == JsonValueKind.String)
+                    {
+                        toolUseId = tuid.GetString() ?? toolUseId;
+                    }
+
+                    if (root.TryGetProperty("spawnDepth", out var sd) && sd.ValueKind == JsonValueKind.Number && sd.TryGetInt32(out var depth))
+                    {
+                        spawnDepth = depth;
+                    }
+
+                    parentSubagentId = ReadOptionalString(root, "parentToolUseId")
+                        ?? ReadOptionalString(root, "parent_tool_use_id")
+                        ?? ReadOptionalString(root, "parentTaskId")
+                        ?? ReadOptionalString(root, "parentAgentId");
+                }
+                catch
+                {
+                }
+            }
+
+            result.Add(new HistoricalSubagentSnapshot(
+                filePath,
+                taskId,
+                toolUseId,
+                description,
+                subagentType,
+                spawnDepth,
+                parentSubagentId));
+        }
+
+        return result;
+    }
+
+    private static string? ReadOptionalString(JsonElement root, string propName)
+    {
+        return root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
     }
 
     public static void LoadFromFile(

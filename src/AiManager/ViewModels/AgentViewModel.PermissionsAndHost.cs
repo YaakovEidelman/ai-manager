@@ -572,6 +572,7 @@ public sealed partial class AgentViewModel : ObservableObject
         var lastActivityAfterTurnResult = false;
         var endedWithTurnResult = false;
         _isReplayingHostBuffer = true;
+        _suppressItemsChanged = true;
         try
         {
             foreach (var line in payload.BufferedLines)
@@ -610,7 +611,9 @@ public sealed partial class AgentViewModel : ObservableObject
         }
         finally
         {
+            _suppressItemsChanged = false;
             _isReplayingHostBuffer = false;
+            RebuildUserMessageDots();
         }
 
         foreach (var reqId in resolvedIds)

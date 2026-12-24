@@ -37,9 +37,12 @@ public sealed class App : Application
             catch
             {
             }
-            _ = _mainViewModel.InitializeBackgroundStartupAsync();
-            _ = _mainViewModel.InitializeHostAsync();
-            _ = _mainViewModel.RefreshAvailableModelsAsync();
+            Dispatcher.UIThread.Post(() =>
+            {
+                _ = _mainViewModel.InitializeBackgroundStartupAsync();
+                _ = _mainViewModel.InitializeHostAsync();
+                _ = _mainViewModel.RefreshAvailableModelsAsync();
+            }, DispatcherPriority.Background);
         }
 
         base.OnFrameworkInitializationCompleted();

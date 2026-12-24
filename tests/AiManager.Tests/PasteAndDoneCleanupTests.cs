@@ -27,11 +27,16 @@ public sealed class PasteAndDoneCleanupTests
     [Fact]
     public void MainWindowInputs_EnableAcceptsReturnForMultiLinePaste()
     {
-        var xamlPath = Path.Combine(FindRepoRoot(), "src", "AiManager", "Views", "MainWindow.axaml");
-        var xaml = File.ReadAllText(xamlPath);
-
-        foreach (var boxName in new[] { "MessageInput", "EditAgentDescriptionInput" })
+        var viewsDir = Path.Combine(FindRepoRoot(), "src", "AiManager", "Views");
+        var targets = new[]
         {
+            (Path.Combine(viewsDir, "MainWindow.axaml"), "MessageInput"),
+            (Path.Combine(viewsDir, "Modals", "EditAgentModalView.axaml"), "EditAgentDescriptionInput")
+        };
+
+        foreach (var (xamlPath, boxName) in targets)
+        {
+            var xaml = File.ReadAllText(xamlPath);
             var match = Regex.Match(xaml, $@"<TextBox[^>]*x:Name=""{boxName}""[^>]*/>", RegexOptions.Singleline);
             Assert.True(match.Success, $"Missing TextBox {boxName}");
             Assert.Contains("AcceptsReturn=\"True\"", match.Value, StringComparison.Ordinal);

@@ -10,7 +10,7 @@ namespace AiManager.ViewModels;
 
 public sealed partial class SubagentViewModel : ObservableObject
 {
-    private readonly ConversationBuilder _builder = new(acceptSubagentEvents: true);
+    private ConversationBuilder _builder = new(acceptSubagentEvents: true);
     private readonly TodoListTracker _todoTracker = new();
     private readonly RawJsonBuffer _rawJson = new();
     private bool _transcriptLoaded;
@@ -54,7 +54,7 @@ public sealed partial class SubagentViewModel : ObservableObject
     public DateTimeOffset? LastCacheActivityUtc { get; private set; }
     public TimeSpan CacheTtl { get; private set; } = PromptCacheHelper.DefaultTtl;
 
-    public ObservableCollection<ConversationItem> Items { get; } = [];
+    public BulkObservableCollection<ConversationItem> Items { get; } = [];
     public ObservableCollection<UserMessageDotViewModel> UserMessageDots { get; } = [];
     public ObservableCollection<SubagentViewModel> ChildSubagents { get; } = [];
     public ObservableCollection<SubagentViewModel> VisibleChildSubagents { get; } = [];
@@ -530,9 +530,21 @@ public sealed partial class SubagentViewModel : ObservableObject
         _todoTracker.Clear();
         IsTodoPanelDismissed = false;
         NotifyTodoStateChanged();
-        var pendingLines = new Queue<string>(RawJsonBuffer.MaxEntries + 1);
-        var totalLines = 0;
-        TranscriptLoader.LoadFromFile(TranscriptFilePath, Items, _builder, ev =>
+        var snapshot = TranscriptLoader.ParseFileOffThread(TranscriptFilePath, RawJsonBuffer.MaxEntries);
+        _builder = snapshot.Builder;
+        if (!string.IsNullOrWhiteSpace(InitialPrompt) &&
+            !snapshot.Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), InitialPrompt, StringComparison.Ordinal)))
+        {
+            snapshot.Items.Insert(0, new UserMessageItem
+            {
+                Text = InitialPrompt,
+                ParentToolUseId = ToolUseId,
+                Timestamp = _initialPromptTimestamp
+            });
+        }
+
+        Items.ReplaceAll(snapshot.Items);
+        foreach (var ev in snapshot.MetadataEvents)
         {
             if (ev is UsageUpdateEvent usageEv)
             {
@@ -546,31 +558,13 @@ public sealed partial class SubagentViewModel : ObservableObject
             {
                 ApplyTodoEvent(ev);
             }
-        }, line =>
-        {
-            totalLines++;
-            pendingLines.Enqueue(line);
-            if (pendingLines.Count > RawJsonBuffer.MaxEntries)
-            {
-                pendingLines.Dequeue();
-            }
-        });
-        _rawJson.LoadLines(pendingLines, totalLines);
+        }
+
+        _rawJson.LoadLines(snapshot.TailRawLines, snapshot.TotalRawLines);
 
         OnPropertyChanged(nameof(HasRawJsonEntries));
         OnPropertyChanged(nameof(RawJsonCountText));
         OnPropertyChanged(nameof(RawJsonButtonLabel));
-        if (!string.IsNullOrWhiteSpace(InitialPrompt) &&
-            !Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), InitialPrompt, StringComparison.Ordinal)))
-        {
-            Items.Insert(0, new UserMessageItem
-            {
-                Text = InitialPrompt,
-                ParentToolUseId = ToolUseId,
-                Timestamp = _initialPromptTimestamp
-            });
-        }
-
         ConversationUpdated?.Invoke(this);
     }
 

@@ -94,6 +94,10 @@ public sealed partial class MainWindow : Window
     private AiManager.Views.Modals.HostModalView? _hostModal;
     private AiManager.Views.Modals.ConfirmModalsView? _confirmModals;
     private AiManager.Views.Modals.GitDiffModalView? _gitDiffModal;
+    private AiManager.Views.Modals.SessionsManagerModalView? _sessionsManagerModal;
+    private AiManager.Views.Modals.NewAgentModalView? _newAgentModal;
+    private AiManager.Views.Modals.EditAgentModalView? _editAgentModal;
+    private AiManager.Views.Modals.CommandPaletteModalView? _commandPaletteModal;
 
     private AiManager.Views.Modals.SettingsModalView EnsureSettingsModal()
     {
@@ -194,6 +198,50 @@ public sealed partial class MainWindow : Window
         return _gitDiffModal;
     }
 
+    private AiManager.Views.Modals.SessionsManagerModalView EnsureSessionsManagerModal()
+    {
+        if (_sessionsManagerModal is null)
+        {
+            _sessionsManagerModal = new AiManager.Views.Modals.SessionsManagerModalView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_sessionsManagerModal);
+        }
+
+        return _sessionsManagerModal;
+    }
+
+    private AiManager.Views.Modals.NewAgentModalView EnsureNewAgentModal()
+    {
+        if (_newAgentModal is null)
+        {
+            _newAgentModal = new AiManager.Views.Modals.NewAgentModalView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_newAgentModal);
+        }
+
+        return _newAgentModal;
+    }
+
+    private AiManager.Views.Modals.EditAgentModalView EnsureEditAgentModal()
+    {
+        if (_editAgentModal is null)
+        {
+            _editAgentModal = new AiManager.Views.Modals.EditAgentModalView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_editAgentModal);
+        }
+
+        return _editAgentModal;
+    }
+
+    private AiManager.Views.Modals.CommandPaletteModalView EnsureCommandPaletteModal()
+    {
+        if (_commandPaletteModal is null)
+        {
+            _commandPaletteModal = new AiManager.Views.Modals.CommandPaletteModalView { DataContext = ViewModel };
+            ModalOverlayHost.Children.Add(_commandPaletteModal);
+        }
+
+        return _commandPaletteModal;
+    }
+
     private void SyncMaterializedModalContexts(MainViewModel? vm)
     {
         if (_settingsModal is not null) _settingsModal.DataContext = vm;
@@ -205,6 +253,10 @@ public sealed partial class MainWindow : Window
         if (_hostModal is not null) _hostModal.DataContext = vm;
         if (_confirmModals is not null) _confirmModals.DataContext = vm;
         if (_gitDiffModal is not null) _gitDiffModal.DataContext = vm?.GitDiff;
+        if (_sessionsManagerModal is not null) _sessionsManagerModal.DataContext = vm;
+        if (_newAgentModal is not null) _newAgentModal.DataContext = vm;
+        if (_editAgentModal is not null) _editAgentModal.DataContext = vm;
+        if (_commandPaletteModal is not null) _commandPaletteModal.DataContext = vm;
     }
 
     private void OnGitDiffPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -638,6 +690,46 @@ public sealed partial class MainWindow : Window
                 {
                     Dispatcher.UIThread.Post(() => EnsureRawJsonModal().ScrollEntryIntoView(selectedEntry), DispatcherPriority.Render);
                 }
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsSessionsManagerOpen))
+        {
+            if (ViewModel.IsSessionsManagerOpen)
+            {
+                EnsureSessionsManagerModal();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsNewAgentOpen))
+        {
+            if (ViewModel.IsNewAgentOpen)
+            {
+                EnsureNewAgentModal();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsEditAgentOpen))
+        {
+            if (ViewModel.IsEditAgentOpen)
+            {
+                EnsureEditAgentModal();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.IsPaletteOpen))
+        {
+            if (ViewModel.IsPaletteOpen)
+            {
+                EnsureCommandPaletteModal();
             }
 
             return;

@@ -516,7 +516,7 @@ public sealed partial class MainViewModel : ObservableObject
                (claudeWrite.HasValue && claudeWrite.Value > _lastModelsRefreshClaudeWriteUtc.Value);
     }
 
-    public async Task RefreshAvailableModelsAsync(CancellationToken cancellationToken = default)
+    public async Task RefreshAvailableModelsAsync(CancellationToken cancellationToken = default, bool force = false)
     {
         if (IsRefreshingModels)
         {
@@ -526,15 +526,32 @@ public sealed partial class MainViewModel : ObservableObject
         IsRefreshingModels = true;
         try
         {
-            _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-            var claudeWriteUtc = TryGetFileLastWriteUtc(_claudePath);
-            var models = await ClaudeModelDiscoveryService.FetchModelsAsync(
-                _claudePath,
-                _config.Environment,
-                cancellationToken).ConfigureAwait(false);
-            if (models.Count > 0)
+            var configuredClaudePath = _config.ClaudePath;
+            var cachedClaudePath = _claudePath;
+            var lastCacheWriteUtc = _lastLoadedModelsCacheWriteUtc;
+            var env = _config.Environment;
+            var discoveryResult = await Task.Run(async () =>
             {
-                DispatchToUi(() => MergeAvailableModels(models, fromAuthoritativeDiscovery: true, claudeWriteUtc: claudeWriteUtc));
+                var claudePath = cachedClaudePath ?? ClaudeLocator.FindClaudeExecutable(configuredClaudePath);
+                var claudeWriteUtc = TryGetFileLastWriteUtc(claudePath);
+                if (!force &&
+                    lastCacheWriteUtc.HasValue &&
+                    (!claudeWriteUtc.HasValue || claudeWriteUtc.Value <= lastCacheWriteUtc.Value))
+                {
+                    return (claudePath, claudeWriteUtc, Models: new List<ModelOptionInfo>());
+                }
+
+                var models = await ClaudeModelDiscoveryService.FetchModelsAsync(
+                    claudePath,
+                    env,
+                    cancellationToken).ConfigureAwait(false);
+                return (claudePath, claudeWriteUtc, Models: models);
+            }, cancellationToken).ConfigureAwait(false);
+
+            _claudePath ??= discoveryResult.claudePath;
+            if (discoveryResult.Models.Count > 0)
+            {
+                DispatchToUi(() => MergeAvailableModels(discoveryResult.Models, fromAuthoritativeDiscovery: true, claudeWriteUtc: discoveryResult.claudeWriteUtc));
             }
         }
         finally
@@ -620,11 +637,17 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private void RefreshAllAgentsStartupInfo()
+    private void RefreshAllAgentsStartupInfo(IReadOnlyDictionary<string, ClaudeUserSettings>? preloadedSettings = null)
     {
         foreach (var agent in _allAgents)
         {
-            agent.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels);
+            ClaudeUserSettings? preloaded = null;
+            if (preloadedSettings is not null && !string.IsNullOrWhiteSpace(agent.WorkingDirectory))
+            {
+                preloadedSettings.TryGetValue(agent.WorkingDirectory, out preloaded);
+            }
+
+            agent.ApplyStartupInfo(_config.Environment, _config.PermissionMode, _availableModels, preloadedSettings: preloaded);
         }
     }
 
@@ -682,7 +705,7 @@ public sealed partial class MainViewModel : ObservableObject
             new("Cycle Permission Mode", Keybinds.GetDisplayShortcut(AppAction.CyclePermissionMode), "permission mode auto manual accept edits plan", () => _ = CycleSelectedPermissionModeAsync()),
             new("Switch Model", Keybinds.GetDisplayShortcut(AppAction.SwitchModel), "model opus sonnet haiku fable switch", () => OpenModelSwitcherRequested?.Invoke()),
             new("Switch Thinking Effort Level", string.Empty, "thinking effort low medium high xhigh max auto reasoning", () => OpenEffortSwitcherRequested?.Invoke()),
-            new("Refresh Models from Claude CLI", string.Empty, "model refresh reload discover latest opus", () => _ = RefreshAvailableModelsAsync()),
+            new("Refresh Models from Claude CLI", string.Empty, "model refresh reload discover latest opus", () => _ = RefreshAvailableModelsAsync(force: true)),
             new("Toggle Remote Control", Keybinds.GetDisplayShortcut(AppAction.ToggleRemoteControl), "remote control mobile browser phone bridge", () => _ = ToggleSelectedRemoteControlAsync(announceUrl: true)),
             new("Toggle Session Notes", Keybinds.GetDisplayShortcut(AppAction.ToggleNotes), "notes memo scratchpad write", () =>
             {

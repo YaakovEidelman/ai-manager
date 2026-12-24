@@ -686,6 +686,8 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsRightSidebarVisible));
         OnPropertyChanged(nameof(IsRightSidebarShowingSideChat));
         OnPropertyChanged(nameof(IsRightSidebarShowingSubagents));
+        OnPropertyChanged(nameof(ActiveRightSidebarSubagents));
+        OnPropertyChanged(nameof(CompletedRightSidebarSubagents));
         OnPropertyChanged(nameof(RightSidebarWidth));
         OnPropertyChanged(nameof(ThreadDeckToggleLabel));
         OnPropertyChanged(nameof(ThreadDeckChevron));
