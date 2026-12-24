@@ -21,4 +21,8 @@ public sealed class AppConfig
     public int? AutoApprovePermissionDelaySeconds { get; set; }
     public string? VoiceMode { get; set; }
     public string? WhisperModel { get; set; }
+    public bool? NotifyOnAgentDone { get; set; }
+    public bool? NotifyOnAgentNeedsYou { get; set; }
+    public bool? NotifySoundEnabled { get; set; }
+    public bool? NotifyOnlyWhenUnfocused { get; set; }
 }

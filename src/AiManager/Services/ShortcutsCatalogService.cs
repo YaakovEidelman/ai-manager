@@ -47,6 +47,7 @@ public static class ShortcutsCatalogService
                     FromAction(registry, "Chat & Tools", AppAction.OpenPromptInspector, "Prompt & Memory Inspector", "Inspect the system prompt and memory hierarchy for the active agent."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenArtifacts, "Claude Artifacts", "Open Claude Artifacts in your default web browser."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenSearch, "Search Chats & Text", "Search across messages, tool output, notes, and session history."),
+                    FromAction(registry, "Chat & Tools", AppAction.OpenChangedFiles, "Changed Files & Git Diff", "View modified files and line-by-line git diffs for the active chat's workspace."),
                     FromAction(registry, "Chat & Tools", AppAction.OpenRawJson, "Raw JSON Inspector", "Open or close the raw JSON stream inspector."),
                     FromAction(registry, "Chat & Tools", AppAction.ToggleRemoteControl, "Toggle Remote Control", "Connect or manage Claude Remote Control for the selected session."),
                     FromAction(registry, "Chat & Tools", AppAction.CompactConversation, "Compact Conversation Context", "Compact conversation history to free up context tokens."),

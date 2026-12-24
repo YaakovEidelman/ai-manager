@@ -1,0 +1,219 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             xmlns:m="using:AiManager.Models"
+             xmlns:s="using:AiManager.Services"
+             xmlns:ctrl="using:AiManager.Controls"
+             x:Class="AiManager.Views.Modals.RawJsonModalView"
+             x:DataType="vm:MainViewModel">
+  <Grid>
+    <Border IsVisible="{Binding IsRawJsonModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Margin="18,16"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="modal-header">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8">
+              <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Text="{Binding RawJsonModalTitle}"
+                           FontSize="{StaticResource FontSizeMd}"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimary}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding RawJsonModalSummary}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextDim}" />
+              </StackPanel>
+
+              <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Classes="btn-secondary compact"
+                        Content="{Binding RawJsonFormatToggleLabel}"
+                        Command="{Binding ToggleRawJsonFormatCommand}" />
+                <Button Classes="btn-secondary compact"
+                        Content="Close"
+                        Command="{Binding CloseRawJsonModalCommand}" />
+              </StackPanel>
+
+              <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterAll}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="all">
+                    <TextBlock Text="all" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterAssistant}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="assistant">
+                    <TextBlock Text="assistant" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterResult}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="result">
+                    <TextBlock Text="result" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterSystem}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="system">
+                    <TextBlock Text="system" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterUser}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="user">
+                    <TextBlock Text="user" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsRawJsonFilterControl}"
+                          Command="{Binding SetRawJsonCategoryFilterCommand}"
+                          CommandParameter="control">
+                    <TextBlock Text="control" />
+                  </Button>
+                </StackPanel>
+
+                <TextBox Grid.Column="1"
+                         x:Name="RawJsonSearchInput"
+                         Text="{Binding RawJsonSearchText, Mode=TwoWay}"
+                         PlaceholderText="filter raw json events..."
+                         FontSize="{StaticResource FontSizeSm}"
+                         Padding="8,5" />
+              </Grid>
+            </Grid>
+          </Border>
+
+          <Grid Grid.Row="1" ColumnDefinitions="340,*">
+            <Border Grid.Column="0" Classes="prompt-sidebar">
+              <ListBox x:Name="RawJsonEntryList"
+                       Classes="raw-json-list"
+                       ItemsSource="{Binding FilteredRawJsonEntries}"
+                       SelectedItem="{Binding SelectedRawJsonEntry, Mode=TwoWay}"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="m:RawJsonEntry">
+                    <StackPanel Spacing="3">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding SequenceLabel}"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                        <Border Grid.Column="1"
+                                Classes="tag-pill-accent"
+                                IsVisible="{Binding IsLlmOutput}"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center">
+                          <TextBlock Text="{Binding BadgeText}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource AccentNeedsYou}"
+                                     TextTrimming="CharacterEllipsis" />
+                        </Border>
+                        <Border Grid.Column="1"
+                                Classes="tag-pill"
+                                IsVisible="{Binding !IsLlmOutput}"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center">
+                          <TextBlock Text="{Binding BadgeText}"
+                                     FontSize="10"
+                                     Foreground="{StaticResource TextDim}"
+                                     TextTrimming="CharacterEllipsis" />
+                        </Border>
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding SizeLabel}"
+                                   FontSize="10"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+                      <TextBlock Text="{Binding PreviewText}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextDim}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Border>
+
+            <Border Grid.Column="1" Classes="prompt-content-pane">
+              <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10" IsVisible="{Binding HasSelectedRawJson}">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SelectedRawJsonEntry.SequenceLabel, FallbackValue=''}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimary}"
+                               VerticalAlignment="Center" />
+                    <Border Classes="tag-pill" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding SelectedRawJsonEntry.BadgeText, FallbackValue=''}"
+                                 FontSize="11"
+                                 Foreground="{StaticResource TextDim}" />
+                    </Border>
+                    <TextBlock Text="{Binding SelectedRawJsonEntry.TimestampText, FallbackValue=''}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextMuted}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding SelectedRawJsonEntry.SizeLabel, FallbackValue=''}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextMuted}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+
+                  <ctrl:CopyIconButton Grid.Column="1"
+                                       CopyText="{Binding SelectedRawJsonCopyText}"
+                                       CopyTooltip="copy json"
+                                       VerticalAlignment="Center" />
+                </Grid>
+
+                <Border Grid.Row="1" Height="1" Background="{StaticResource BorderSubtle}" />
+
+                <Border Grid.Row="2"
+                        IsVisible="{Binding IsSelectedRawJsonTruncated}"
+                        Background="{StaticResource BgSidebar}"
+                        BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusSm}"
+                        Padding="10,6">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding SelectedRawJsonTruncatedHint}"
+                               FontSize="11"
+                               Foreground="{StaticResource TextDim}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Classes="flat-action"
+                            Command="{Binding ShowFullRawJsonPayloadCommand}">
+                      <TextBlock Text="show full"
+                                 FontSize="11"
+                                 Foreground="{StaticResource AccentNeedsYou}" />
+                    </Button>
+                  </Grid>
+                </Border>
+
+                <ScrollViewer Grid.Row="3"
+                              BringIntoViewOnFocusChange="False"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <SelectableTextBlock Text="{Binding SelectedRawJsonDisplayText}"
+                                       FontFamily="{StaticResource AppMonoFont}"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       Foreground="{StaticResource TextCode}"
+                                       LineHeight="18"
+                                       TextWrapping="WrapWithOverflow" />
+                </ScrollViewer>
+              </Grid>
+            </Border>
+          </Grid>
+        </Grid>
+      </Border>
+    </Border>
+
+  </Grid>
+</UserControl>

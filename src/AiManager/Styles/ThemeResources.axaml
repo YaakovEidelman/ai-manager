@@ -1,0 +1,147 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <FontFamily x:Key="AppUiFont">Segoe UI Variable, Segoe UI, Inter, -apple-system, BlinkMacSystemFont, Noto Sans, Ubuntu, DejaVu Sans, sans-serif</FontFamily>
+    <FontFamily x:Key="AppMonoFont">avares://ai-manager/Assets/Fonts#JetBrains Mono</FontFamily>
+
+    <x:Double x:Key="FontSizeXs">10.5</x:Double>
+    <x:Double x:Key="FontSizeSm">12</x:Double>
+    <x:Double x:Key="FontSizeBase">13</x:Double>
+    <x:Double x:Key="FontSizeBody">13.5</x:Double>
+    <x:Double x:Key="FontSizeMd">14</x:Double>
+    <x:Double x:Key="FontSizeH2">14.5</x:Double>
+    <x:Double x:Key="FontSizeH1">16</x:Double>
+
+    <CornerRadius x:Key="RadiusSm">6</CornerRadius>
+    <CornerRadius x:Key="RadiusMd">8</CornerRadius>
+    <CornerRadius x:Key="RadiusLg">12</CornerRadius>
+    <CornerRadius x:Key="RadiusPill">999</CornerRadius>
+
+    <SolidColorBrush x:Key="BgMain">#FFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="BgShell">#EFF2F6</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSidebar">#EFF2F6</SolidColorBrush>
+    <SolidColorBrush x:Key="BgGroupCard">#FFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="BgGroupHeader">Transparent</SolidColorBrush>
+    <SolidColorBrush x:Key="BgGroupHeaderHover">#F3F6FA</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSurface">#FFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSurfaceHover">#F3F5F9</SolidColorBrush>
+    <SolidColorBrush x:Key="BgCode">#F6F8FA</SolidColorBrush>
+    <SolidColorBrush x:Key="BgHover">#E6EBF3</SolidColorBrush>
+    <SolidColorBrush x:Key="BgPressed">#DCE3EE</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSurfacePressed">#E9EEF5</SolidColorBrush>
+    <SolidColorBrush x:Key="BgSelected">#E7F0FF</SolidColorBrush>
+    <SolidColorBrush x:Key="BgUserBubble">#F3F6FA</SolidColorBrush>
+    <SolidColorBrush x:Key="BgBackdrop">#4D0F172A</SolidColorBrush>
+
+    <SolidColorBrush x:Key="BorderSubtle">#E6EBF2</SolidColorBrush>
+    <SolidColorBrush x:Key="BorderHairline">#EEF1F6</SolidColorBrush>
+    <SolidColorBrush x:Key="BorderWorkspace">#DFE5EE</SolidColorBrush>
+    <SolidColorBrush x:Key="BorderGroupCard">#E3E8F0</SolidColorBrush>
+    <SolidColorBrush x:Key="BorderHover">#CFD8E5</SolidColorBrush>
+    <SolidColorBrush x:Key="BorderFocus">#2563EB</SolidColorBrush>
+
+    <SolidColorBrush x:Key="AccentPrimary">#2563EB</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentPrimaryHover">#1D4ED8</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentPrimaryPressed">#1E40AF</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentPrimaryBg">#EFF6FF</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentPrimaryBorder">#BFDBFE</SolidColorBrush>
+
+    <SolidColorBrush x:Key="TextPrimary">#0F172A</SolidColorBrush>
+    <SolidColorBrush x:Key="TextCode">#1E293B</SolidColorBrush>
+    <SolidColorBrush x:Key="TextDim">#475569</SolidColorBrush>
+    <SolidColorBrush x:Key="TextMuted">#64748B</SolidColorBrush>
+    <SolidColorBrush x:Key="TextLink">#2563EB</SolidColorBrush>
+
+    <SolidColorBrush x:Key="AccentNeedsYou">#D97706</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentNeedsYouBg">#FFFBEB</SolidColorBrush>
+    <SolidColorBrush x:Key="AccentNeedsYouBorder">#F6C96E</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningHoverBg">#FEF3C7</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningHoverBorder">#F59E0B</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningPressedBg">#FDE68A</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningHoverText">#B45309</SolidColorBrush>
+    <SolidColorBrush x:Key="WarningPressedText">#92400E</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerBg">#FEF2F2</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerBorder">#FECACA</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerHoverBg">#FEE2E2</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerHoverBorder">#FCA5A5</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerPressedBg">#FECACA</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerText">#DC2626</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerHoverText">#B91C1C</SolidColorBrush>
+    <SolidColorBrush x:Key="DangerPressedText">#991B1B</SolidColorBrush>
+    <SolidColorBrush x:Key="BedrockBg">#EFF6FF</SolidColorBrush>
+    <SolidColorBrush x:Key="BedrockBorder">#BFDBFE</SolidColorBrush>
+    <SolidColorBrush x:Key="RemoteOnText">#15803D</SolidColorBrush>
+    <SolidColorBrush x:Key="RemoteOnBg">#F0FDF4</SolidColorBrush>
+    <SolidColorBrush x:Key="RemoteOnBorder">#BBF7D0</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeBg">#FFFBEB</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeHeaderBg">#FEF3C7</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeBorder">#F59E0B</SolidColorBrush>
+    <SolidColorBrush x:Key="ShellModeText">#B45309</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeBg">#EFF6FF</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeHeaderBg">#DBEAFE</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeBorder">#60A5FA</SolidColorBrush>
+    <SolidColorBrush x:Key="SlashModeText">#1D4ED8</SolidColorBrush>
+    <SolidColorBrush x:Key="CompactBg">#F8FAFC</SolidColorBrush>
+    <SolidColorBrush x:Key="CompactBorder">#CBD5E1</SolidColorBrush>
+    <SolidColorBrush x:Key="BgTableHeader">#F1F5F9</SolidColorBrush>
+    <SolidColorBrush x:Key="BgTableRowAlt">#F8FAFC</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffAddBg">#1F16A34A</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffAddText">#15803D</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffRemoveBg">#1FDC2626</SolidColorBrush>
+    <SolidColorBrush x:Key="DiffRemoveText">#DC2626</SolidColorBrush>
+    <SolidColorBrush x:Key="SelectionBg">#BFDBFE</SolidColorBrush>
+    <SolidColorBrush x:Key="SelectionFg">#0F172A</SolidColorBrush>
+    <SolidColorBrush x:Key="BgInlineCode">#120F172A</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutNoteBorder">#2563EB</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutTipBorder">#16A34A</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutWarnBorder">#D97706</SolidColorBrush>
+    <SolidColorBrush x:Key="CalloutCautionBorder">#DC2626</SolidColorBrush>
+    <SolidColorBrush x:Key="TermBg">#0F172A</SolidColorBrush>
+    <SolidColorBrush x:Key="TermHeaderBg">#1E293B</SolidColorBrush>
+    <SolidColorBrush x:Key="TermBorder">#334155</SolidColorBrush>
+    <SolidColorBrush x:Key="TermHoverBg">#283548</SolidColorBrush>
+    <SolidColorBrush x:Key="TermPressedBg">#334155</SolidColorBrush>
+    <SolidColorBrush x:Key="TermActiveTabBg">#0F172A</SolidColorBrush>
+    <SolidColorBrush x:Key="TermTextPrimary">#F1F5F9</SolidColorBrush>
+    <SolidColorBrush x:Key="TermTextCode">#E2E8F0</SolidColorBrush>
+    <SolidColorBrush x:Key="TermTextDim">#94A3B8</SolidColorBrush>
+    <SolidColorBrush x:Key="TermTextMuted">#64748B</SolidColorBrush>
+    <SolidColorBrush x:Key="TermAccentBlue">#38BDF8</SolidColorBrush>
+    <SolidColorBrush x:Key="TermAccentGreen">#4ADE80</SolidColorBrush>
+    <SolidColorBrush x:Key="TermAccentAmber">#FBBF24</SolidColorBrush>
+
+    <ControlTheme x:Key="ModernButtonTheme" TargetType="Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="FontFamily" Value="{StaticResource AppUiFont}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="PART_Border"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.11" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.11" />
+              </Transitions>
+            </Border.Transitions>
+            <ContentPresenter x:Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              RecognizesAccessKey="True"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.42" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
+</ResourceDictionary>

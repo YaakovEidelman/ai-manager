@@ -1,0 +1,152 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             xmlns:m="using:AiManager.Models"
+             xmlns:s="using:AiManager.Services"
+             xmlns:ctrl="using:AiManager.Controls"
+             x:Class="AiManager.Views.Modals.ShellsModalView"
+             x:DataType="vm:MainViewModel">
+  <Grid>
+    <Border IsVisible="{Binding IsShellsModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Background="{StaticResource TermBg}"
+              BorderBrush="{StaticResource TermBorder}"
+              Margin="18,16"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="shell-tabs-header">
+            <Grid ColumnDefinitions="*,Auto">
+              <ScrollViewer Grid.Column="0"
+                            HorizontalScrollBarVisibility="Auto"
+                            VerticalScrollBarVisibility="Disabled"
+                            Margin="0,0,12,0">
+                <ItemsControl ItemsSource="{Binding ShellsModalAgent.VisibleBackgroundTasks}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Orientation="Horizontal" Spacing="4" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BackgroundTaskViewModel">
+                      <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="shell-tab"
+                                Classes.active="{Binding IsSelected}"
+                                Classes.done="{Binding !IsRunning}"
+                                ToolTip.Tip="{Binding PromptLine}"
+                                Click="ShellTab_Click">
+                          <StackPanel Orientation="Horizontal" Spacing="5">
+                            <TextBlock Text="{Binding StatusSymbol}"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TermAccentGreen}"
+                                       IsVisible="{Binding IsRunning}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding StatusSymbol}"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TermTextMuted}"
+                                       IsVisible="{Binding !IsRunning}"
+                                       VerticalAlignment="Center" />
+                            <Border Classes="term-pill" IsVisible="{Binding IsRunning}" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding KindLabel}" FontSize="9.5" Foreground="{StaticResource TermTextDim}" />
+                            </Border>
+                            <TextBlock Text="{Binding TabTitle}"
+                                       IsVisible="{Binding IsRunning}"
+                                       MaxWidth="105"
+                                       TextTrimming="CharacterEllipsis"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource TermTextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding TabTitle}"
+                                       IsVisible="{Binding !IsRunning}"
+                                       MaxWidth="105"
+                                       TextTrimming="CharacterEllipsis"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TermTextDim}"
+                                       VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="term-row-delete-btn"
+                                Content="&#215;"
+                                IsVisible="{Binding !IsRunning}"
+                                ToolTip.Tip="delete finished shell"
+                                VerticalAlignment="Center"
+                                Click="ShellTabDelete_Click" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="term-danger-action"
+                        DataContext="{Binding SelectedShellTask}"
+                        IsVisible="{Binding IsRunning}"
+                        Command="{Binding StopCommand}">
+                  <TextBlock Text="stop" />
+                </Button>
+                <Button Classes="term-action"
+                        IsVisible="{Binding ShellsModalAgent.HasCompletedBackgroundTasks, FallbackValue=False, TargetNullValue=False}"
+                        Command="{Binding ToggleShellsModalCompletedCommand}">
+                  <TextBlock Text="{Binding ShellsModalAgent.ToggleCompletedTasksLabel}" />
+                </Button>
+                <Button Classes="term-action"
+                        IsVisible="{Binding ShellsModalAgent.HasCompletedBackgroundTasks, FallbackValue=False, TargetNullValue=False}"
+                        Click="ClearCompletedShellsModal_Click">
+                  <TextBlock Text="clear done" />
+                </Button>
+                <Button Classes="term-action"
+                        Command="{Binding RefreshSelectedShellOutputCommand}">
+                  <TextBlock Text="Refresh" />
+                </Button>
+                <Button Classes="term-action"
+                        Command="{Binding CloseShellsModalCommand}">
+                  <TextBlock Text="Close" />
+                </Button>
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <Border Grid.Row="1"
+                  Classes="shell-terminal-pane"
+                  DataContext="{Binding SelectedShellTask}">
+            <ScrollViewer x:Name="ShellOutputScroll"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="14">
+                <Grid ColumnDefinitions="*,Auto" ToolTip.Tip="{Binding OutputFile}">
+                  <SelectableTextBlock Grid.Column="0"
+                                       Text="{Binding PromptLine}"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TermAccentBlue}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,16,0" />
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding TerminalHeaderLine}"
+                             FontSize="11"
+                             Foreground="{StaticResource TermTextMuted}"
+                             VerticalAlignment="Top" />
+                </Grid>
+
+                <TextBlock Text="waiting for output..."
+                           IsVisible="{Binding !HasOutputPreview}"
+                           FontSize="12.5"
+                           Foreground="{StaticResource TermTextMuted}" />
+                <SelectableTextBlock Text="{Binding OutputPreview}"
+                                     IsVisible="{Binding HasOutputPreview}"
+                                     FontSize="12.5"
+                                     Foreground="{StaticResource TermTextCode}"
+                                     LineHeight="19"
+                                     TextWrapping="Wrap" />
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </Grid>
+      </Border>
+    </Border>
+
+  </Grid>
+</UserControl>

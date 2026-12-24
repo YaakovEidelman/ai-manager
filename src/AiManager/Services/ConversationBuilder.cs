@@ -8,7 +8,9 @@ public sealed class ConversationBuilder
 {
     private readonly bool _acceptSubagentEvents;
     private readonly HashSet<string> _seenUuids = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seenRequestIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ToolCallEntry> _toolEntriesById = new(StringComparer.Ordinal);
+    private readonly List<string> _unmatchedStreamedTexts = [];
     private AssistantMessageItem? _streamingItem;
     private string _streamingBaseMarkdown = string.Empty;
     private readonly List<(int BlockIndex, StringBuilder Buffer)> _streamingBlocks = [];
@@ -24,13 +26,27 @@ public sealed class ConversationBuilder
     public void Reset()
     {
         _seenUuids.Clear();
+        _seenRequestIds.Clear();
         _toolEntriesById.Clear();
+        _unmatchedStreamedTexts.Clear();
         _trailingTranscriptTimestamp = null;
-        FinalizeStreaming();
+        FinalizeStreaming(recordUnmatched: false);
     }
 
-    public void FinalizeStreaming()
+    public void FinalizeStreaming(bool recordUnmatched = true)
     {
+        if (recordUnmatched)
+        {
+            foreach (var (_, blockBuffer) in _streamingBlocks)
+            {
+                var trimmed = blockBuffer.ToString().Trim();
+                if (trimmed.Length > 0)
+                {
+                    _unmatchedStreamedTexts.Add(trimmed);
+                }
+            }
+        }
+
         if (_streamingItem is not null)
         {
             _streamingItem.IsStreaming = false;
@@ -170,6 +186,7 @@ public sealed class ConversationBuilder
                 var isNotice = userEv.Text.Trim().StartsWith("[Request interrupted by user", StringComparison.Ordinal);
                 if (!isNotice)
                 {
+                    _unmatchedStreamedTexts.Clear();
                     CompletePendingTurn(items);
                 }
 
@@ -315,6 +332,31 @@ public sealed class ConversationBuilder
                         matchPos = 0;
                     }
 
+                    var trimmedIncoming = textEv.Text.Trim();
+                    if (matchPos < 0 && trimmedIncoming.Length > 0)
+                    {
+                        for (var i = 0; i < _streamingBlocks.Count; i++)
+                        {
+                            var blockTrimmed = _streamingBlocks[i].Buffer.ToString().Trim();
+                            if (string.Equals(blockTrimmed, trimmedIncoming, StringComparison.Ordinal))
+                            {
+                                matchPos = i;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (matchPos < 0 && _streamingBlocks.Count == 1 && trimmedIncoming.Length > 0)
+                    {
+                        var singleTrimmed = _streamingBlocks[0].Buffer.ToString().Trim();
+                        if (singleTrimmed.Length > 0 &&
+                            (trimmedIncoming.Contains(singleTrimmed, StringComparison.Ordinal) ||
+                             singleTrimmed.Contains(trimmedIncoming, StringComparison.Ordinal)))
+                        {
+                            matchPos = 0;
+                        }
+                    }
+
                     if (matchPos >= 0)
                     {
                         _streamingBlocks.RemoveAt(matchPos);
@@ -330,13 +372,24 @@ public sealed class ConversationBuilder
 
                         if (_streamingBlocks.Count == 0)
                         {
-                            FinalizeStreaming();
+                            FinalizeStreaming(recordUnmatched: false);
                         }
 
                         break;
                     }
 
-                    FinalizeStreaming();
+                    FinalizeStreaming(recordUnmatched: true);
+                }
+
+                var trimmedText = textEv.Text.Trim();
+                if (trimmedText.Length > 0 && _unmatchedStreamedTexts.Count > 0)
+                {
+                    var unmatchedIdx = _unmatchedStreamedTexts.FindIndex(s => string.Equals(s, trimmedText, StringComparison.Ordinal));
+                    if (unmatchedIdx >= 0)
+                    {
+                        _unmatchedStreamedTexts.RemoveAt(unmatchedIdx);
+                        break;
+                    }
                 }
 
                 if (items.Count > 0 && items[^1] is AssistantMessageItem lastExistingAssistant)
@@ -403,6 +456,11 @@ public sealed class ConversationBuilder
                     return;
                 }
 
+                if (_toolEntriesById.ContainsKey(toolEv.Entry.ToolUseId))
+                {
+                    return;
+                }
+
                 RemoveTrailingTranscriptTimestampIfPresent(items);
                 ToolActivityGroupItem group;
                 if (items.Count > 0 && items[^1] is ToolActivityGroupItem existingGroup)
@@ -433,11 +491,21 @@ public sealed class ConversationBuilder
                 break;
 
             case PermissionControlRequestEvent permEv:
+                if (!string.IsNullOrWhiteSpace(permEv.Prompt.RequestId) && !_seenRequestIds.Add(permEv.Prompt.RequestId))
+                {
+                    return;
+                }
+
                 FinalizeStreaming();
                 items.Add(permEv.Prompt);
                 break;
 
             case AskUserQuestionEvent questionEv:
+                if (!string.IsNullOrWhiteSpace(questionEv.Prompt.RequestId) && !_seenRequestIds.Add(questionEv.Prompt.RequestId))
+                {
+                    return;
+                }
+
                 FinalizeStreaming();
                 items.Add(questionEv.Prompt);
                 break;
@@ -601,6 +669,7 @@ public sealed class ConversationBuilder
                 break;
 
             case TurnResultEvent resEv:
+                _unmatchedStreamedTexts.Clear();
                 CompletePendingTurn(items, overrideTimestamp: resEv.Timestamp, markAsTrailing: false);
                 break;
         }

@@ -1,0 +1,212 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             xmlns:m="using:AiManager.Models"
+             xmlns:s="using:AiManager.Services"
+             xmlns:ctrl="using:AiManager.Controls"
+             x:Class="AiManager.Views.Modals.SearchModalView"
+             x:DataType="vm:MainViewModel">
+  <Grid>
+    <Border IsVisible="{Binding IsSearchModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Margin="28,22"
+              MaxWidth="1040"
+              MaxHeight="700"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="modal-header">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <TextBox Grid.Column="0"
+                         x:Name="ChatSearchInput"
+                         Text="{Binding SearchQuery, Mode=TwoWay}"
+                         PlaceholderText="Search any chat, message, tool output, shell, notes..."
+                         FontSize="{StaticResource FontSizeBase}"
+                         Padding="10,7" />
+                <Button Grid.Column="1"
+                        Classes="btn-secondary compact"
+                        Content="Close"
+                        Command="{Binding CloseSearchModalCommand}" />
+              </Grid>
+
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsSearchScopeOpen}"
+                          Command="{Binding SetSearchScopeCommand}"
+                          CommandParameter="open">
+                    <TextBlock Text="open chats" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsSearchScopeCurrent}"
+                          Command="{Binding SetSearchScopeCommand}"
+                          CommandParameter="current">
+                    <TextBlock Text="current chat" />
+                  </Button>
+                  <Button Classes="json-filter-chip"
+                          Classes.active="{Binding IsSearchScopeHistory}"
+                          Command="{Binding SetSearchScopeCommand}"
+                          CommandParameter="history">
+                    <TextBlock Text="all history" />
+                  </Button>
+                </StackPanel>
+
+                <TextBlock Grid.Column="1"
+                           Text="{Binding SearchStatusSummary}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextDim}"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <Grid Grid.Row="1" ColumnDefinitions="360,*">
+            <Border Grid.Column="0" Classes="prompt-sidebar">
+              <Grid>
+                <TextBlock Text="{Binding SearchEmptyStateText}"
+                           IsVisible="{Binding !HasSearchResults}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="18"
+                           TextWrapping="Wrap" />
+                <ScrollViewer IsVisible="{Binding HasSearchResults}"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <ItemsControl x:Name="SearchResultsList" ItemsSource="{Binding SearchResults}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="m:ChatSearchResultItem">
+                        <Button Classes="prompt-source-row"
+                                Classes.selected="{Binding IsSelected}"
+                                Margin="0,1"
+                                Click="SearchResultRow_Click"
+                                DoubleTapped="SearchResultRow_DoubleTapped">
+                          <StackPanel Spacing="3">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding HeaderTitle}"
+                                         FontSize="{StaticResource FontSizeSm}"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextTrimming="CharacterEllipsis"
+                                         VerticalAlignment="Center" />
+                              <Border Grid.Column="1"
+                                      Classes="tag-pill-accent"
+                                      IsVisible="{Binding IsAccentBadge}"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SourceLabel}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource AccentNeedsYou}" />
+                              </Border>
+                              <Border Grid.Column="1"
+                                      Classes="tag-pill"
+                                      IsVisible="{Binding !IsAccentBadge}"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SourceLabel}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource TextDim}" />
+                              </Border>
+                            </Grid>
+                            <TextBlock Text="{Binding Snippet}"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource TextDim}"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding MetaLine}"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource TextMuted}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+
+            <Border Grid.Column="1"
+                    Classes="prompt-content-pane"
+                    Background="{StaticResource BgSurface}">
+              <Grid>
+                <TextBlock Text="Select a search match to preview"
+                           IsVisible="{Binding SelectedSearchResult, Converter={x:Static ObjectConverters.IsNull}}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+                <Grid IsVisible="{Binding SelectedSearchResult, Converter={x:Static ObjectConverters.IsNotNull}}"
+                      RowDefinitions="Auto,*">
+                  <Border Grid.Row="0"
+                          BorderBrush="{StaticResource BorderSubtle}"
+                          BorderThickness="0,0,0,1"
+                          Padding="0,0,0,12"
+                          Margin="0,0,0,12">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <StackPanel Grid.Column="0"
+                                  DataContext="{Binding SelectedSearchResult}"
+                                  Spacing="3"
+                                  VerticalAlignment="Center">
+                        <SelectableTextBlock x:DataType="m:ChatSearchResultItem"
+                                             Text="{Binding HeaderTitle}"
+                                             FontSize="14"
+                                             FontWeight="SemiBold"
+                                             Foreground="{StaticResource TextPrimary}"
+                                             TextWrapping="Wrap" />
+                        <TextBlock x:DataType="m:ChatSearchResultItem"
+                                   Text="{Binding MetaLine}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextDim}" />
+                      </StackPanel>
+
+                      <StackPanel Grid.Column="1"
+                                  Orientation="Horizontal"
+                                  Spacing="6"
+                                  VerticalAlignment="Center">
+                        <ctrl:CopyIconButton CopyText="{Binding SelectedSearchResult.FullText, FallbackValue=''}"
+                                             CopyTooltip="copy match text"
+                                             VerticalAlignment="Center" />
+                        <Button Classes="btn-primary compact"
+                                Content="{Binding SelectedSearchResult.JumpActionLabel, FallbackValue='Jump to chat'}"
+                                Command="{Binding JumpToSelectedSearchResultCommand}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <ScrollViewer Grid.Row="1"
+                                HorizontalScrollBarVisibility="Disabled"
+                                VerticalScrollBarVisibility="Auto">
+                    <StackPanel DataContext="{Binding SelectedSearchResult}" Spacing="10">
+                      <ctrl:SimpleMarkdownBlock x:DataType="m:ChatSearchResultItem"
+                                                IsVisible="{Binding CanRenderMarkdown}"
+                                                Markdown="{Binding FullText, FallbackValue=''}" />
+                      <SelectableTextBlock x:DataType="m:ChatSearchResultItem"
+                                           IsVisible="{Binding !CanRenderMarkdown}"
+                                           Text="{Binding FullText}"
+                                           FontFamily="{StaticResource AppMonoFont}"
+                                           FontSize="12.5"
+                                           Foreground="{StaticResource TextCode}"
+                                           LineHeight="19"
+                                           TextWrapping="Wrap" />
+                    </StackPanel>
+                  </ScrollViewer>
+                </Grid>
+              </Grid>
+            </Border>
+          </Grid>
+        </Grid>
+      </Border>
+    </Border>
+
+  </Grid>
+</UserControl>

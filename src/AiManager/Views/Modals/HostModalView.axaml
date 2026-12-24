@@ -1,0 +1,219 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             xmlns:m="using:AiManager.Models"
+             xmlns:s="using:AiManager.Services"
+             xmlns:ctrl="using:AiManager.Controls"
+             x:Class="AiManager.Views.Modals.HostModalView"
+             x:DataType="vm:MainViewModel">
+  <Grid>
+    <Border IsVisible="{Binding IsHostModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Width="560"
+              MaxHeight="560"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <Border Grid.Row="0" Classes="modal-header">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <TextBlock Text="Background host"
+                           FontSize="{StaticResource FontSizeMd}"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimary}"
+                           VerticalAlignment="Center" />
+                <Border Classes="tag-pill" VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <TextBlock Text="&#9679;"
+                               FontSize="7.5"
+                               Foreground="{StaticResource RemoteOnText}"
+                               IsVisible="{Binding IsHostConnected}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="&#9679;"
+                               FontSize="7.5"
+                               Foreground="{StaticResource TextMuted}"
+                               IsVisible="{Binding !IsHostConnected}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding HostModalStatusLabel}"
+                               FontSize="11"
+                               Foreground="{StaticResource TextDim}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+              <Button Grid.Column="2"
+                      Classes="flat-action"
+                      Command="{Binding CloseHostModalCommand}"
+                      ToolTip.Tip="close (Esc)"
+                      VerticalAlignment="Center">
+                <TextBlock Text="&#215;" FontSize="15" Foreground="{StaticResource TextMuted}" />
+              </Button>
+            </Grid>
+          </Border>
+
+          <StackPanel Grid.Row="1" Margin="20,16" Spacing="14">
+            <Border Classes="settings-card">
+              <Grid RowDefinitions="Auto,Auto,Auto,Auto"
+                    ColumnDefinitions="110,*"
+                    RowSpacing="8"
+                    ColumnSpacing="12">
+                <TextBlock Grid.Row="0" Grid.Column="0"
+                           Text="Status"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Row="0" Grid.Column="1"
+                           Text="{Binding HostModalStatusLabel}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           FontWeight="Medium"
+                           Foreground="{StaticResource TextPrimary}"
+                           VerticalAlignment="Center" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0"
+                           Text="Process ID"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center" />
+                <SelectableTextBlock Grid.Row="1" Grid.Column="1"
+                                     Text="{Binding HostPidText}"
+                                     FontFamily="{StaticResource AppMonoFont}"
+                                     FontSize="{StaticResource FontSizeSm}"
+                                     Foreground="{StaticResource TextCode}"
+                                     VerticalAlignment="Center" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0"
+                           Text="Live sessions"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Row="2" Grid.Column="1"
+                           Text="{Binding HostSessionsSummaryText}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextPrimary}"
+                           VerticalAlignment="Center" />
+
+                <TextBlock Grid.Row="3" Grid.Column="0"
+                           Text="Socket"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Top" />
+                <SelectableTextBlock Grid.Row="3" Grid.Column="1"
+                                     Text="{Binding HostSocketPathText}"
+                                     FontFamily="{StaticResource AppMonoFont}"
+                                     FontSize="11.5"
+                                     Foreground="{StaticResource TextDim}"
+                                     TextWrapping="Wrap" />
+              </Grid>
+            </Border>
+
+            <StackPanel Spacing="8">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0"
+                           Text="Active &amp; tracked sessions"
+                           FontSize="{StaticResource FontSizeSm}"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimary}"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding HostSessionsSummaryText}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextMuted}"
+                           VerticalAlignment="Center" />
+              </Grid>
+
+              <ScrollViewer MaxHeight="200"
+                            VerticalScrollBarVisibility="Auto"
+                            IsVisible="{Binding HasHostSessions}">
+                <ItemsControl ItemsSource="{Binding HostSessions}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Spacing="6" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="m:HostSessionDisplayItem">
+                      <Border Classes="shortcut-row">
+                        <Grid RowDefinitions="Auto,Auto" RowSpacing="4">
+                          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+                            <TextBlock Grid.Column="0"
+                                       Text="&#9679;"
+                                       FontSize="8"
+                                       Foreground="{StaticResource RemoteOnText}"
+                                       IsVisible="{Binding IsRunning}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="0"
+                                       Text="&#9679;"
+                                       FontSize="8"
+                                       Foreground="{StaticResource TextMuted}"
+                                       IsVisible="{Binding !IsRunning}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding AgentName}"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       FontWeight="Medium"
+                                       Foreground="{StaticResource TextPrimary}"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <Border Grid.Column="2" Classes="tag-pill" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding StatusText}"
+                                         FontSize="10.5"
+                                         Foreground="{StaticResource TextDim}" />
+                            </Border>
+                            <TextBlock Grid.Column="3"
+                                       Text="{Binding BufferedLinesText}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="4"
+                                       Text="{Binding LastActivityText}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                          </Grid>
+                          <TextBlock Grid.Row="1"
+                                     Text="{Binding WorkingDirectory}"
+                                     FontSize="11"
+                                     Foreground="{StaticResource TextMuted}"
+                                     TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+
+              <TextBlock Text="No background host sessions are currently tracked."
+                         IsVisible="{Binding !HasHostSessions}"
+                         FontSize="{StaticResource FontSizeSm}"
+                         Foreground="{StaticResource TextMuted}"
+                         Padding="4,6" />
+            </StackPanel>
+          </StackPanel>
+
+          <Border Grid.Row="2"
+                  Classes="settings-pane-footer"
+                  CornerRadius="0,0,15,15">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+              <Button Grid.Column="0"
+                      Classes="btn-danger"
+                      Content="{Binding StopHostActionLabel}"
+                      Command="{Binding ShutdownHostAndQuitCommand}" />
+              <Button Grid.Column="2"
+                      Classes="btn-secondary"
+                      Content="Refresh"
+                      Command="{Binding RefreshHostModalCommand}" />
+              <Button Grid.Column="3"
+                      Classes="btn-primary"
+                      Content="Close"
+                      Command="{Binding CloseHostModalCommand}" />
+            </Grid>
+          </Border>
+        </Grid>
+      </Border>
+    </Border>
+
+  </Grid>
+</UserControl>

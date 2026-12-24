@@ -1,0 +1,235 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AiManager.ViewModels"
+             xmlns:s="clr-namespace:AiManager.Services"
+             x:Class="AiManager.Views.Modals.GitDiffModalView"
+             x:DataType="vm:GitDiffViewModel"
+             IsVisible="{Binding IsOpen}">
+  <Border Classes="modal-backdrop"
+          PointerPressed="Backdrop_PointerPressed">
+    <Border Classes="modal-card"
+            MaxWidth="1160"
+            MaxHeight="760"
+            Margin="28,24"
+            Padding="0"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            PointerPressed="ModalCard_PointerPressed">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <Border Grid.Row="0" Classes="settings-pane-header">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <TextBlock Text="Changed files"
+                         FontSize="{StaticResource FontSizeH1}"
+                         FontWeight="SemiBold"
+                         Foreground="{StaticResource TextPrimary}"
+                         VerticalAlignment="Center" />
+              <Border Classes="tag-pill"
+                      IsVisible="{Binding HasBranchName}"
+                      VerticalAlignment="Center">
+                <TextBlock Text="{Binding BranchName}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextDim}" />
+              </Border>
+              <TextBlock Text="{Binding SummaryText}"
+                         FontSize="11.5"
+                         Foreground="{StaticResource TextMuted}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsFilterAll}"
+                      Command="{Binding SetFilterModeCommand}"
+                      CommandParameter="all">
+                <TextBlock Text="{Binding AllFilesCount, StringFormat='All ({0})'}" />
+              </Button>
+              <Button Classes="filter-tab"
+                      Classes.active="{Binding IsFilterChat}"
+                      Command="{Binding SetFilterModeCommand}"
+                      CommandParameter="chat">
+                <TextBlock Text="{Binding ChatTouchedCount, StringFormat='This chat ({0})'}" />
+              </Button>
+              <Button Classes="btn-secondary compact"
+                      Content="Refresh"
+                      Command="{Binding RefreshCommand}" />
+              <Button Classes="btn-secondary compact"
+                      Content="Close"
+                      Command="{Binding CloseCommand}" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" ColumnDefinitions="290,*">
+          <Border Grid.Column="0" Classes="settings-sidebar" Padding="10">
+            <Grid RowDefinitions="Auto,*" RowSpacing="8">
+              <TextBox Grid.Row="0"
+                       Text="{Binding SearchQuery, Mode=TwoWay}"
+                       PlaceholderText="Filter files..."
+                       FontSize="12"
+                       Padding="8,6" />
+              <Grid Grid.Row="1">
+                <TextBlock Text="{Binding ErrorMessage}"
+                           IsVisible="{Binding HasErrorMessage}"
+                           FontSize="12"
+                           Foreground="{StaticResource AccentNeedsYou}"
+                           TextWrapping="Wrap"
+                           Margin="6,8" />
+                <TextBlock Text="No changed files."
+                           IsVisible="{Binding !HasFilteredFiles}"
+                           FontSize="12"
+                           Foreground="{StaticResource TextMuted}"
+                           Margin="6,10" />
+                <ScrollViewer IsVisible="{Binding HasFilteredFiles}"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding FilteredFiles}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Spacing="2" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="s:ChangedFileItem">
+                        <Button Classes="diff-file-row"
+                                Classes.active="{Binding IsSelected}"
+                                Click="FileRow_Click">
+                          <Grid ColumnDefinitions="18,*,Auto" ColumnSpacing="6">
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding StatusCode}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       FontFamily="{StaticResource AppMonoFont}"
+                                       Classes="diff-status-code"
+                                       Classes.added="{Binding IsAddedOrUntracked}"
+                                       Classes.deleted="{Binding IsDeleted}"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                              <StackPanel Orientation="Horizontal" Spacing="5">
+                                <TextBlock Text="{Binding FileName}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextPrimary}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Border Classes="tag-pill-accent"
+                                        IsVisible="{Binding TouchedInChat}"
+                                        Padding="4,1"
+                                        VerticalAlignment="Center">
+                                  <TextBlock Text="chat"
+                                             FontSize="9.5"
+                                             Foreground="{StaticResource AccentPrimary}" />
+                                </Border>
+                              </StackPanel>
+                              <TextBlock Text="{Binding DirectoryPath}"
+                                         IsVisible="{Binding HasDirectoryPath}"
+                                         FontSize="10.5"
+                                         Foreground="{StaticResource TextMuted}"
+                                         TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding StatsText}"
+                                       FontSize="10.5"
+                                       FontFamily="{StaticResource AppMonoFont}"
+                                       Foreground="{StaticResource TextDim}"
+                                       VerticalAlignment="Center" />
+                          </Grid>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Grid>
+          </Border>
+
+          <Grid Grid.Column="1" RowDefinitions="Auto,*">
+            <Border Grid.Row="0"
+                    IsVisible="{Binding HasSelectedFile}"
+                    Padding="14,8"
+                    BorderThickness="0,0,0,1"
+                    BorderBrush="{StaticResource BorderSubtle}">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding SelectedFilePath}"
+                             FontSize="12"
+                             FontFamily="{StaticResource AppMonoFont}"
+                             Foreground="{StaticResource TextPrimary}"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding SelectedFileStats}"
+                             FontSize="11"
+                             FontFamily="{StaticResource AppMonoFont}"
+                             Foreground="{StaticResource TextMuted}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                  <Button Classes="btn-secondary compact"
+                          Content="Copy path"
+                          Command="{Binding CopySelectedFilePathCommand}" />
+                  <Button Classes="btn-secondary compact"
+                          Content="Copy diff"
+                          Command="{Binding CopySelectedDiffCommand}" />
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <ScrollViewer Grid.Row="1"
+                          HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding SelectedFileDiffLines}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="0" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="s:DiffLineItem">
+                    <Border Classes="diff-line"
+                            Classes.added="{Binding IsAdded}"
+                            Classes.removed="{Binding IsRemoved}"
+                            Classes.hunk="{Binding IsHunk}"
+                            Classes.header="{Binding IsHeader}"
+                            Classes.notice="{Binding IsNotice}">
+                      <Grid ColumnDefinitions="42,42,*" ColumnSpacing="6">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding OldLineNumber}"
+                                   FontSize="11"
+                                   FontFamily="{StaticResource AppMonoFont}"
+                                   Foreground="{StaticResource TextMuted}"
+                                   HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding NewLineNumber}"
+                                   FontSize="11"
+                                   FontFamily="{StaticResource AppMonoFont}"
+                                   Foreground="{StaticResource TextMuted}"
+                                   HorizontalAlignment="Right" />
+                        <SelectableTextBlock Grid.Column="2"
+                                             Text="{Binding Text}"
+                                             FontSize="11.5"
+                                             FontFamily="{StaticResource AppMonoFont}"
+                                             Foreground="{StaticResource TextPrimary}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+
+        <Border Grid.Row="2"
+                Padding="14,7"
+                BorderThickness="0,1,0,0"
+                BorderBrush="{StaticResource BorderSubtle}">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0"
+                       Text="{Binding WorkingDirectory}"
+                       FontSize="11"
+                       Foreground="{StaticResource TextMuted}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="1"
+                       Text="{Binding StatusMessage}"
+                       FontSize="11"
+                       Foreground="{StaticResource AccentPrimary}" />
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+  </Border>
+</UserControl>

@@ -1,0 +1,916 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Text.Json;
+using AiManager.Host;
+using AiManager.Models;
+using AiManager.Services;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AiManager.ViewModels;
+
+public sealed partial class AgentViewModel : ObservableObject
+{
+    private void ProcessClaudeEvent(ClaudeEvent ev)
+    {
+        var allowLiveReveal = !_isLoadingTranscript && !_isReplayingHostBuffer;
+        _builder.EnableLiveReveal = allowLiveReveal;
+
+        switch (ev)
+        {
+            case SessionInitEvent initEv:
+                if (!string.IsNullOrWhiteSpace(initEv.Model) && !IsSyntheticModel(initEv.Model))
+                {
+                    ModelName = initEv.Model;
+                    if (TryResolveKnownContextWindow(initEv.Model, out var knownWindow))
+                    {
+                        _hasExactContextWindow = true;
+                        ContextWindowTokens = knownWindow;
+                    }
+                    else if (!_hasExactContextWindow)
+                    {
+                        ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(initEv.Model);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(initEv.PermissionMode) &&
+                    string.IsNullOrWhiteSpace(Record.PermissionMode))
+                {
+                    PermissionMode = initEv.PermissionMode;
+                }
+
+                if (!string.IsNullOrWhiteSpace(initEv.SessionId) && SessionId != initEv.SessionId)
+                {
+                    if (!string.IsNullOrWhiteSpace(SessionId))
+                    {
+                        ResetConversationForClear(clearAllBackgroundTasks: false);
+                    }
+
+                    SessionId = initEv.SessionId;
+                    SyncRecord();
+                }
+                break;
+
+            case PermissionModeChangedEvent modeEv:
+                PermissionMode = modeEv.Mode;
+                break;
+
+            case CompactingStatusEvent compactStatusEv:
+                IsCompacting = compactStatusEv.IsCompacting;
+                if (compactStatusEv.IsCompacting && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+                break;
+
+            case CompactBoundaryEvent compactEv:
+                if (!string.IsNullOrWhiteSpace(compactEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(compactEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(compactEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+                else
+                {
+                    IsCompacting = false;
+                    ApplyCompactBoundaryStats(compactEv);
+                    if (_activeSlashCommandItem is { IsRunning: true } activeSlash &&
+                        string.Equals(activeSlash.CommandName, "/compact", StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeSlash.IsRunning = false;
+                        activeSlash.StatusLabel = "compacted";
+                    }
+                }
+
+                _builder.Apply(Items, compactEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case CompactSummaryEvent summaryEv:
+                if (!string.IsNullOrWhiteSpace(summaryEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(summaryEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(summaryEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, summaryEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case SlashCommandOutputEvent slashOutEv:
+                if (!string.IsNullOrWhiteSpace(slashOutEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(slashOutEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(slashOutEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+                else if (_activeSlashCommandItem is not null)
+                {
+                    var hasCompactAfter = _activeSlashItemIndex >= 0 &&
+                        Items.Skip(_activeSlashItemIndex + 1).OfType<CompactSummaryItem>().Any();
+                    if (!(hasCompactAfter && string.Equals(slashOutEv.Output.Trim(), "Compacted", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _activeSlashCommandItem.Output = string.IsNullOrWhiteSpace(_activeSlashCommandItem.Output)
+                            ? slashOutEv.Output
+                            : $"{_activeSlashCommandItem.Output}\n{slashOutEv.Output}";
+                        if (slashOutEv.IsError)
+                        {
+                            _activeSlashCommandItem.IsError = true;
+                        }
+                    }
+                }
+                else
+                {
+                    _builder.Apply(Items, slashOutEv);
+                }
+
+                ConversationUpdated?.Invoke();
+                break;
+
+            case ModelChangedEvent modelEv:
+                ModelName = modelEv.Model;
+                _hasExactContextWindow = false;
+                ContextWindowTokens = ClaudeProtocol.InferContextWindowFromModel(modelEv.Model);
+                if (!_isReplayingHostBuffer && !string.IsNullOrWhiteSpace(_pendingExpectedResolvedModel))
+                {
+                    var expected = _pendingExpectedResolvedModel;
+                    _pendingExpectedResolvedModel = null;
+                    if (!string.Equals(modelEv.Model?.Trim(), expected, StringComparison.OrdinalIgnoreCase) &&
+                        Status != AgentStatus.Working &&
+                        !string.IsNullOrWhiteSpace(SessionId) &&
+                        _onModelSwitchNeedsRestart is not null)
+                    {
+                        _ = _onModelSwitchNeedsRestart(this);
+                    }
+                }
+                break;
+
+            case ModelChangeFailedEvent failedEv:
+                if (!_isReplayingHostBuffer && !string.IsNullOrWhiteSpace(_pendingExpectedResolvedModel))
+                {
+                    _pendingExpectedResolvedModel = null;
+                    if (Status != AgentStatus.Working &&
+                        !string.IsNullOrWhiteSpace(SessionId) &&
+                        _onModelSwitchNeedsRestart is not null)
+                    {
+                        _ = _onModelSwitchNeedsRestart(this);
+                    }
+                    else
+                    {
+                        ErrorMessage = failedEv.Error;
+                    }
+                }
+                break;
+
+            case EffortLevelChangedEvent effortEv:
+                var normalizedEffort = NormalizeEffortLevel(effortEv.EffortLevel);
+                if (normalizedEffort is not null)
+                {
+                    EffortLevel = normalizedEffort;
+                    if (!_isReplayingHostBuffer)
+                    {
+                        Record.EffortLevel = normalizedEffort;
+                        SyncRecord();
+                    }
+                }
+                break;
+
+            case AvailableModelsEvent modelsEv:
+                if (!_isReplayingHostBuffer && modelsEv.Models.Count > 0)
+                {
+                    _onAvailableModels?.Invoke(modelsEv.Models);
+                }
+                break;
+
+            case InitControlResponseEvent ctrlEv:
+                if (ctrlEv.Commands.Count > 0)
+                {
+                    _onSlashCommands(ctrlEv.Commands);
+                }
+                break;
+
+            case InterruptAcknowledgedEvent:
+                if (!_isReplayingHostBuffer && Status == AgentStatus.Working)
+                {
+                    ScheduleInterruptAckGrace();
+                }
+                break;
+
+            case RemoteControlCapabilitiesEvent capEv:
+                var shouldAutoEnable = _autoRemoteControlPreference ?? capEv.AutoEnable;
+                if (capEv.Available &&
+                    shouldAutoEnable &&
+                    !IsBedrock &&
+                    !IsRemoteControlConnected &&
+                    !IsRemoteControlConnecting &&
+                    _process is { IsRunning: true })
+                {
+                    IsRemoteControlConnecting = true;
+                    _ = SendAutoRemoteControlAsync(_process);
+                }
+                break;
+
+            case RemoteControlStateEvent rcEv:
+                if (!string.IsNullOrWhiteSpace(rcEv.ErrorMessage))
+                {
+                    IsRemoteControlConnecting = false;
+                    IsRemoteControlConnected = false;
+                    _announceNextRemoteUrl = false;
+                    ErrorMessage = rcEv.ErrorMessage;
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(rcEv.SessionUrl))
+                    {
+                        RemoteControlUrl = rcEv.SessionUrl;
+                    }
+
+                    if (rcEv.IsConnected == true)
+                    {
+                        IsRemoteControlConnecting = false;
+                        IsRemoteControlConnected = true;
+                        if (_announceNextRemoteUrl && !string.IsNullOrWhiteSpace(RemoteControlUrl))
+                        {
+                            _announceNextRemoteUrl = false;
+                            Items.Add(new UserMessageItem
+                            {
+                                Text = $"remote control connected: {RemoteControlUrl}",
+                                IsSystemNotice = true,
+                                Timestamp = DateTimeOffset.UtcNow
+                            });
+                            ConversationUpdated?.Invoke();
+                        }
+                    }
+                    else if (rcEv.IsConnected == false)
+                    {
+                        ResetRemoteControlState();
+                    }
+                    else if (rcEv.State is "connecting" or "reconnecting")
+                    {
+                        IsRemoteControlConnecting = true;
+                    }
+                }
+                break;
+
+            case SubagentStartedEvent startedEv:
+                if (IsSubagentDismissed(startedEv.ToolUseId, startedEv.TaskId))
+                {
+                    break;
+                }
+
+                var startedSub = GetOrCreateSubagent(
+                    startedEv.ToolUseId,
+                    startedEv.TaskId,
+                    startedEv.Description,
+                    startedEv.SubagentType,
+                    startedEv.SpawnDepth,
+                    isLive: true,
+                    parentSubagentId: startedEv.ParentToolUseId);
+                startedSub.IsBackground = startedEv.IsBackground;
+                startedSub.Status = AgentStatus.Working;
+                startedSub.SetInitialPrompt(startedEv.Prompt, startedEv.Timestamp);
+                NotifySubagentsSummaryChanged();
+                break;
+
+            case SubagentUpdatedEvent updatedEv:
+                var updatedSub = FindSubagent(updatedEv.TaskId) ?? FindSubagent(updatedEv.ToolUseId);
+                if (updatedSub is not null)
+                {
+                    if (!string.IsNullOrWhiteSpace(updatedEv.Summary))
+                    {
+                        updatedSub.Summary = updatedEv.Summary;
+                    }
+
+                    if (updatedEv.Status is "completed" or "failed" or "stopped" or "killed")
+                    {
+                        updatedSub.CompletePendingTurn(DateTimeOffset.UtcNow);
+                        updatedSub.Status = AgentStatus.Done;
+                        ClearSubagentPendingPermissions(updatedSub.ToolUseId);
+                        if (!string.Equals(updatedSub.TaskId, updatedSub.ToolUseId, StringComparison.Ordinal))
+                        {
+                            ClearSubagentPendingPermissions(updatedSub.TaskId);
+                        }
+                    }
+
+                    NotifySubagentsSummaryChanged();
+                    break;
+                }
+
+                var updatedTask = FindBackgroundTask(updatedEv.TaskId) ?? FindBackgroundTask(updatedEv.ToolUseId);
+                if (updatedTask is not null)
+                {
+                    updatedTask.Status = updatedEv.Status;
+                    if (!string.IsNullOrWhiteSpace(updatedEv.Summary))
+                    {
+                        updatedTask.Summary = updatedEv.Summary;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(updatedEv.OutputFile))
+                    {
+                        updatedTask.OutputFile = updatedEv.OutputFile;
+                    }
+
+                    if (updatedTask.IsExpanded)
+                    {
+                        updatedTask.RefreshOutput();
+                    }
+
+                    NotifyTasksChanged();
+                }
+                break;
+
+            case BackgroundTaskStartedEvent bgEv:
+                var taskVm = GetOrCreateBackgroundTask(
+                    bgEv.TaskId,
+                    bgEv.ToolUseId,
+                    bgEv.TaskType,
+                    bgEv.Description,
+                    bgEv.Command,
+                    bgEv.OutputFile,
+                    bgEv.StartedAtUtc);
+                taskVm.Status = "running";
+                NotifyTasksChanged();
+                break;
+
+            case BackgroundTasksChangedEvent changedEv:
+                var activeIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var snap in changedEv.Tasks)
+                {
+                    activeIds.Add(snap.TaskId);
+                    var existingTask = GetOrCreateBackgroundTask(
+                        snap.TaskId,
+                        null,
+                        snap.TaskType,
+                        snap.Description,
+                        null,
+                        null,
+                        snap.StartedAtUtc ?? DateTimeOffset.UtcNow);
+                    existingTask.Status = "running";
+                }
+
+                foreach (var existing in BackgroundTasks)
+                {
+                    if (existing.IsRunning && !activeIds.Contains(existing.TaskId))
+                    {
+                        existing.Status = "completed";
+                    }
+                }
+
+                NotifyTasksChanged();
+                break;
+
+            case UsageUpdateEvent usageEv:
+                if (!string.IsNullOrWhiteSpace(usageEv.ParentToolUseId))
+                {
+                    FindSubagent(usageEv.ParentToolUseId)?.ApplyUsageUpdate(usageEv);
+                }
+                else
+                {
+                    ApplyUsageUpdate(usageEv);
+                }
+                break;
+
+            case PermissionControlRequestEvent permEv:
+                if (!string.IsNullOrWhiteSpace(permEv.Prompt.RequestId) &&
+                    _pendingPermissions.Any(p => string.Equals(p.RequestId, permEv.Prompt.RequestId, StringComparison.Ordinal)))
+                {
+                    break;
+                }
+
+                permEv.Prompt.RespondCallback = RespondPermissionAsync;
+                _builder.Apply(Items, permEv);
+                if (!string.IsNullOrWhiteSpace(permEv.Prompt.ParentToolUseId))
+                {
+                    var permSub = FindSubagent(permEv.Prompt.ParentToolUseId);
+                    if (permSub is not null)
+                    {
+                        permSub.Status = AgentStatus.NeedsYou;
+                        permSub.ApplyEvent(permEv);
+                        NotifySubagentsSummaryChanged();
+                        SubagentConversationUpdated?.Invoke(permSub);
+                    }
+                }
+
+                _pendingPermissions.Add(permEv.Prompt);
+                PendingPermission = permEv.Prompt;
+                Status = AgentStatus.NeedsYou;
+                SyncRecord();
+                ConversationUpdated?.Invoke();
+                if (!_isReplayingHostBuffer && !_isLoadingTranscript && !permEv.Prompt.IsResolved)
+                {
+                    var (autoEnabled, delaySeconds) = _getAutoApproveSettings?.Invoke() ?? (false, 0);
+                    if (autoEnabled)
+                    {
+                        StartAutoApprovePermission(permEv.Prompt, Math.Clamp(delaySeconds, 0, 60));
+                    }
+
+                    if (!autoEnabled || delaySeconds > 0)
+                    {
+                        var detail = string.IsNullOrWhiteSpace(permEv.Prompt.PromptText)
+                            ? permEv.Prompt.ToolName
+                            : $"{permEv.Prompt.ToolName}: {permEv.Prompt.PromptText}";
+                        NotificationRequested?.Invoke(this, AgentNotificationKind.NeedsYou, detail);
+                    }
+                }
+                break;
+
+            case AskUserQuestionEvent questionEv:
+                if (!string.IsNullOrWhiteSpace(questionEv.Prompt.RequestId) &&
+                    PendingQuestion is not null &&
+                    string.Equals(PendingQuestion.RequestId, questionEv.Prompt.RequestId, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                questionEv.Prompt.SubmitCallback = RespondQuestionSubmitAsync;
+                questionEv.Prompt.CancelCallback = RespondQuestionCancelAsync;
+                _builder.Apply(Items, questionEv);
+                if (!string.IsNullOrWhiteSpace(questionEv.Prompt.ParentToolUseId))
+                {
+                    var qSub = FindSubagent(questionEv.Prompt.ParentToolUseId);
+                    if (qSub is not null)
+                    {
+                        qSub.HasPendingQuestion = true;
+                        qSub.Status = AgentStatus.NeedsYou;
+                        qSub.ApplyEvent(questionEv);
+                        NotifySubagentsSummaryChanged();
+                        SubagentConversationUpdated?.Invoke(qSub);
+                    }
+                }
+
+                PendingQuestion = questionEv.Prompt;
+                Status = AgentStatus.NeedsYou;
+                SyncRecord();
+                ConversationUpdated?.Invoke();
+                if (!_isReplayingHostBuffer && !_isLoadingTranscript && !questionEv.Prompt.IsResolved)
+                {
+                    var firstQuestion = questionEv.Prompt.Questions.FirstOrDefault()?.Question;
+                    NotificationRequested?.Invoke(this, AgentNotificationKind.NeedsYou, firstQuestion ?? "Waiting for your answer.");
+                }
+                break;
+
+            case TurnResultEvent resEv:
+                if (!_isReplayingHostBuffer && _pendingSilentEffortTurns > 0)
+                {
+                    _pendingSilentEffortTurns--;
+                    break;
+                }
+
+                CancelInterruptAckGrace();
+                _builder.Apply(Items, resEv);
+                foreach (var liveSub in Subagents)
+                {
+                    if (!liveSub.IsBackground && liveSub.Status != AgentStatus.Done)
+                    {
+                        liveSub.CompletePendingTurn(resEv.Timestamp);
+                    }
+                    else
+                    {
+                        liveSub.FinalizeStreaming();
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(resEv.SessionId) && SessionId != resEv.SessionId)
+                {
+                    SessionId = resEv.SessionId;
+                }
+
+                IsCompacting = false;
+                ActiveSlashCommand = null;
+                if (_activeSlashCommandItem is { } activeSlashItem)
+                {
+                    if (activeSlashItem.IsRunning)
+                    {
+                        activeSlashItem.IsRunning = false;
+                        activeSlashItem.IsError = resEv.IsError;
+                        activeSlashItem.StatusLabel = resEv.IsError
+                            ? "failed"
+                            : string.Equals(activeSlashItem.CommandName, "/compact", StringComparison.OrdinalIgnoreCase)
+                                ? "compacted"
+                                : "done";
+                    }
+
+                    var hasAssistantReplyAfter = _activeSlashItemIndex >= 0 &&
+                        Items.Skip(_activeSlashItemIndex + 1).OfType<AssistantMessageItem>().Any();
+                    if (!hasAssistantReplyAfter &&
+                        string.IsNullOrWhiteSpace(activeSlashItem.Output) &&
+                        !string.IsNullOrWhiteSpace(resEv.ResultText))
+                    {
+                        activeSlashItem.Output = resEv.ResultText.Trim();
+                    }
+
+                    _activeSlashCommandItem = null;
+                    _activeSlashItemIndex = -1;
+                }
+
+                CancelParentTurnAutoApproveAndPrune();
+                PendingQuestion = null;
+                foreach (var sub in Subagents)
+                {
+                    if (!sub.IsBackground && sub.Status != AgentStatus.Done)
+                    {
+                        sub.Status = AgentStatus.Done;
+                    }
+                }
+                NotifySubagentsSummaryChanged();
+
+                var statusBeforeResult = Status;
+                if (resEv.IsError && resEv.TerminalReason != "aborted_streaming")
+                {
+                    ErrorMessage = string.IsNullOrWhiteSpace(resEv.ResultText)
+                        ? "Turn ended with an error"
+                        : resEv.ResultText;
+                    Status = AgentStatus.NeedsYou;
+                }
+                else if (HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false })
+                {
+                    ErrorMessage = null;
+                    Status = AgentStatus.NeedsYou;
+                }
+                else
+                {
+                    ErrorMessage = null;
+                    Status = AgentStatus.Done;
+                    if (!_isReplayingHostBuffer)
+                    {
+                        IsViewed = IsSelected;
+                    }
+                }
+
+                if (!_isReplayingHostBuffer)
+                {
+                    SyncRecord();
+                    if (!_isLoadingTranscript)
+                    {
+                        if (resEv.IsError && resEv.TerminalReason != "aborted_streaming")
+                        {
+                            NotificationRequested?.Invoke(this, AgentNotificationKind.Error, ErrorMessage);
+                        }
+                        else if (statusBeforeResult == AgentStatus.Working && Status == AgentStatus.Done)
+                        {
+                            NotificationRequested?.Invoke(this, AgentNotificationKind.Done, null);
+                        }
+                    }
+                }
+
+                ConversationUpdated?.Invoke();
+
+                if (QueuedMessages.Count > 0)
+                {
+                    var forceSend = _sendNextQueuedOnTurnEnd;
+                    _sendNextQueuedOnTurnEnd = false;
+                    var shouldDequeue = forceSend || (!resEv.IsError && resEv.TerminalReason != "aborted_streaming");
+                    if (shouldDequeue)
+                    {
+                        var next = QueuedMessages[0];
+                        if (next.IsEditing && !forceSend)
+                        {
+                            _deferredAutoDequeue = true;
+                            NotifyQueueChanged();
+                        }
+                        else
+                        {
+                            ApplyActiveQueuedEditIfValid(next);
+                            _deferredAutoDequeue = false;
+                            QueuedMessages.RemoveAt(0);
+                            NotifyQueueChanged();
+                            _ = DispatchMessageDirectAsync(
+                                next.Text,
+                                _lastClaudePath,
+                                _lastDisableHooks,
+                                _lastDefaultPermissionMode,
+                                _lastGlobalEnvironment,
+                                _lastEnableChrome,
+                                _lastAutoRemoteControl,
+                                next.SlashDescription);
+                        }
+                    }
+                }
+                else
+                {
+                    _sendNextQueuedOnTurnEnd = false;
+                    _deferredAutoDequeue = false;
+                    if (!_isReplayingHostBuffer &&
+                        Status != AgentStatus.Working &&
+                        !string.IsNullOrWhiteSpace(_queuedSilentEffortLevel) &&
+                        _process is { IsRunning: true })
+                    {
+                        var queuedEffort = _queuedSilentEffortLevel;
+                        _queuedSilentEffortLevel = null;
+                        _ = SendSilentEffortSafeAsync(queuedEffort);
+                    }
+                }
+                break;
+
+            case PermissionDenialsEvent denialsEv:
+                foreach (var denial in denialsEv.Denials)
+                {
+                    RecordBlockedPermission(
+                        denial.ToolName,
+                        denial.Target,
+                        denial.Reason,
+                        denial.ToolUseId,
+                        denialsEv.Timestamp);
+                }
+                break;
+
+            case ToolUseEvent toolEv:
+                _toolMetaById[toolEv.Entry.ToolUseId] = (toolEv.Entry.ToolName, toolEv.Entry.Target);
+
+                if (!_isReplayingHostBuffer && toolEv.Entry.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+
+                if (toolEv.Entry.Category == ToolCategory.Subagent &&
+                    !IsSubagentDismissed(toolEv.Entry.ToolUseId, null))
+                {
+                    var parentSub = !string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId)
+                        ? FindSubagent(toolEv.Entry.ParentToolUseId)
+                        : null;
+                    var depth = parentSub is not null
+                        ? parentSub.SpawnDepth + 1
+                        : (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId) ? 2 : 1);
+                    var toolSub = GetOrCreateSubagent(
+                        toolEv.Entry.ToolUseId,
+                        null,
+                        toolEv.Entry.Target,
+                        toolEv.Entry.SubagentType ?? toolEv.Entry.ToolName,
+                        depth,
+                        isLive: true,
+                        parentSubagentId: toolEv.Entry.ParentToolUseId);
+                    toolSub.SetInitialPrompt(toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+                }
+
+                if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(toolEv.Entry.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(toolEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, toolEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case TodoListReplacedEvent todoEv:
+                if (!string.IsNullOrWhiteSpace(todoEv.ParentToolUseId))
+                {
+                    var todoSub = FindSubagent(todoEv.ParentToolUseId);
+                    todoSub?.ApplyTodoEvent(todoEv);
+                }
+                else
+                {
+                    _todoTracker.ApplyReplaced(todoEv.Todos);
+                    IsTodoPanelDismissed = false;
+                    NotifyTodoStateChanged();
+                }
+                break;
+
+            case TaskItemCreatedEvent createTaskEv:
+                if (!string.IsNullOrWhiteSpace(createTaskEv.ParentToolUseId))
+                {
+                    var createSub = FindSubagent(createTaskEv.ParentToolUseId);
+                    createSub?.ApplyTodoEvent(createTaskEv);
+                }
+                else
+                {
+                    _todoTracker.ApplyTaskCreated(createTaskEv.ToolUseId, createTaskEv.Subject, createTaskEv.ActiveForm);
+                    IsTodoPanelDismissed = false;
+                    NotifyTodoStateChanged();
+                }
+                break;
+
+            case TaskItemUpdatedEvent updateTaskEv:
+                if (!string.IsNullOrWhiteSpace(updateTaskEv.ParentToolUseId))
+                {
+                    var updateSub = FindSubagent(updateTaskEv.ParentToolUseId);
+                    updateSub?.ApplyTodoEvent(updateTaskEv);
+                }
+                else if (_todoTracker.ApplyTaskUpdated(updateTaskEv.TaskId, updateTaskEv.Status, updateTaskEv.Subject, updateTaskEv.ActiveForm))
+                {
+                    NotifyTodoStateChanged();
+                }
+                break;
+
+            case ToolResultEvent toolResEv:
+                if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))
+                {
+                    FindSubagent(toolResEv.ParentToolUseId)?.ApplyTodoEvent(toolResEv);
+                }
+                else if (_todoTracker.ApplyTaskCreateResult(toolResEv.ToolUseId, toolResEv.Preview))
+                {
+                    NotifyTodoStateChanged();
+                }
+
+                if (toolResEv.IsError && ClaudePermissionsService.LooksLikePermissionError(toolResEv.Preview))
+                {
+                    var hasMeta = _toolMetaById.TryGetValue(toolResEv.ToolUseId, out var meta);
+                    RecordBlockedPermission(
+                        hasMeta ? meta.ToolName : "Tool",
+                        hasMeta ? meta.Target : string.Empty,
+                        toolResEv.Preview ?? string.Empty,
+                        toolResEv.ToolUseId,
+                        DateTimeOffset.UtcNow);
+                }
+
+                var finishedSub = FindSubagent(toolResEv.ToolUseId);
+                if (finishedSub is not null && !finishedSub.IsBackground)
+                {
+                    finishedSub.Status = AgentStatus.Done;
+                    NotifySubagentsSummaryChanged();
+                }
+
+                if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(toolResEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(toolResEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(toolResEv.BackgroundTaskId) ||
+                        !string.IsNullOrWhiteSpace(toolResEv.BackgroundOutputFile))
+                    {
+                        GetOrCreateBackgroundTask(
+                            toolResEv.BackgroundTaskId ?? toolResEv.ToolUseId,
+                            toolResEv.ToolUseId,
+                            "local_bash",
+                            string.Empty,
+                            null,
+                            toolResEv.BackgroundOutputFile,
+                            DateTimeOffset.UtcNow);
+                        NotifyTasksChanged();
+                    }
+                }
+
+                _builder.Apply(Items, toolResEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case UserTextEvent userEv:
+                if (!string.IsNullOrWhiteSpace(userEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(userEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(userEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, userEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case SkillPromptEvent skillEv:
+                if (!string.IsNullOrWhiteSpace(skillEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(skillEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(skillEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, skillEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case AssistantTextDeltaEvent deltaEv:
+                if (!_isReplayingHostBuffer && deltaEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+
+                if (!string.IsNullOrWhiteSpace(deltaEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(deltaEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(deltaEv, allowLiveReveal);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, deltaEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case AssistantTextEvent textEv:
+                if (textEv.ParentToolUseId is null &&
+                    _pendingSilentEffortTurns > 0 &&
+                    ClaudeProtocol.TryParseEffortLevelFromOutput(textEv.Text, out var silentEffort))
+                {
+                    var normSilent = NormalizeEffortLevel(silentEffort);
+                    if (normSilent is not null)
+                    {
+                        EffortLevel = normSilent;
+                    }
+
+                    break;
+                }
+
+                if (!_isReplayingHostBuffer && textEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+
+                if (!string.IsNullOrWhiteSpace(textEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(textEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(textEv, allowLiveReveal);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, textEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            case AssistantAttachmentEvent attEv:
+                if (!_isReplayingHostBuffer && attEv.ParentToolUseId is null && Status == AgentStatus.Done)
+                {
+                    Status = AgentStatus.Working;
+                    IsViewed = false;
+                    SyncRecord();
+                }
+
+                if (!string.IsNullOrWhiteSpace(attEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(attEv.ParentToolUseId);
+                    if (targetSub is not null)
+                    {
+                        targetSub.ApplyEvent(attEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+
+                _builder.Apply(Items, attEv);
+                ConversationUpdated?.Invoke();
+                break;
+
+            default:
+                _builder.Apply(Items, ev);
+                ConversationUpdated?.Invoke();
+                break;
+        }
+    }
+
+    public static string GetSubagentPersistenceKey(SubagentViewModel sub)
+    {
+        return !string.IsNullOrWhiteSpace(sub.ToolUseId) ? sub.ToolUseId : sub.TaskId;
+    }
+
+    public SubagentViewModel? FindSubagentByKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return null;
+        }
+
+        return FindSubagent(key);
+    }
+
+    private SubagentViewModel? FindSubagent(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return Subagents.FirstOrDefault(s =>
+            string.Equals(s.ToolUseId, id, StringComparison.Ordinal) ||
+            string.Equals(s.TaskId, id, StringComparison.Ordinal));
+    }
+
+}

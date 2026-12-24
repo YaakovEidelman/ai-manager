@@ -1,0 +1,118 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             xmlns:m="using:AiManager.Models"
+             xmlns:s="using:AiManager.Services"
+             xmlns:ctrl="using:AiManager.Controls"
+             x:Class="AiManager.Views.Modals.ConfirmModalsView"
+             x:DataType="vm:MainViewModel">
+  <Grid>
+    <Border IsVisible="{Binding IsDeleteAgentConfirmOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Width="440"
+              Padding="22"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              PointerPressed="ModalCard_PointerPressed">
+        <StackPanel Spacing="14">
+          <TextBlock Text="delete session permanently?"
+                     FontSize="{StaticResource FontSizeMd}"
+                     FontWeight="Medium"
+                     Foreground="{StaticResource TextPrimary}" />
+          <TextBlock Text="{Binding PendingDeleteAgentName, StringFormat='remove {0} and delete its local session files from disk?'}"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Foreground="{StaticResource TextDim}"
+                     TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="btn-danger"
+                    Content="Delete"
+                    Command="{Binding ConfirmDeleteAgentCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="Cancel"
+                    Command="{Binding CancelDeleteAgentCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsDeleteGroupConfirmOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Width="480"
+              Padding="22"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              PointerPressed="ModalCard_PointerPressed">
+        <StackPanel Spacing="14">
+          <TextBlock Text="{Binding DeleteGroupConfirmTitle}"
+                     FontSize="{StaticResource FontSizeMd}"
+                     FontWeight="Medium"
+                     Foreground="{StaticResource TextPrimary}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="{Binding DeleteGroupConfirmBody}"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Foreground="{StaticResource TextDim}"
+                     TextWrapping="Wrap" />
+          <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
+            <Button Classes="btn-secondary"
+                    Content="{Binding DeleteGroupOnlyLabel}"
+                    Command="{Binding ConfirmDeleteGroupOnlyCommand}" />
+            <Button Classes="btn-danger"
+                    Content="{Binding DeleteGroupAllChatsLabel}"
+                    IsVisible="{Binding PendingDeleteGroupHasChats}"
+                    Command="{Binding ConfirmDeleteGroupAndChatsCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="Cancel"
+                    Command="{Binding CancelDeleteGroupCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <Border IsVisible="{Binding IsGroupModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              Width="400"
+              Padding="22"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              PointerPressed="ModalCard_PointerPressed">
+        <StackPanel Spacing="14">
+          <TextBlock Text="{Binding GroupModalTitle}"
+                     FontSize="{StaticResource FontSizeMd}"
+                     FontWeight="Medium"
+                     Foreground="{StaticResource TextPrimary}" />
+          <StackPanel Spacing="6">
+            <TextBlock Text="name" FontSize="11.5" Foreground="{StaticResource TextDim}" />
+            <TextBox x:Name="GroupModalNameInput"
+                     Text="{Binding GroupModalName, Mode=TwoWay}"
+                     PlaceholderText="e.g. backend, urgent, personal"
+                     FontSize="{StaticResource FontSizeBase}"
+                     Padding="10,8" />
+          </StackPanel>
+          <TextBlock Text="{Binding GroupModalError}"
+                     IsVisible="{Binding GroupModalError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                     FontSize="{StaticResource FontSizeSm}"
+                     Foreground="{StaticResource AccentNeedsYou}"
+                     TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="btn-primary"
+                    Content="save"
+                    Command="{Binding SubmitGroupModalCommand}" />
+            <Button Classes="btn-secondary"
+                    Content="cancel"
+                    Command="{Binding CloseGroupModalCommand}" />
+          </StackPanel>
+          <TextBlock Text="enter to save · esc to cancel"
+                     FontSize="11.5"
+                     Foreground="{StaticResource TextMuted}" />
+        </StackPanel>
+      </Border>
+    </Border>
+
+  </Grid>
+</UserControl>

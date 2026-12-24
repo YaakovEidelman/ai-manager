@@ -1,0 +1,320 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             xmlns:m="using:AiManager.Models"
+             xmlns:s="using:AiManager.Services"
+             xmlns:ctrl="using:AiManager.Controls"
+             x:Class="AiManager.Views.Modals.PermissionsModalView"
+             x:DataType="vm:MainViewModel">
+  <Grid>
+    <Border IsVisible="{Binding IsPermissionsModalOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              MaxWidth="860"
+              Margin="22,18"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="modal-header">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
+                  <TextBlock Text="{Binding PermissionsModalTitle}"
+                             FontSize="{StaticResource FontSizeMd}"
+                             FontWeight="SemiBold"
+                             Foreground="{StaticResource TextPrimary}"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding PermissionsModalSummary}"
+                             FontSize="11.5"
+                             Foreground="{StaticResource TextDim}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Classes="btn-secondary compact"
+                          Content="Refresh"
+                          Command="{Binding RefreshPermissionsDashboardCommand}" />
+                  <Button Classes="btn-secondary compact"
+                          Content="Close"
+                          Command="{Binding ClosePermissionsModalCommand}" />
+                </StackPanel>
+              </Grid>
+
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <TextBlock Text="target:"
+                             FontSize="11.5"
+                             Foreground="{StaticResource TextDim}"
+                             VerticalAlignment="Center"
+                             Margin="0,0,2,0" />
+                  <Button Classes="filter-tab"
+                          Classes.active="{Binding IsPermScopeProjectLocal}"
+                          IsEnabled="{Binding CanUseProjectPermissionScope}"
+                          Command="{Binding SetPermissionsTargetScopeCommand}"
+                          CommandParameter="project_local"
+                          Content="project local" />
+                  <Button Classes="filter-tab"
+                          Classes.active="{Binding IsPermScopeProjectShared}"
+                          IsEnabled="{Binding CanUseProjectPermissionScope}"
+                          Command="{Binding SetPermissionsTargetScopeCommand}"
+                          CommandParameter="project_shared"
+                          Content="project shared" />
+                  <Button Classes="filter-tab"
+                          Classes.active="{Binding IsPermScopeGlobal}"
+                          Command="{Binding SetPermissionsTargetScopeCommand}"
+                          CommandParameter="global"
+                          Content="global" />
+                </StackPanel>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding PermissionsTargetFilePath}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextMuted}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <Button Grid.Column="2"
+                        Classes="btn-warning compact"
+                        Content="apply to running chat"
+                        IsVisible="{Binding PermissionsNeedsRestartHint}"
+                        Command="{Binding ApplyPermissionsToRunningAgentCommand}"
+                        ToolTip.Tip="restart active claude process so edited settings take effect" />
+              </Grid>
+
+              <TextBlock Text="{Binding PermissionsStatusMessage}"
+                         IsVisible="{Binding HasPermissionsStatusMessage}"
+                         FontSize="11"
+                         Foreground="{StaticResource AccentNeedsYou}"
+                         TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </Border>
+
+          <ScrollViewer Grid.Row="1"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="20,14,20,20" Spacing="18">
+              <StackPanel Spacing="6" IsVisible="{Binding HasPermissionConflicts}">
+                <TextBlock Text="ALLOW VS DENY CONFLICTS"
+                           Classes="shortcut-section-header"
+                           Foreground="{StaticResource AccentNeedsYou}" />
+                <ItemsControl ItemsSource="{Binding PermissionConflicts}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Spacing="6" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="m:PermissionConflictItem">
+                      <Border Classes="perm-conflict-card">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                          <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Summary}"
+                                       FontSize="{StaticResource FontSizeSm}"
+                                       FontWeight="Medium"
+                                       Foreground="{StaticResource TextPrimary}"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Detail}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextDim}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button Classes="flat-action"
+                                    Click="ReplaceConflict_Click"
+                                    ToolTip.Tip="remove the deny rule and keep allow in selected target">
+                              <TextBlock Text="replace deny with allow"
+                                         FontSize="11"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource AccentNeedsYou}" />
+                            </Button>
+                            <Button Classes="flat-action"
+                                    Click="RemoveConflictDeny_Click">
+                              <TextBlock Text="remove deny"
+                                         FontSize="11"
+                                         Foreground="{StaticResource TextDim}" />
+                            </Button>
+                            <Button Classes="flat-action"
+                                    Click="RemoveConflictAllow_Click">
+                              <TextBlock Text="remove allow"
+                                         FontSize="11"
+                                         Foreground="{StaticResource TextMuted}" />
+                            </Button>
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <StackPanel Spacing="6" IsVisible="{Binding HasDashboardBlockedPermissions}">
+                <TextBlock Text="BLOCKED IN THIS CHAT" Classes="shortcut-section-header" />
+                <ItemsControl ItemsSource="{Binding DashboardBlockedPermissions}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Spacing="6" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="m:BlockedPermissionItemViewModel">
+                      <Border Classes="shortcut-row">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                          <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <TextBlock Text="{Binding SummaryLine}"
+                                         FontSize="{StaticResource FontSizeSm}"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         TextTrimming="CharacterEllipsis" />
+                              <Border Classes="tag-pill-accent"
+                                      IsVisible="{Binding HasConflictingDeny}"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusText}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource AccentNeedsYou}" />
+                              </Border>
+                              <Border Classes="tag-pill"
+                                      IsVisible="{Binding !HasConflictingDeny}"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusText}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource TextMuted}" />
+                              </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding ExactRule}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextCode}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Reason}"
+                                       IsVisible="{Binding HasReason}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button Classes="flat-action"
+                                    IsVisible="{Binding HasConflictingDeny}"
+                                    Click="ReplaceBlockedDeny_Click">
+                              <TextBlock Text="replace deny"
+                                         FontSize="11"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource AccentNeedsYou}" />
+                            </Button>
+                            <Button Classes="flat-action"
+                                    IsVisible="{Binding CanAddAllow}"
+                                    Click="AddBlockedExact_Click">
+                              <TextBlock Text="+ allow"
+                                         FontSize="11"
+                                         FontWeight="Medium"
+                                         Foreground="{StaticResource TextPrimary}" />
+                            </Button>
+                            <Button Classes="flat-action"
+                                    IsVisible="{Binding HasBroadRule}"
+                                    Click="AddBlockedBroad_Click"
+                                    ToolTip.Tip="{Binding BroadRule}">
+                              <TextBlock Text="+ allow prefix"
+                                         FontSize="11"
+                                         Foreground="{StaticResource TextDim}" />
+                            </Button>
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <StackPanel Spacing="8">
+                <TextBlock Text="ADD PERMISSION RULE" Classes="shortcut-section-header" />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <TextBox Grid.Column="0"
+                           x:Name="PermissionRuleInput"
+                           Classes="mono-input"
+                           Text="{Binding PermissionsCustomRuleText, Mode=TwoWay}"
+                           PlaceholderText="e.g. Bash(dotnet test *) or WebFetch or Edit(./src/**)"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Padding="8,6" />
+                  <Button Grid.Column="1"
+                          Classes="btn-primary compact"
+                          Content="+ allow"
+                          Command="{Binding AddCustomAllowRuleCommand}" />
+                  <Button Grid.Column="2"
+                          Classes="btn-danger compact"
+                          Content="+ deny"
+                          Command="{Binding AddCustomDenyRuleCommand}" />
+                </Grid>
+              </StackPanel>
+
+              <StackPanel Spacing="6">
+                <TextBlock Text="ACTIVE RULES" Classes="shortcut-section-header" />
+                <TextBlock Text="No rules configured in global or project settings files yet."
+                           IsVisible="{Binding !HasActivePermissionRules}"
+                           FontSize="{StaticResource FontSizeSm}"
+                           Foreground="{StaticResource TextMuted}" />
+                <ItemsControl ItemsSource="{Binding ActivePermissionRules}"
+                              IsVisible="{Binding HasActivePermissionRules}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Spacing="4" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="m:PermissionRuleEntry">
+                      <Border Classes="shortcut-row">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+                          <Border Grid.Column="0"
+                                  Classes="tag-pill-accent"
+                                  IsVisible="{Binding IsDeny}"
+                                  VerticalAlignment="Center">
+                            <TextBlock Text="{Binding KindLabel}"
+                                       FontSize="10"
+                                       Foreground="{StaticResource AccentNeedsYou}" />
+                          </Border>
+                          <Border Grid.Column="0"
+                                  Classes="tag-pill"
+                                  IsVisible="{Binding !IsDeny}"
+                                  VerticalAlignment="Center">
+                            <TextBlock Text="{Binding KindLabel}"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextDim}" />
+                          </Border>
+                          <Border Grid.Column="1"
+                                  Classes="tag-pill"
+                                  VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ScopeLabel}"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextMuted}" />
+                          </Border>
+                          <SelectableTextBlock Grid.Column="2"
+                                               Text="{Binding Rule}"
+                                               FontFamily="{StaticResource AppMonoFont}"
+                                               FontSize="{StaticResource FontSizeSm}"
+                                               Foreground="{StaticResource TextCode}"
+                                               VerticalAlignment="Center" />
+                          <Border Grid.Column="3"
+                                  Classes="tag-pill-accent"
+                                  IsVisible="{Binding HasConflict}"
+                                  VerticalAlignment="Center">
+                            <TextBlock Text="conflict"
+                                       FontSize="10"
+                                       Foreground="{StaticResource AccentNeedsYou}" />
+                          </Border>
+                          <Button Grid.Column="4"
+                                  Classes="flat-action"
+                                  Click="RemovePermissionRule_Click"
+                                  ToolTip.Tip="remove rule from settings file">
+                            <TextBlock Text="&#215;"
+                                       FontSize="12"
+                                       Foreground="{StaticResource TextMuted}" />
+                          </Button>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Border>
+
+  </Grid>
+</UserControl>

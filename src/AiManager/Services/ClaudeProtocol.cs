@@ -1023,7 +1023,7 @@ public static class ClaudeProtocol
             return;
         }
 
-        var uuid = GetString(root, "uuid") ?? Guid.NewGuid().ToString("N");
+        var uuid = GetString(root, "uuid") ?? GetString(msg, "id") ?? Guid.NewGuid().ToString("N");
         var parentToolUseId = GetString(root, "parent_tool_use_id");
         var isApiError = GetBool(root, "isApiErrorMessage") || GetBool(root, "is_api_error_message");
         var isSidechain = GetBool(root, "isSidechain") || GetBool(root, "is_sidechain");
@@ -1203,7 +1203,7 @@ public static class ClaudeProtocol
             return;
         }
 
-        var uuid = GetString(root, "uuid") ?? Guid.NewGuid().ToString("N");
+        var uuid = GetString(root, "uuid") ?? GetString(msg, "id") ?? Guid.NewGuid().ToString("N");
         var parentToolUseId = GetString(root, "parent_tool_use_id");
         var timestamp = GetTimestamp(root);
 

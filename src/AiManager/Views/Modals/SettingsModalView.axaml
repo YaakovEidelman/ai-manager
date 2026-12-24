@@ -1,0 +1,679 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AiManager.ViewModels"
+             xmlns:m="using:AiManager.Models"
+             xmlns:s="using:AiManager.Services"
+             xmlns:ctrl="using:AiManager.Controls"
+             x:Class="AiManager.Views.Modals.SettingsModalView"
+             x:DataType="vm:MainViewModel">
+  <Grid>
+    <Border IsVisible="{Binding IsSettingsOpen}"
+            Classes="modal-backdrop"
+            PointerPressed="Backdrop_PointerPressed">
+      <Border Classes="modal-card"
+              MaxWidth="920"
+              MaxHeight="680"
+              Margin="28,24"
+              Padding="0"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              PointerPressed="ModalCard_PointerPressed">
+        <Grid ColumnDefinitions="208,*">
+          <Border Grid.Column="0" Classes="settings-sidebar">
+            <StackPanel Spacing="12">
+              <TextBlock Text="Settings"
+                         FontSize="{StaticResource FontSizeMd}"
+                         FontWeight="SemiBold"
+                         Foreground="{StaticResource TextPrimary}"
+                         Margin="8,2,8,4" />
+              <StackPanel Spacing="3">
+                <Button Classes="settings-nav-item"
+                        Classes.active="{Binding IsSettingsGeneralSection}"
+                        Command="{Binding SelectSettingsSectionCommand}"
+                        CommandParameter="general"
+                        Content="General" />
+                <Button Classes="settings-nav-item"
+                        Classes.active="{Binding IsSettingsAppearanceSection}"
+                        Command="{Binding SelectSettingsSectionCommand}"
+                        CommandParameter="appearance"
+                        Content="Appearance" />
+                <Button Classes="settings-nav-item"
+                        Classes.active="{Binding IsSettingsEnvironmentSection}"
+                        Command="{Binding SelectSettingsSectionCommand}"
+                        CommandParameter="environment"
+                        Content="Environment &amp; Host" />
+                <Button Classes="settings-nav-item"
+                        Classes.active="{Binding IsSettingsShortcutsSection}"
+                        Command="{Binding SelectSettingsSectionCommand}"
+                        CommandParameter="shortcuts"
+                        Content="Keyboard Shortcuts" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto">
+            <Border Grid.Row="0" Classes="settings-pane-header">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
+                  <TextBlock Text="{Binding SettingsSectionTitle}"
+                             FontSize="{StaticResource FontSizeH1}"
+                             FontWeight="SemiBold"
+                             Foreground="{StaticResource TextPrimary}" />
+                  <TextBlock Text="{Binding SettingsSectionSubtitle}"
+                             FontSize="11.5"
+                             Foreground="{StaticResource TextDim}"
+                             TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Classes="btn-secondary compact"
+                        Content="Close"
+                        Command="{Binding CloseSettingsCommand}"
+                        VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+
+            <Grid Grid.Row="1">
+              <ScrollViewer IsVisible="{Binding IsSettingsGeneralSection}"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="24,18" Spacing="16">
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Default permission mode" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <WrapPanel Orientation="Horizontal">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsDefaultModeClaude}"
+                                Command="{Binding SetSettingsPermissionModeCommand}"
+                                CommandParameter=""
+                                Content="Claude default"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsDefaultModeAuto}"
+                                Command="{Binding SetSettingsPermissionModeCommand}"
+                                CommandParameter="auto"
+                                Content="Auto"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsDefaultModeManual}"
+                                Command="{Binding SetSettingsPermissionModeCommand}"
+                                CommandParameter="manual"
+                                Content="Manual"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsDefaultModeAcceptEdits}"
+                                Command="{Binding SetSettingsPermissionModeCommand}"
+                                CommandParameter="acceptEdits"
+                                Content="Accept edits"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsDefaultModePlan}"
+                                Command="{Binding SetSettingsPermissionModeCommand}"
+                                CommandParameter="plan"
+                                Content="Plan"
+                                Margin="0,0,6,6" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="Auto-approve permission prompts" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding SettingsAutoApprovePermissions}"
+                                Command="{Binding SetSettingsAutoApprovePermissionsCommand}"
+                                CommandParameter="true"
+                                Content="On" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsAutoApproveOff}"
+                                Command="{Binding SetSettingsAutoApprovePermissionsCommand}"
+                                CommandParameter="false"
+                                Content="Off" />
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal"
+                                  Spacing="8"
+                                  IsVisible="{Binding SettingsAutoApprovePermissions}">
+                        <TextBlock Text="Delay"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <Button Classes="btn-secondary compact"
+                                Content="&#8722;"
+                                Width="28"
+                                HorizontalContentAlignment="Center"
+                                Command="{Binding StepSettingsAutoApproveDelayCommand}"
+                                CommandParameter="-1" />
+                        <TextBox Width="64"
+                                 Text="{Binding SettingsAutoApproveDelayText, Mode=TwoWay}"
+                                 HorizontalContentAlignment="Center"
+                                 VerticalAlignment="Center"
+                                 FontSize="12"
+                                 Padding="6,4" />
+                        <Button Classes="btn-secondary compact"
+                                Content="+"
+                                Width="28"
+                                HorizontalContentAlignment="Center"
+                                Command="{Binding StepSettingsAutoApproveDelayCommand}"
+                                CommandParameter="1" />
+                        <TextBlock Text="seconds (0&#8211;60)"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                      </StackPanel>
+                      <TextBlock Text="Automatically clicks Allow after the chosen delay (0 allows immediately) whenever Claude or a subagent prompts for permission."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="10">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0"
+                                   Text="Desktop notifications"
+                                   FontSize="12.5"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextPrimary}"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1"
+                                Classes="btn-secondary compact"
+                                Content="Test"
+                                Command="{Binding SendTestNotificationCommand}" />
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Grid.Column="0"
+                                   Text="When an agent finishes"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding SettingsNotifyOnAgentDone}"
+                                  Command="{Binding SetSettingsNotifyOnAgentDoneCommand}"
+                                  CommandParameter="true"
+                                  Content="On" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsNotifyOnDoneOff}"
+                                  Command="{Binding SetSettingsNotifyOnAgentDoneCommand}"
+                                  CommandParameter="false"
+                                  Content="Off" />
+                        </StackPanel>
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Grid.Column="0"
+                                   Text="When an agent needs permission or an answer"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding SettingsNotifyOnAgentNeedsYou}"
+                                  Command="{Binding SetSettingsNotifyOnAgentNeedsYouCommand}"
+                                  CommandParameter="true"
+                                  Content="On" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsNotifyOnNeedsYouOff}"
+                                  Command="{Binding SetSettingsNotifyOnAgentNeedsYouCommand}"
+                                  CommandParameter="false"
+                                  Content="Off" />
+                        </StackPanel>
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Grid.Column="0"
+                                   Text="Play notification sound"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding SettingsNotifySoundEnabled}"
+                                  Command="{Binding SetSettingsNotifySoundEnabledCommand}"
+                                  CommandParameter="true"
+                                  Content="On" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsNotifySoundOff}"
+                                  Command="{Binding SetSettingsNotifySoundEnabledCommand}"
+                                  CommandParameter="false"
+                                  Content="Off" />
+                        </StackPanel>
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Grid.Column="0"
+                                   Text="Only when unfocused or viewing another chat"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding SettingsNotifyOnlyWhenUnfocused}"
+                                  Command="{Binding SetSettingsNotifyOnlyWhenUnfocusedCommand}"
+                                  CommandParameter="true"
+                                  Content="On" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsNotifyOnlyUnfocusedOff}"
+                                  Command="{Binding SetSettingsNotifyOnlyWhenUnfocusedCommand}"
+                                  CommandParameter="false"
+                                  Content="Off" />
+                        </StackPanel>
+                      </Grid>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="Voice &amp; dictation" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsVoiceModeHold}"
+                                Command="{Binding SetSettingsVoiceModeCommand}"
+                                CommandParameter="hold"
+                                Content="Hold to talk" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsVoiceModeToggle}"
+                                Command="{Binding SetSettingsVoiceModeCommand}"
+                                CommandParameter="toggle"
+                                Content="Toggle (press to start/stop)" />
+                      </StackPanel>
+                      <StackPanel Spacing="5">
+                        <TextBlock Text="Speech model (local offline Whisper)"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextDim}" />
+                        <WrapPanel Orientation="Horizontal">
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperTinyEn}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="tiny.en"
+                                  Content="Fast (tiny.en)"
+                                  Margin="0,0,6,6" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperBaseEn}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="base.en"
+                                  Content="Balanced (base.en)"
+                                  Margin="0,0,6,6" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperSmallEn}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="small.en"
+                                  Content="Accurate (small.en)"
+                                  Margin="0,0,6,6" />
+                          <Button Classes="filter-tab"
+                                  Classes.active="{Binding IsSettingsWhisperBase}"
+                                  Command="{Binding SetSettingsWhisperModelCommand}"
+                                  CommandParameter="base"
+                                  Content="Multilingual (base)"
+                                  Margin="0,0,6,6" />
+                        </WrapPanel>
+                      </StackPanel>
+                      <TextBlock Text="{Binding SettingsVoiceModelStatus}"
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Claude in Chrome" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding SettingsEnableChrome}"
+                                Command="{Binding SetSettingsEnableChromeCommand}"
+                                CommandParameter="true"
+                                Content="On" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsChromeOff}"
+                                Command="{Binding SetSettingsEnableChromeCommand}"
+                                CommandParameter="false"
+                                Content="Off" />
+                      </StackPanel>
+                      <TextBlock Text="Enabled on new or restarted agents; requires the Claude in Chrome browser extension."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Remote control at startup" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsRcDefault}"
+                                Command="{Binding SetSettingsAutoRemoteControlCommand}"
+                                CommandParameter=""
+                                Content="Claude default" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsRcOn}"
+                                Command="{Binding SetSettingsAutoRemoteControlCommand}"
+                                CommandParameter="true"
+                                Content="On" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsRcOff}"
+                                Command="{Binding SetSettingsAutoRemoteControlCommand}"
+                                CommandParameter="false"
+                                Content="Off" />
+                      </StackPanel>
+                      <TextBlock Text="Follows remoteControlAtStartup in ~/.claude/settings.json for subscription sessions."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+
+              <ScrollViewer IsVisible="{Binding IsSettingsAppearanceSection}"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="24,18" Spacing="16">
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="10">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0"
+                                   Text="Interface scale"
+                                   FontSize="12.5"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextPrimary}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding EffectiveUiScaleLabel}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextDim}"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+                      <WrapPanel Orientation="Horizontal">
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScaleAuto}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter=""
+                                Content="Auto"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale90}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="0.9"
+                                Content="90%"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale100}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="1.0"
+                                Content="100%"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale110}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="1.1"
+                                Content="110%"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale125}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="1.25"
+                                Content="125%"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale140}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="1.4"
+                                Content="140%"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale150}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="1.5"
+                                Content="150%"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale175}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="1.75"
+                                Content="175%"
+                                Margin="0,0,6,6" />
+                        <Button Classes="filter-tab"
+                                Classes.active="{Binding IsSettingsScale200}"
+                                Command="{Binding SetSettingsUiScaleCommand}"
+                                CommandParameter="2.0"
+                                Content="200%"
+                                Margin="0,0,6,6" />
+                      </WrapPanel>
+                      <TextBlock Text="Auto detects Linux desktop scaling and takes effect immediately on save."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+
+              <ScrollViewer IsVisible="{Binding IsSettingsEnvironmentSection}"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="24,18" Spacing="16">
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Global environment variables" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <TextBox x:Name="SettingsGlobalEnvInput"
+                               Classes="mono-input"
+                               Text="{Binding SettingsGlobalEnvText, Mode=TwoWay}"
+                               PlaceholderText="KEY=VALUE (one per line)"
+                               FontSize="{StaticResource FontSizeSm}"
+                               Padding="10,8"
+                               AcceptsReturn="True"
+                               TextWrapping="NoWrap"
+                               Height="96" />
+                      <TextBlock Text="Applied when starting or restarting agents. ANTHROPIC_API_KEY is always ignored for subscription login."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Bedrock default environment" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <TextBox x:Name="SettingsBedrockEnvInput"
+                               Classes="mono-input"
+                               Text="{Binding SettingsBedrockEnvText, Mode=TwoWay}"
+                               PlaceholderText="AWS_REGION=us-east-1&#10;AWS_PROFILE=default"
+                               FontSize="{StaticResource FontSizeSm}"
+                               Padding="10,8"
+                               AcceptsReturn="True"
+                               TextWrapping="NoWrap"
+                               Height="80" />
+                      <TextBlock Text="Pre-filled when adding AWS Bedrock variables to a session."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Classes="settings-card">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Background host server" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource TextPrimary}" />
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <TextBlock Text="&#9679;"
+                                     FontSize="9"
+                                     Foreground="{StaticResource RemoteOnText}"
+                                     IsVisible="{Binding IsHostConnected}"
+                                     VerticalAlignment="Center" />
+                          <TextBlock Text="&#9679;"
+                                     FontSize="9"
+                                     Foreground="{StaticResource TextMuted}"
+                                     IsVisible="{Binding !IsHostConnected}"
+                                     VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding HostStatusText}"
+                                     FontSize="{StaticResource FontSizeSm}"
+                                     Foreground="{StaticResource TextPrimary}"
+                                     VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Classes="btn-danger compact"
+                                Content="Stop host &amp; quit"
+                                Command="{Binding ShutdownHostAndQuitCommand}"
+                                ToolTip.Tip="stop background host, end all running agents, and quit" />
+                      </Grid>
+                      <TextBlock Text="Keeps agents running across window closes and app updates. Stopping the host ends all live sessions and exits."
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource TextMuted}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+
+              <Grid IsVisible="{Binding IsSettingsShortcutsSection}"
+                    RowDefinitions="Auto,*">
+                <StackPanel Grid.Row="0" Margin="24,14,24,8" Spacing="8">
+                  <TextBox x:Name="ShortcutsSearchInput"
+                           Text="{Binding ShortcutsSearchText, Mode=TwoWay}"
+                           PlaceholderText="Filter shortcuts..."
+                           FontSize="{StaticResource FontSizeSm}"
+                           Padding="10,7" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding ShortcutsStatusMessage}"
+                               IsVisible="{Binding HasShortcutsStatusMessage}"
+                               FontSize="11"
+                               Foreground="{StaticResource AccentNeedsYou}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding ShortcutsConfigPath, StringFormat='Saved to {0}'}"
+                               IsVisible="{Binding !HasShortcutsStatusMessage}"
+                               FontSize="11"
+                               Foreground="{StaticResource TextMuted}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                  </Grid>
+                </StackPanel>
+
+                <ScrollViewer Grid.Row="1"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding ShortcutGroups}"
+                                Margin="24,4,24,18">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Spacing="16" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="m:ShortcutGroup">
+                        <StackPanel Spacing="6">
+                          <TextBlock Text="{Binding Category}"
+                                     Classes="shortcut-section-header" />
+                          <ItemsControl ItemsSource="{Binding Items}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                <StackPanel Spacing="4" />
+                              </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="m:ShortcutItem">
+                                <Border Classes="shortcut-row">
+                                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                      <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="{Binding ActionName}"
+                                                   FontSize="{StaticResource FontSizeSm}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{StaticResource TextPrimary}"
+                                                   VerticalAlignment="Center" />
+                                        <Border Classes="tag-pill"
+                                                IsVisible="{Binding HasConfigKey}"
+                                                VerticalAlignment="Center">
+                                          <TextBlock Text="{Binding ConfigKeyLabel}"
+                                                     FontSize="10"
+                                                     Foreground="{StaticResource TextMuted}" />
+                                        </Border>
+                                      </StackPanel>
+                                      <TextBlock Text="{Binding Description}"
+                                                 FontSize="11.5"
+                                                 Foreground="{StaticResource TextDim}"
+                                                 TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                      <StackPanel Orientation="Horizontal"
+                                                  Spacing="6"
+                                                  IsVisible="{Binding HasConfigKey}"
+                                                  VerticalAlignment="Center">
+                                        <Button Classes="flat-action"
+                                                IsVisible="{Binding IsCustomized}"
+                                                Click="ShortcutReset_Click"
+                                                ToolTip.Tip="reset to default">
+                                          <TextBlock Text="Reset"
+                                                     FontSize="11"
+                                                     Foreground="{StaticResource TextMuted}" />
+                                        </Button>
+                                        <Button Classes="flat-action"
+                                                IsVisible="{Binding HasKeys}"
+                                                Click="ShortcutClear_Click"
+                                                ToolTip.Tip="clear shortcut">
+                                          <TextBlock Text="&#215;"
+                                                     FontSize="12"
+                                                     Foreground="{StaticResource TextMuted}" />
+                                        </Button>
+                                        <Button Classes="shortcut-key-btn"
+                                                Classes.capturing="{Binding IsCapturing}"
+                                                Classes.unassigned="{Binding !HasKeys}"
+                                                Click="ShortcutAssign_Click"
+                                                ToolTip.Tip="click to assign shortcut">
+                                          <TextBlock Text="{Binding ButtonLabel}"
+                                                     FontSize="11.5"
+                                                     FontWeight="Medium"
+                                                     Foreground="{StaticResource TextPrimary}"
+                                                     HorizontalAlignment="Center" />
+                                        </Button>
+                                      </StackPanel>
+                                      <Border Classes="shortcut-key-badge"
+                                              IsVisible="{Binding !HasConfigKey}"
+                                              VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DisplayKeys}"
+                                                   FontSize="11.5"
+                                                   FontWeight="Medium"
+                                                   Foreground="{StaticResource TextDim}"
+                                                   HorizontalAlignment="Center" />
+                                      </Border>
+                                    </StackPanel>
+                                  </Grid>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Grid>
+
+            <Border Grid.Row="2" Classes="settings-pane-footer">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button Grid.Column="0"
+                        Classes="btn-secondary compact"
+                        Content="Reset defaults"
+                        IsVisible="{Binding IsSettingsShortcutsSection}"
+                        IsEnabled="{Binding HasAnyCustomShortcuts}"
+                        Command="{Binding ResetAllShortcutsCommand}" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                  <Button Classes="btn-secondary"
+                          Content="Cancel"
+                          Command="{Binding CloseSettingsCommand}" />
+                  <Button Classes="btn-primary"
+                          Content="Save"
+                          Command="{Binding SaveSettingsCommand}" />
+                </StackPanel>
+              </Grid>
+            </Border>
+          </Grid>
+        </Grid>
+      </Border>
+    </Border>
+
+  </Grid>
+</UserControl>
