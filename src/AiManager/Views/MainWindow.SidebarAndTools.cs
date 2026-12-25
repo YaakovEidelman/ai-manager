@@ -23,9 +23,21 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Border { DataContext: AgentViewModel agent } row &&
             !IsInsideButton(e.Source as Visual, row) &&
-            e.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
             ViewModel is not null)
         {
+            var pointProps = e.GetCurrentPoint(this).Properties;
+            if (pointProps.IsRightButtonPressed)
+            {
+                e.Handled = true;
+                ShowAgentContextFlyout(row, agent, PlacementMode.Pointer);
+                return;
+            }
+
+            if (!pointProps.IsLeftButtonPressed)
+            {
+                return;
+            }
+
             ViewModel.SelectAgent(agent);
             if (agent.PendingPermission is { IsResolved: false })
             {
@@ -831,13 +843,20 @@ public sealed partial class MainWindow : Window
         _ => string.Empty
     };
 
-    private void ShowModelSwitcherFlyout()
+    private void ShowModelSwitcherFlyout(bool allowAutoRefresh = true)
     {
         var vm = ViewModel;
         var target = vm?.SelectedSubagent?.Parent ?? vm?.SelectedAgent;
         if (vm is null || target is null)
         {
             return;
+        }
+
+        if (_activeModelFlyout is not null)
+        {
+            var previous = _activeModelFlyout;
+            _activeModelFlyout = null;
+            previous.Hide();
         }
 
         var isStale = vm.SyncModelsCacheFromDiskAndCheckIfStale();
@@ -903,18 +922,18 @@ public sealed partial class MainWindow : Window
             refreshItem.FontSize = 12.0 * _activeLayoutScale;
         }
 
-        refreshItem.Click += (_, _) => _ = RefreshModelsAndReopenFlyoutAsync(reopenIfClosed: true);
+        refreshItem.Click += (_, _) => _ = RefreshModelsAndReopenFlyoutAsync(reopenIfClosed: true, forceRefresh: true);
         flyout.Items.Add(refreshItem);
 
         flyout.ShowAt(ModelSwitcherButton);
 
-        if (isStale && !vm.IsRefreshingModels)
+        if (allowAutoRefresh && isStale && !vm.IsRefreshingModels)
         {
-            _ = RefreshModelsAndReopenFlyoutAsync(reopenIfClosed: false);
+            _ = RefreshModelsAndReopenFlyoutAsync(reopenIfClosed: false, forceRefresh: false);
         }
     }
 
-    private async Task RefreshModelsAndReopenFlyoutAsync(bool reopenIfClosed)
+    private async Task RefreshModelsAndReopenFlyoutAsync(bool reopenIfClosed, bool forceRefresh)
     {
         var vm = ViewModel;
         if (vm is null)
@@ -922,7 +941,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await vm.RefreshAvailableModelsAsync();
+        var beforeModels = vm.AvailableModels
+            .Select(m => $"{m.Value}|{m.ResolvedModel}|{m.DisplayName}|{m.IsOverflow}")
+            .ToList();
+
+        await vm.RefreshAvailableModelsAsync(force: forceRefresh);
+
+        var afterModels = vm.AvailableModels
+            .Select(m => $"{m.Value}|{m.ResolvedModel}|{m.DisplayName}|{m.IsOverflow}")
+            .ToList();
+        var modelsChanged = !beforeModels.SequenceEqual(afterModels, StringComparer.Ordinal);
+
         Dispatcher.UIThread.Post(() =>
         {
             if (ViewModel != vm || !ModelSwitcherButton.IsEffectivelyVisible || vm.HasAnyOverlayModalOpen)
@@ -932,12 +961,14 @@ public sealed partial class MainWindow : Window
 
             if (_activeModelFlyout is not null)
             {
-                _activeModelFlyout.Hide();
-                ShowModelSwitcherFlyout();
+                if (modelsChanged)
+                {
+                    ShowModelSwitcherFlyout(allowAutoRefresh: false);
+                }
             }
             else if (reopenIfClosed)
             {
-                ShowModelSwitcherFlyout();
+                ShowModelSwitcherFlyout(allowAutoRefresh: false);
             }
         }, DispatcherPriority.Background);
     }
@@ -994,72 +1025,324 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private void AgentMenuEdit_Click(object? sender, RoutedEventArgs e)
+    private const string IconEditPath = "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
+    private const string IconFolderPath = "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z";
+    private const string IconFolderRemovePath = "M20 6h-8l-2-2H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-1 8H9v-2h10v2z";
+    private const string IconForkPath = "M6 3a2 2 0 1 1 1 1.73V7c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V4.73a2 2 0 1 1 2 0V7a4 4 0 0 1-4 4h-2v8.27a2 2 0 1 1-2 0V11H9a4 4 0 0 1-4-4V4.73A2 2 0 0 1 6 3z";
+    private const string IconClosePath = "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
+    private const string IconArchivePath = "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z";
+    private const string IconTrashPath = "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+    private const string IconChevronRightPath = "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z";
+    private const string IconChevronLeftPath = "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z";
+    private const string IconCheckPath = "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
+    private const string IconPlusPath = "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+
+    private IBrush? ResolveThemeBrush(string key) =>
+        this.TryFindResource(key, out var value) && value is IBrush brush ? brush : null;
+
+    private Button CreateContextMenuRow(
+        string label,
+        string iconPath,
+        Action onClick,
+        string? variantClass = null,
+        bool isEnabled = true,
+        Control? trailingContent = null)
     {
-        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
+        var iconBrushKey = variantClass switch
         {
-            ViewModel.OpenEditAgentFor(agent);
-            Dispatcher.UIThread.Post(() => EnsureEditAgentModal().FocusNameInput(), DispatcherPriority.Background);
+            "danger" => "DangerText",
+            "accent" => "AccentPrimary",
+            _ => "TextDim"
+        };
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("18,*,Auto"),
+            ColumnSpacing = 9
+        };
+
+        var icon = new PathIcon
+        {
+            Width = 13,
+            Height = 13,
+            Data = Geometry.Parse(iconPath),
+            Foreground = ResolveThemeBrush(iconBrushKey),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(icon, 0);
+        grid.Children.Add(icon);
+
+        var text = new TextBlock
+        {
+            Text = label,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+
+        if (trailingContent is not null)
+        {
+            Grid.SetColumn(trailingContent, 2);
+            grid.Children.Add(trailingContent);
+        }
+
+        var btn = new Button
+        {
+            Content = grid,
+            IsEnabled = isEnabled
+        };
+        btn.Classes.Add("context-menu-row");
+        if (!string.IsNullOrEmpty(variantClass))
+        {
+            btn.Classes.Add(variantClass);
+        }
+
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private Border CreateContextMenuHeader(string title)
+    {
+        var headerText = new TextBlock
+        {
+            Text = title,
+            FontSize = 11,
+            FontWeight = FontWeight.Medium,
+            Foreground = ResolveThemeBrush("TextMuted"),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        var border = new Border { Child = headerText };
+        border.Classes.Add("context-menu-header");
+        return border;
+    }
+
+    private Border CreateContextMenuDivider()
+    {
+        var divider = new Border();
+        divider.Classes.Add("tools-popover-divider");
+        return divider;
+    }
+
+    private void AgentMenuButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AgentViewModel agent } btn)
+        {
+            e.Handled = true;
+            ShowAgentContextFlyout(btn, agent, PlacementMode.BottomEdgeAlignedRight);
         }
     }
 
-    private void AgentMenuFlyout_Opening(object? sender, EventArgs e)
+    private void GroupMenuButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not MenuFlyout flyout || ViewModel is null)
+        if (sender is Button { DataContext: AgentGroupViewModel group } btn)
+        {
+            e.Handled = true;
+            ShowGroupContextFlyout(btn, group);
+        }
+    }
+
+    private void ShowAgentContextFlyout(Control anchor, AgentViewModel agent, PlacementMode placement)
+    {
+        var vm = ViewModel;
+        if (vm is null)
         {
             return;
         }
 
-        var agent = flyout.Target?.DataContext as AgentViewModel;
-        if (agent is null)
+        var flyout = new Flyout
         {
-            return;
+            Placement = placement
+        };
+        flyout.FlyoutPresenterClasses.Add("tools-flyout-presenter");
+
+        var mainPanel = new StackPanel { Spacing = 1 };
+        var groupsPanel = new StackPanel { Spacing = 1, IsVisible = false };
+
+        var currentGroup = vm.GetAgentGroupName(agent);
+
+        mainPanel.Children.Add(CreateContextMenuHeader(agent.Name));
+        mainPanel.Children.Add(CreateContextMenuRow("Edit details", IconEditPath, () =>
+        {
+            flyout.Hide();
+            vm.OpenEditAgentFor(agent);
+            Dispatcher.UIThread.Post(() => EnsureEditAgentModal().FocusNameInput(), DispatcherPriority.Background);
+        }));
+
+        var moveTrailing = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (!string.IsNullOrWhiteSpace(currentGroup))
+        {
+            var pill = new Border
+            {
+                Child = new TextBlock
+                {
+                    Text = currentGroup,
+                    FontSize = 10,
+                    FontWeight = FontWeight.Medium,
+                    Foreground = ResolveThemeBrush("TextDim"),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                }
+            };
+            pill.Classes.Add("context-menu-group-pill");
+            moveTrailing.Children.Add(pill);
         }
 
-        var moveMenu = flyout.Items
-            .OfType<MenuItem>()
-            .FirstOrDefault(m => string.Equals(m.Tag as string, "move-to-group", StringComparison.Ordinal));
-        if (moveMenu is null)
+        moveTrailing.Children.Add(new PathIcon
         {
-            return;
-        }
+            Width = 11,
+            Height = 11,
+            Data = Geometry.Parse(IconChevronRightPath),
+            Foreground = ResolveThemeBrush("TextMuted"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
 
-        moveMenu.Items.Clear();
-        var currentGroup = ViewModel.GetAgentGroupName(agent);
+        mainPanel.Children.Add(CreateContextMenuRow("Move to group", IconFolderPath, () =>
+        {
+            mainPanel.IsVisible = false;
+            groupsPanel.IsVisible = true;
+        }, trailingContent: moveTrailing));
 
-        foreach (var group in ViewModel.CustomGroups)
+        mainPanel.Children.Add(CreateContextMenuRow("Fork", IconForkPath, () =>
+        {
+            flyout.Hide();
+            _ = vm.ForkAgentAsync(agent);
+        }, isEnabled: agent.HasSessionId));
+
+        mainPanel.Children.Add(CreateContextMenuDivider());
+
+        mainPanel.Children.Add(CreateContextMenuRow("Close", IconClosePath, () =>
+        {
+            flyout.Hide();
+            _ = vm.CloseAgentAsync(agent);
+        }));
+
+        mainPanel.Children.Add(CreateContextMenuRow("Archive", IconArchivePath, () =>
+        {
+            flyout.Hide();
+            _ = vm.ArchiveAgentAsync(agent);
+        }, isEnabled: agent.HasSessionId));
+
+        mainPanel.Children.Add(CreateContextMenuRow("Delete permanently", IconTrashPath, () =>
+        {
+            flyout.Hide();
+            vm.RequestDeleteAgent(agent);
+        }, variantClass: "danger"));
+
+        groupsPanel.Children.Add(CreateContextMenuRow("Move to group", IconChevronLeftPath, () =>
+        {
+            groupsPanel.IsVisible = false;
+            mainPanel.IsVisible = true;
+        }));
+        groupsPanel.Children.Add(CreateContextMenuDivider());
+
+        foreach (var group in vm.CustomGroups)
         {
             var groupName = group.Name;
             var isCurrent = !string.IsNullOrWhiteSpace(currentGroup) &&
                             string.Equals(currentGroup, groupName, StringComparison.OrdinalIgnoreCase);
-            var item = new MenuItem
-            {
-                Header = isCurrent ? $"\u2713 {groupName}" : $"  {groupName}"
-            };
-            item.Click += (_, _) => ViewModel.MoveAgentToGroup(agent, groupName);
-            moveMenu.Items.Add(item);
+            Control? checkIcon = isCurrent
+                ? new PathIcon
+                {
+                    Width = 13,
+                    Height = 13,
+                    Data = Geometry.Parse(IconCheckPath),
+                    Foreground = ResolveThemeBrush("AccentPrimary"),
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+                : null;
+            groupsPanel.Children.Add(CreateContextMenuRow(
+                groupName,
+                IconFolderPath,
+                () =>
+                {
+                    flyout.Hide();
+                    vm.MoveAgentToGroup(agent, groupName);
+                },
+                variantClass: isCurrent ? "accent" : null,
+                trailingContent: checkIcon));
         }
 
         if (!string.IsNullOrWhiteSpace(currentGroup))
         {
-            if (moveMenu.Items.Count > 0)
+            if (vm.CustomGroups.Count > 0)
             {
-                moveMenu.Items.Add(new Separator());
+                groupsPanel.Children.Add(CreateContextMenuDivider());
             }
 
-            var removeItem = new MenuItem { Header = "Remove from group" };
-            removeItem.Click += (_, _) => ViewModel.MoveAgentToGroup(agent, null);
-            moveMenu.Items.Add(removeItem);
+            groupsPanel.Children.Add(CreateContextMenuRow("Remove from group", IconFolderRemovePath, () =>
+            {
+                flyout.Hide();
+                vm.MoveAgentToGroup(agent, null);
+            }));
         }
 
-        if (moveMenu.Items.Count > 0)
+        if (vm.CustomGroups.Count > 0 || !string.IsNullOrWhiteSpace(currentGroup))
         {
-            moveMenu.Items.Add(new Separator());
+            groupsPanel.Children.Add(CreateContextMenuDivider());
         }
 
-        var createItem = new MenuItem { Header = "+ New group..." };
-        createItem.Click += (_, _) => ViewModel.OpenNewGroupModalForAgent(agent);
-        moveMenu.Items.Add(createItem);
+        groupsPanel.Children.Add(CreateContextMenuRow("New group...", IconPlusPath, () =>
+        {
+            flyout.Hide();
+            vm.OpenNewGroupModalForAgent(agent);
+        }, variantClass: "accent"));
+
+        var hostGrid = new Grid();
+        hostGrid.Children.Add(mainPanel);
+        hostGrid.Children.Add(groupsPanel);
+
+        var popover = new Border
+        {
+            Width = 224,
+            Child = hostGrid
+        };
+        popover.Classes.Add("sidebar-context-popover");
+        flyout.Content = popover;
+        flyout.ShowAt(anchor, showAtPointer: placement == PlacementMode.Pointer);
+    }
+
+    private void ShowGroupContextFlyout(Control anchor, AgentGroupViewModel group)
+    {
+        var vm = ViewModel;
+        if (vm is null)
+        {
+            return;
+        }
+
+        var flyout = new Flyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight
+        };
+        flyout.FlyoutPresenterClasses.Add("tools-flyout-presenter");
+
+        var panel = new StackPanel { Spacing = 1 };
+        panel.Children.Add(CreateContextMenuHeader(group.Name));
+        panel.Children.Add(CreateContextMenuRow("Rename group", IconEditPath, () =>
+        {
+            flyout.Hide();
+            vm.OpenRenameGroupModal(group);
+        }));
+        panel.Children.Add(CreateContextMenuDivider());
+        panel.Children.Add(CreateContextMenuRow("Delete group", IconTrashPath, () =>
+        {
+            flyout.Hide();
+            vm.RequestDeleteGroup(group.Name);
+        }, variantClass: "danger"));
+
+        var popover = new Border
+        {
+            Width = 196,
+            Child = panel
+        };
+        popover.Classes.Add("sidebar-context-popover");
+        flyout.Content = popover;
+        flyout.ShowAt(anchor);
     }
 
     private void NewGroupButton_Click(object? sender, RoutedEventArgs e)
@@ -1086,30 +1369,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void GroupMenuRename_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is MenuItem { DataContext: AgentGroupViewModel group } && ViewModel is not null)
-        {
-            ViewModel.OpenRenameGroupModal(group);
-        }
-    }
-
-    private void GroupMenuDelete_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is MenuItem { DataContext: AgentGroupViewModel group } && ViewModel is not null)
-        {
-            ViewModel.RequestDeleteGroup(group.Name);
-        }
-    }
-
-    private void AgentMenuFork_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
-        {
-            _ = ViewModel.ForkAgentAsync(agent);
-        }
-    }
-
     private void AgentMenuTerminal_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
@@ -1132,30 +1391,6 @@ public sealed partial class MainWindow : Window
         if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
         {
             ViewModel.ToggleAgentCompletedSubagents(agent);
-        }
-    }
-
-    private void AgentMenuClose_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
-        {
-            _ = ViewModel.CloseAgentAsync(agent);
-        }
-    }
-
-    private void AgentMenuArchive_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
-        {
-            _ = ViewModel.ArchiveAgentAsync(agent);
-        }
-    }
-
-    private void AgentMenuDelete_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is MenuItem { DataContext: AgentViewModel agent } && ViewModel is not null)
-        {
-            ViewModel.RequestDeleteAgent(agent);
         }
     }
 

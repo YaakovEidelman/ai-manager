@@ -646,6 +646,80 @@
     <Setter Property="BoxShadow" Value="0 10 28 0 #1F0F172A, 0 2 6 0 #0F0F172A" />
   </Style>
 
+  <Style Selector="Border.sidebar-context-popover">
+    <Setter Property="Background" Value="{StaticResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="5" />
+    <Setter Property="BoxShadow" Value="0 10 28 0 #1F0F172A, 0 2 6 0 #0F0F172A" />
+  </Style>
+
+  <Style Selector="Border.context-menu-header">
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="9,5,9,6" />
+    <Setter Property="Margin" Value="0,0,0,4" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="9,7" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row:pointerover">
+    <Setter Property="Background" Value="{StaticResource BgSurfaceHover}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row:pressed">
+    <Setter Property="Background" Value="{StaticResource BgSurfacePressed}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row:disabled">
+    <Setter Property="Opacity" Value="0.42" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row.danger">
+    <Setter Property="Foreground" Value="{StaticResource DangerText}" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row.danger:pointerover">
+    <Setter Property="Background" Value="{StaticResource DangerBg}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerHoverText}" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row.danger:pressed">
+    <Setter Property="Background" Value="{StaticResource DangerHoverBg}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerPressedText}" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row.accent">
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.context-menu-row.accent:pointerover">
+    <Setter Property="Background" Value="{StaticResource AccentPrimaryBg}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentPrimaryHover}" />
+  </Style>
+
+  <Style Selector="Border.context-menu-group-pill">
+    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+    <Setter Property="Padding" Value="6,1" />
+    <Setter Property="MaxWidth" Value="82" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
   <Style Selector="TextBlock.tools-section-label">
     <Setter Property="FontSize" Value="10" />
     <Setter Property="FontWeight" Value="SemiBold" />

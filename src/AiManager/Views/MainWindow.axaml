@@ -89,19 +89,8 @@
             <Button Grid.Column="3"
                     Classes="row-menu-btn"
                     Content="&#8943;"
-                    VerticalAlignment="Center">
-              <Button.Flyout>
-                <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="AgentMenuFlyout_Opening">
-                  <MenuItem Header="Edit details" Click="AgentMenuEdit_Click" />
-                  <MenuItem Tag="move-to-group" Header="Move to group" />
-                  <MenuItem Header="Fork" IsEnabled="{Binding HasSessionId}" Click="AgentMenuFork_Click" />
-                  <Separator />
-                  <MenuItem Header="Close" Click="AgentMenuClose_Click" />
-                  <MenuItem Header="Archive" IsEnabled="{Binding HasSessionId}" Click="AgentMenuArchive_Click" />
-                  <MenuItem Header="Delete permanently" Classes="danger" Click="AgentMenuDelete_Click" />
-                </MenuFlyout>
-              </Button.Flyout>
-            </Button>
+                    VerticalAlignment="Center"
+                    Click="AgentMenuButton_Click" />
           </Grid>
         </Border>
       </StackPanel>
@@ -913,15 +902,8 @@
                           <Button Grid.Column="2"
                                   Classes="row-menu-btn"
                                   Content="&#8943;"
-                                  VerticalAlignment="Center">
-                            <Button.Flyout>
-                              <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                <MenuItem Header="Rename group" Click="GroupMenuRename_Click" />
-                                <Separator />
-                                <MenuItem Header="Delete group" Classes="danger" Click="GroupMenuDelete_Click" />
-                              </MenuFlyout>
-                            </Button.Flyout>
-                          </Button>
+                                  VerticalAlignment="Center"
+                                  Click="GroupMenuButton_Click" />
                         </Grid>
                       </Border>
                       <Border Classes="sidebar-group-body"

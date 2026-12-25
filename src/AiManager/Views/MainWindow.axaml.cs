@@ -433,7 +433,7 @@ public sealed partial class MainWindow : Window
 
     private void OnOpenModelSwitcherRequested()
     {
-        Dispatcher.UIThread.Post(ShowModelSwitcherFlyout, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => ShowModelSwitcherFlyout(), DispatcherPriority.Background);
     }
 
     private void OnOpenEffortSwitcherRequested()

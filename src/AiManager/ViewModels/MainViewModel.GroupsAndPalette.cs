@@ -538,20 +538,25 @@ public sealed partial class MainViewModel : ObservableObject
                     lastCacheWriteUtc.HasValue &&
                     (!claudeWriteUtc.HasValue || claudeWriteUtc.Value <= lastCacheWriteUtc.Value))
                 {
-                    return (claudePath, claudeWriteUtc, Models: new List<ModelOptionInfo>());
+                    return (claudePath, claudeWriteUtc, Models: new List<ModelOptionInfo>(), CacheIsFresh: true);
                 }
 
                 var models = await ClaudeModelDiscoveryService.FetchModelsAsync(
                     claudePath,
                     env,
                     cancellationToken).ConfigureAwait(false);
-                return (claudePath, claudeWriteUtc, Models: models);
+                return (claudePath, claudeWriteUtc, Models: models, CacheIsFresh: false);
             }, cancellationToken).ConfigureAwait(false);
 
             _claudePath ??= discoveryResult.claudePath;
             if (discoveryResult.Models.Count > 0)
             {
                 DispatchToUi(() => MergeAvailableModels(discoveryResult.Models, fromAuthoritativeDiscovery: true, claudeWriteUtc: discoveryResult.claudeWriteUtc));
+            }
+            else if (discoveryResult.CacheIsFresh)
+            {
+                var freshWriteUtc = discoveryResult.claudeWriteUtc ?? lastCacheWriteUtc;
+                DispatchToUi(() => _lastModelsRefreshClaudeWriteUtc = freshWriteUtc);
             }
         }
         finally

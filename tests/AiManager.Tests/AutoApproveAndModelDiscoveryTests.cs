@@ -445,6 +445,59 @@ public sealed class AutoApproveAndModelDiscoveryTests
     }
 
     [Fact]
+    public async Task RefreshAvailableModelsAsync_FreshCacheMarksRefreshTimestampSoStaleCheckTurnsFalse()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"aim-fresh-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var fakeClaude = Path.Combine(root, "claude.exe");
+        var modelsPath = Path.Combine(root, "models.json");
+        Directory.CreateDirectory(claudeRoot);
+        File.WriteAllText(fakeClaude, "v1");
+        var claudeTime = DateTime.UtcNow.AddMinutes(-10);
+        File.SetLastWriteTimeUtc(fakeClaude, claudeTime);
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                modelsPath);
+            store.SaveConfig(new AppConfig { ClaudePath = fakeClaude });
+            var diskModels = new List<ModelOptionInfo>
+            {
+                new("opus", "claude-opus-5-6", "Opus 5.6", "Latest Opus"),
+                new("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", "Latest Sonnet")
+            };
+            store.SaveCachedModels(diskModels);
+            File.SetLastWriteTimeUtc(modelsPath, DateTime.UtcNow.AddMinutes(-1));
+
+            var catalog = new ClaudeSessionCatalog(
+                claudeRoot,
+                Path.Combine(root, "archive"),
+                Path.Combine(root, "meta.json"),
+                Path.Combine(root, "cache.json"));
+
+            var vm = new MainViewModel(store, catalog);
+
+            Assert.True(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+
+            await vm.RefreshAvailableModelsAsync(force: false);
+
+            Assert.False(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+
+            File.SetLastWriteTimeUtc(fakeClaude, DateTime.UtcNow.AddMinutes(1));
+            Assert.True(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
     public void ClaudeProtocol_ParsesModelChangeErrorIntoModelChangeFailedEvent()
     {
         var line = """{"type":"control_response","response":{"subtype":"error","request_id":"mdl_123","error":"Unknown model"}}""";

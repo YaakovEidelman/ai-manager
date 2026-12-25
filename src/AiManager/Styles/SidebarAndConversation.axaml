@@ -378,9 +378,9 @@
 
   <Style Selector="MenuFlyoutPresenter">
     <Setter Property="Background" Value="{StaticResource BgSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderWorkspace}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
+    <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Padding" Value="5" />
   </Style>
 
@@ -388,12 +388,31 @@
     <Setter Property="FontFamily" Value="{StaticResource AppUiFont}" />
     <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="CornerRadius" Value="8" />
     <Setter Property="Padding" Value="10,7" />
+    <Setter Property="MinHeight" Value="30" />
+  </Style>
+
+  <Style Selector="MenuFlyoutPresenter MenuItem:pointerover /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{StaticResource BgSurfaceHover}" />
+  </Style>
+
+  <Style Selector="MenuFlyoutPresenter Separator">
+    <Setter Property="Height" Value="1" />
+    <Setter Property="Background" Value="{StaticResource BorderHairline}" />
+    <Setter Property="Margin" Value="6,4" />
   </Style>
 
   <Style Selector="MenuItem.danger">
-    <Setter Property="Foreground" Value="{StaticResource AccentNeedsYou}" />
+    <Setter Property="Foreground" Value="{StaticResource DangerText}" />
+  </Style>
+
+  <Style Selector="MenuItem.danger:pointerover /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{StaticResource DangerBg}" />
+  </Style>
+
+  <Style Selector="MenuItem.danger:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource DangerHoverText}" />
   </Style>
 
   <Style Selector="Border.shell-tabs-header">
