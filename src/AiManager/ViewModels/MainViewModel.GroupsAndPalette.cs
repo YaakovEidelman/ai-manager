@@ -548,20 +548,31 @@ public sealed partial class MainViewModel : ObservableObject
                 return (claudePath, claudeWriteUtc, Models: models, CacheIsFresh: false);
             }, cancellationToken).ConfigureAwait(false);
 
-            _claudePath ??= discoveryResult.claudePath;
             if (discoveryResult.Models.Count > 0)
             {
-                DispatchToUi(() => MergeAvailableModels(discoveryResult.Models, fromAuthoritativeDiscovery: true, claudeWriteUtc: discoveryResult.claudeWriteUtc));
+                await DispatchToUiAsync(() =>
+                {
+                    _claudePath ??= discoveryResult.claudePath;
+                    MergeAvailableModels(discoveryResult.Models, fromAuthoritativeDiscovery: true, claudeWriteUtc: discoveryResult.claudeWriteUtc);
+                }).ConfigureAwait(false);
             }
             else if (discoveryResult.CacheIsFresh)
             {
                 var freshWriteUtc = discoveryResult.claudeWriteUtc ?? lastCacheWriteUtc;
-                DispatchToUi(() => _lastModelsRefreshClaudeWriteUtc = freshWriteUtc);
+                await DispatchToUiAsync(() =>
+                {
+                    _claudePath ??= discoveryResult.claudePath;
+                    _lastModelsRefreshClaudeWriteUtc = freshWriteUtc;
+                }).ConfigureAwait(false);
+            }
+            else
+            {
+                await DispatchToUiAsync(() => _claudePath ??= discoveryResult.claudePath).ConfigureAwait(false);
             }
         }
         finally
         {
-            DispatchToUi(() => IsRefreshingModels = false);
+            await DispatchToUiAsync(() => IsRefreshingModels = false).ConfigureAwait(false);
         }
     }
 
@@ -666,6 +677,30 @@ public sealed partial class MainViewModel : ObservableObject
         {
             action();
         }
+    }
+
+    private static Task DispatchToUiAsync(Action action)
+    {
+        if (Avalonia.Application.Current is null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            try
+            {
+                action();
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        });
+        return tcs.Task;
     }
 
     private static List<ModelOptionInfo> CreateDefaultModels()

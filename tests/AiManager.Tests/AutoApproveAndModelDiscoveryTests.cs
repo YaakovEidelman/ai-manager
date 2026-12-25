@@ -483,6 +483,7 @@ public sealed class AutoApproveAndModelDiscoveryTests
 
             await vm.RefreshAvailableModelsAsync(force: false);
 
+            Assert.False(vm.IsRefreshingModels);
             Assert.False(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
 
             File.SetLastWriteTimeUtc(fakeClaude, DateTime.UtcNow.AddMinutes(1));
@@ -495,6 +496,81 @@ public sealed class AutoApproveAndModelDiscoveryTests
                 Directory.Delete(root, true);
             }
         }
+    }
+
+    [Fact]
+    public async Task RefreshAvailableModelsAsync_UpdatesModelsAndClearsRefreshingFlagBeforeReturning()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"aim-refresh-sync-{Guid.NewGuid():N}");
+        var claudeRoot = Path.Combine(root, ".claude");
+        var modelsPath = Path.Combine(root, "models.json");
+        Directory.CreateDirectory(claudeRoot);
+
+        var payload = """{"type":"control_response","response":{"subtype":"success","request_id":"init_probe","response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-9","displayName":"Opus 5.9","description":"Newest Opus"}]}}}""";
+        string fakeClaude;
+        if (OperatingSystem.IsWindows())
+        {
+            fakeClaude = Path.Combine(root, "claude.cmd");
+            File.WriteAllText(fakeClaude, $"@echo off\r\nset /p _=\r\necho {payload}\r\n");
+        }
+        else
+        {
+            fakeClaude = Path.Combine(root, "claude");
+            File.WriteAllText(fakeClaude, $"#!/bin/sh\nIFS= read -r _\nprintf '%s\\n' '{payload}'\n");
+            File.SetUnixFileMode(fakeClaude, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        try
+        {
+            var store = new AgentStore(
+                Path.Combine(root, "agents.json"),
+                Path.Combine(root, "config.json"),
+                Path.Combine(root, "slash.json"),
+                modelsPath);
+            store.SaveConfig(new AppConfig { ClaudePath = fakeClaude });
+
+            var catalog = new ClaudeSessionCatalog(
+                claudeRoot,
+                Path.Combine(root, "archive"),
+                Path.Combine(root, "meta.json"),
+                Path.Combine(root, "cache.json"));
+
+            var vm = new MainViewModel(store, catalog);
+
+            await vm.RefreshAvailableModelsAsync(force: true);
+
+            Assert.False(vm.IsRefreshingModels);
+            Assert.Contains(vm.AvailableModels, m => m.ResolvedModel == "claude-opus-5-9");
+            Assert.False(vm.SyncModelsCacheFromDiskAndCheckIfStale(fakeClaude));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ControlsAndMarkdown_RegistersContextMenuRowOnModernButtonTheme()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AiManager.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var stylesPath = Path.Combine(dir!.FullName, "src", "AiManager", "Styles", "ControlsAndMarkdown.axaml");
+        var xaml = File.ReadAllText(stylesPath);
+        var marker = "<Setter Property=\"Theme\" Value=\"{StaticResource ModernButtonTheme}\" />";
+        var idx = xaml.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(idx > 0);
+        var selectorStart = xaml.LastIndexOf("<Style Selector=\"", idx, StringComparison.Ordinal);
+        Assert.True(selectorStart >= 0);
+        var selectorBlock = xaml[selectorStart..idx];
+        Assert.Contains("Button.context-menu-row", selectorBlock, StringComparison.Ordinal);
     }
 
     [Fact]

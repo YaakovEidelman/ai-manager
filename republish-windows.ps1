@@ -50,15 +50,30 @@ if (-not $alreadyInPath) {
 }
 
 $exePath = Join-Path $installDir "ai-manager.exe"
+$wsh = New-Object -ComObject WScript.Shell
 $programsDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
 if (Test-Path $programsDir) {
     $shortcutPath = Join-Path $programsDir "ai-manager.lnk"
-    $wsh = New-Object -ComObject WScript.Shell
     $shortcut = $wsh.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = $exePath
     $shortcut.WorkingDirectory = $env:USERPROFILE
     $shortcut.IconLocation = "$exePath,0"
     $shortcut.Save()
+}
+
+$taskbarDir = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+if (Test-Path $taskbarDir) {
+    Get-ChildItem -Path $taskbarDir -Filter "*.lnk" -File | ForEach-Object {
+        $shortcut = $wsh.CreateShortcut($_.FullName)
+        if ($shortcut.TargetPath -and
+            $shortcut.TargetPath.EndsWith("\ai-manager.exe", [StringComparison]::OrdinalIgnoreCase) -and
+            -not $shortcut.TargetPath.Equals($exePath, [StringComparison]::OrdinalIgnoreCase)) {
+            $shortcut.TargetPath = $exePath
+            $shortcut.WorkingDirectory = $env:USERPROFILE
+            $shortcut.IconLocation = "$exePath,0"
+            $shortcut.Save()
+        }
+    }
 }
 
 Write-Output "Installed ai-manager to $installDir"

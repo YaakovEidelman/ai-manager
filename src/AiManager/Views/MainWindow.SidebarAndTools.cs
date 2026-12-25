@@ -947,17 +947,17 @@ public sealed partial class MainWindow : Window
 
         await vm.RefreshAvailableModelsAsync(force: forceRefresh);
 
-        var afterModels = vm.AvailableModels
-            .Select(m => $"{m.Value}|{m.ResolvedModel}|{m.DisplayName}|{m.IsOverflow}")
-            .ToList();
-        var modelsChanged = !beforeModels.SequenceEqual(afterModels, StringComparer.Ordinal);
-
         Dispatcher.UIThread.Post(() =>
         {
             if (ViewModel != vm || !ModelSwitcherButton.IsEffectivelyVisible || vm.HasAnyOverlayModalOpen)
             {
                 return;
             }
+
+            var afterModels = vm.AvailableModels
+                .Select(m => $"{m.Value}|{m.ResolvedModel}|{m.DisplayName}|{m.IsOverflow}")
+                .ToList();
+            var modelsChanged = !beforeModels.SequenceEqual(afterModels, StringComparer.Ordinal);
 
             if (_activeModelFlyout is not null)
             {
