@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=ai-manager host
+Comment=Keeps ai-manager chats running in the background
+Exec=ai-manager-host
+Terminal=false
+NoDisplay=true

@@ -17,6 +17,7 @@ HOST_PUBLISH_DIR="$REPO_ROOT/publish/$RID-host"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 APPS_DIR="$DATA_DIR/applications"
+AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 
 dotnet publish "$PROJECT_PATH" -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -o "$PUBLISH_DIR"
 dotnet publish "$HOST_PROJECT_PATH" -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -o "$HOST_PUBLISH_DIR"
@@ -37,6 +38,9 @@ DESKTOP_DST="$APPS_DIR/ai-manager.desktop"
 if [[ -f "$DESKTOP_SRC" ]]; then
   sed "s|^Exec=.*$|Exec=$BIN_DIR/ai-manager|" "$DESKTOP_SRC" > "$DESKTOP_DST"
 fi
+
+mkdir -p "$AUTOSTART_DIR"
+sed "s|^Exec=.*$|Exec=$BIN_DIR/ai-manager-host|" "$REPO_ROOT/packaging/ai-manager-host.desktop" > "$AUTOSTART_DIR/ai-manager-host.desktop"
 
 if [[ -f "$REPO_ROOT/packaging/ai-manager.png" ]]; then
   ICON_PNG_DIR="$DATA_DIR/icons/hicolor/256x256/apps"

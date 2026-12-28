@@ -31,15 +31,20 @@ Get-ChildItem -Path $installDir -Filter "*.pdb" -File -ErrorAction SilentlyConti
         Remove-Item -Path $_.FullName -Force -ErrorAction SilentlyContinue
     }
 
-$hostRunning = Get-Process -Name "ai-manager-host" -ErrorAction SilentlyContinue
-if (-not $hostRunning) {
-    Get-ChildItem -Path $hostPublishDir -File | ForEach-Object {
-        Copy-Item -Path $_.FullName -Destination (Join-Path $installDir $_.Name) -Force
-    }
+$hostExe = Join-Path $installDir "ai-manager-host.exe"
+$oldHostExe = "$hostExe.old"
+Remove-Item -Path $oldHostExe -Force -ErrorAction SilentlyContinue
+if ((Test-Path $hostExe) -and -not (Test-Path $oldHostExe)) {
+    Move-Item -Path $hostExe -Destination $oldHostExe
 }
-else {
-    Write-Output "Keeping running ai-manager-host intact so live sessions stay active (stop host in UI to update host binary)."
+Copy-Item -Path (Join-Path $hostPublishDir "ai-manager-host.exe") -Destination $hostExe -Force
+Remove-Item -Path $oldHostExe -Force -ErrorAction SilentlyContinue
+if (Get-Process -Name "ai-manager-host" -ErrorAction SilentlyContinue) {
+    Write-Output "The running ai-manager-host was left alone so live chats stay open. The new version is used the next time the host starts."
 }
+
+$runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+Set-ItemProperty -Path $runKey -Name "ai-manager-host" -Value "conhost.exe --headless `"$hostExe`""
 
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $entries = if ([string]::IsNullOrWhiteSpace($userPath)) { @() } else { $userPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } }
