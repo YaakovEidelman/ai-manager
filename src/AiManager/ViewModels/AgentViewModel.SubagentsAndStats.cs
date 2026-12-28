@@ -838,10 +838,17 @@ public sealed partial class AgentViewModel : ObservableObject
     private static (int Count, ConversationItem? LastItem, int LastAssistantLength) GetMeaningfulItemsSnapshot(
         ObservableCollection<ConversationItem> items)
     {
-        var count = items.Count;
-        if (count > 0 && items[count - 1] is ResponseTimestampItem)
+        var count = 0;
+        ConversationItem? last = null;
+        for (var i = 0; i < items.Count; i++)
         {
-            count--;
+            if (items[i] is ResponseTimestampItem)
+            {
+                continue;
+            }
+
+            count++;
+            last = items[i];
         }
 
         if (count == 0)
@@ -849,7 +856,6 @@ public sealed partial class AgentViewModel : ObservableObject
             return (0, null, 0);
         }
 
-        var last = items[count - 1];
         var len = (last as AssistantMessageItem)?.Markdown.Length ?? 0;
         return (count, last, len);
     }

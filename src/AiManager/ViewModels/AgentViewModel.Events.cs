@@ -13,6 +13,50 @@ namespace AiManager.ViewModels;
 
 public sealed partial class AgentViewModel : ObservableObject
 {
+    private bool MatchesCurrentTurnAssistantMessage(string? text)
+    {
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return false;
+        }
+
+        for (var i = Items.Count - 1; i >= 0; i--)
+        {
+            var item = Items[i];
+            if (item is UserMessageItem { IsSystemNotice: false } or SlashCommandItem or CompactSummaryItem or LocalShellCommandItem)
+            {
+                break;
+            }
+
+            if (item is AssistantMessageItem am)
+            {
+                var candidate = am.Markdown.Trim();
+                if (candidate.Length > 0 &&
+                    (string.Equals(candidate, trimmed, StringComparison.Ordinal) ||
+                     candidate.Contains(trimmed, StringComparison.Ordinal) ||
+                     trimmed.Contains(candidate, StringComparison.Ordinal)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string FormatTurnErrorFallback(string? subtype, string? terminalReason)
+    {
+        var key = !string.IsNullOrWhiteSpace(subtype) ? subtype : terminalReason;
+        return key switch
+        {
+            "error_max_turns" => "Reached max turns",
+            "error_max_budget_usd" => "Reached max budget",
+            "error_max_structured_output_retries" => "Structured output failed",
+            _ => "Turn ended with an error"
+        };
+    }
+
     private void ProcessClaudeEvent(ClaudeEvent ev)
     {
         var allowLiveReveal = !_isLoadingTranscript && !_isReplayingHostBuffer;
@@ -530,11 +574,30 @@ public sealed partial class AgentViewModel : ObservableObject
                 NotifySubagentsSummaryChanged();
 
                 var statusBeforeResult = Status;
-                if (resEv.IsError && resEv.TerminalReason != "aborted_streaming")
+                var isAborted = resEv.TerminalReason is not null &&
+                    resEv.TerminalReason.StartsWith("aborted_", StringComparison.OrdinalIgnoreCase);
+                var resultDuplicatesAssistant = MatchesCurrentTurnAssistantMessage(resEv.ResultText);
+                var isErrorSubtype = resEv.Subtype is not null &&
+                    resEv.Subtype.StartsWith("error", StringComparison.OrdinalIgnoreCase);
+                var hasExplicitErrorDetail = !string.IsNullOrWhiteSpace(resEv.ErrorDetail);
+                var isTurnError = resEv.IsError && !isAborted &&
+                    (!resultDuplicatesAssistant || hasExplicitErrorDetail || isErrorSubtype);
+
+                if (isTurnError)
                 {
-                    ErrorMessage = string.IsNullOrWhiteSpace(resEv.ResultText)
-                        ? "Turn ended with an error"
-                        : resEv.ResultText;
+                    if (hasExplicitErrorDetail)
+                    {
+                        ErrorMessage = resEv.ErrorDetail!.Trim();
+                    }
+                    else if (!resultDuplicatesAssistant && !string.IsNullOrWhiteSpace(resEv.ResultText))
+                    {
+                        ErrorMessage = resEv.ResultText.Trim();
+                    }
+                    else
+                    {
+                        ErrorMessage = FormatTurnErrorFallback(resEv.Subtype, resEv.TerminalReason);
+                    }
+
                     Status = AgentStatus.NeedsYou;
                 }
                 else if (HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false })
@@ -557,7 +620,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     SyncRecord();
                     if (!_isLoadingTranscript)
                     {
-                        if (resEv.IsError && resEv.TerminalReason != "aborted_streaming")
+                        if (isTurnError)
                         {
                             NotificationRequested?.Invoke(this, AgentNotificationKind.Error, ErrorMessage);
                         }
@@ -574,7 +637,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     var forceSend = _sendNextQueuedOnTurnEnd;
                     _sendNextQueuedOnTurnEnd = false;
-                    var shouldDequeue = forceSend || (!resEv.IsError && resEv.TerminalReason != "aborted_streaming");
+                    var shouldDequeue = forceSend || (!isTurnError && !isAborted);
                     if (shouldDequeue)
                     {
                         var next = QueuedMessages[0];

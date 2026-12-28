@@ -14,7 +14,12 @@ public sealed class ConversationBuilder
     private AssistantMessageItem? _streamingItem;
     private string _streamingBaseMarkdown = string.Empty;
     private readonly List<(int BlockIndex, StringBuilder Buffer)> _streamingBlocks = [];
+    private ConversationItem? _activeTurnFirstItem;
+    private bool _activeTurnHasResponse;
+    private DateTimeOffset _activeTurnLastResponseTs;
     private ResponseTimestampItem? _trailingTranscriptTimestamp;
+    private ConversationItem? _trailingTranscriptAnchorItem;
+    private DateTimeOffset _trailingTranscriptLastResponseTs;
 
     public ConversationBuilder(bool acceptSubagentEvents = false)
     {
@@ -29,7 +34,12 @@ public sealed class ConversationBuilder
         _seenRequestIds.Clear();
         _toolEntriesById.Clear();
         _unmatchedStreamedTexts.Clear();
+        _activeTurnFirstItem = null;
+        _activeTurnHasResponse = false;
+        _activeTurnLastResponseTs = default;
         _trailingTranscriptTimestamp = null;
+        _trailingTranscriptAnchorItem = null;
+        _trailingTranscriptLastResponseTs = default;
         FinalizeStreaming(recordUnmatched: false);
     }
 
@@ -64,75 +74,103 @@ public sealed class ConversationBuilder
     {
         FinalizeStreaming();
 
-        if (_trailingTranscriptTimestamp is not null &&
-            items.Count > 0 &&
-            ReferenceEquals(items[^1], _trailingTranscriptTimestamp))
+        if (_trailingTranscriptTimestamp is not null)
         {
-            if (overrideTimestamp is { } ts)
+            var existingIdx = items.IndexOf(_trailingTranscriptTimestamp);
+            if (existingIdx >= 0)
             {
-                _trailingTranscriptTimestamp.CompletedAt = ts;
+                if (overrideTimestamp is { } ts)
+                {
+                    _trailingTranscriptTimestamp.CompletedAt = ts;
+                }
+
+                if (!markAsTrailing)
+                {
+                    _trailingTranscriptTimestamp = null;
+                    _trailingTranscriptAnchorItem = null;
+                    _trailingTranscriptLastResponseTs = default;
+                }
+
+                return;
             }
 
+            _trailingTranscriptTimestamp = null;
+            _trailingTranscriptAnchorItem = null;
+            _trailingTranscriptLastResponseTs = default;
+        }
+
+        if (!_activeTurnHasResponse || _activeTurnFirstItem is null)
+        {
+            _activeTurnFirstItem = null;
+            _activeTurnHasResponse = false;
+            _activeTurnLastResponseTs = default;
             if (!markAsTrailing)
             {
                 _trailingTranscriptTimestamp = null;
+                _trailingTranscriptAnchorItem = null;
+                _trailingTranscriptLastResponseTs = default;
             }
 
             return;
         }
 
-        if (!TryFindPendingResponseTimestamp(items, out var lastResponseTs))
+        var insertIdx = items.IndexOf(_activeTurnFirstItem);
+        if (insertIdx < 0)
         {
-            if (!markAsTrailing)
-            {
-                _trailingTranscriptTimestamp = null;
-            }
-
+            _activeTurnFirstItem = null;
+            _activeTurnHasResponse = false;
+            _activeTurnLastResponseTs = default;
             return;
         }
 
-        var effectiveTs = overrideTimestamp ?? lastResponseTs;
+        var effectiveTs = overrideTimestamp ?? _activeTurnLastResponseTs;
         var divider = new ResponseTimestampItem
         {
             Timestamp = effectiveTs,
             CompletedAt = effectiveTs
         };
-        items.Add(divider);
-        _trailingTranscriptTimestamp = markAsTrailing ? divider : null;
+        items.Insert(insertIdx, divider);
+        if (markAsTrailing)
+        {
+            _trailingTranscriptTimestamp = divider;
+            _trailingTranscriptAnchorItem = _activeTurnFirstItem;
+            _trailingTranscriptLastResponseTs = effectiveTs;
+        }
+        else
+        {
+            _trailingTranscriptTimestamp = null;
+            _trailingTranscriptAnchorItem = null;
+            _trailingTranscriptLastResponseTs = default;
+        }
+
+        _activeTurnFirstItem = null;
+        _activeTurnHasResponse = false;
+        _activeTurnLastResponseTs = default;
     }
 
     private void RemoveTrailingTranscriptTimestampIfPresent(ObservableCollection<ConversationItem> items)
     {
-        if (_trailingTranscriptTimestamp is not null &&
-            items.Count > 0 &&
-            ReferenceEquals(items[^1], _trailingTranscriptTimestamp))
+        if (_trailingTranscriptTimestamp is null)
         {
-            items.RemoveAt(items.Count - 1);
-            _trailingTranscriptTimestamp = null;
-        }
-    }
-
-    private static bool TryFindPendingResponseTimestamp(
-        ObservableCollection<ConversationItem> items,
-        out DateTimeOffset timestamp)
-    {
-        for (var i = items.Count - 1; i >= 0; i--)
-        {
-            var item = items[i];
-            if (item is ResponseTimestampItem or UserMessageItem or LocalShellCommandItem or SkillPromptItem or SlashCommandItem or CompactSummaryItem)
-            {
-                break;
-            }
-
-            if (item is AssistantMessageItem or AssistantAttachmentItem)
-            {
-                timestamp = item.Timestamp;
-                return true;
-            }
+            return;
         }
 
-        timestamp = default;
-        return false;
+        var idx = items.IndexOf(_trailingTranscriptTimestamp);
+        if (idx >= 0)
+        {
+            items.RemoveAt(idx);
+        }
+
+        if (_trailingTranscriptAnchorItem is not null && items.Contains(_trailingTranscriptAnchorItem))
+        {
+            _activeTurnFirstItem = _trailingTranscriptAnchorItem;
+            _activeTurnHasResponse = true;
+            _activeTurnLastResponseTs = _trailingTranscriptLastResponseTs;
+        }
+
+        _trailingTranscriptTimestamp = null;
+        _trailingTranscriptAnchorItem = null;
+        _trailingTranscriptLastResponseTs = default;
     }
 
     private string ComposeStreamingMarkdown()
@@ -255,7 +293,7 @@ public sealed class ConversationBuilder
 
                 if (_streamingItem is null)
                 {
-                    if (items.Count > 0 && items[^1] is AssistantMessageItem lastAssistant)
+                    if (_activeTurnFirstItem is not null && items.Count > 0 && items[^1] is AssistantMessageItem lastAssistant)
                     {
                         _streamingItem = lastAssistant;
                         _streamingBaseMarkdown = lastAssistant.Markdown;
@@ -277,11 +315,15 @@ public sealed class ConversationBuilder
                             LastUpdatedUtc = DateTimeOffset.UtcNow
                         };
                         items.Add(_streamingItem);
+                        _activeTurnFirstItem ??= _streamingItem;
                         _streamingBaseMarkdown = string.Empty;
                     }
 
                     _streamingItem.IsStreaming = true;
                 }
+
+                _activeTurnHasResponse = true;
+                _activeTurnLastResponseTs = deltaEv.Timestamp;
 
                 if (deltaBlockPos < 0)
                 {
@@ -359,6 +401,9 @@ public sealed class ConversationBuilder
 
                     if (matchPos >= 0)
                     {
+                        _activeTurnFirstItem ??= _streamingItem;
+                        _activeTurnHasResponse = true;
+                        _activeTurnLastResponseTs = textEv.Timestamp;
                         _streamingBlocks.RemoveAt(matchPos);
                         _streamingBaseMarkdown = string.IsNullOrWhiteSpace(_streamingBaseMarkdown)
                             ? textEv.Text
@@ -392,8 +437,10 @@ public sealed class ConversationBuilder
                     }
                 }
 
-                if (items.Count > 0 && items[^1] is AssistantMessageItem lastExistingAssistant)
+                if (_activeTurnFirstItem is not null && items.Count > 0 && items[^1] is AssistantMessageItem lastExistingAssistant)
                 {
+                    _activeTurnHasResponse = true;
+                    _activeTurnLastResponseTs = textEv.Timestamp;
                     if (EnableLiveReveal)
                     {
                         lastExistingAssistant.LastUpdatedUtc = DateTimeOffset.UtcNow;
@@ -410,7 +457,7 @@ public sealed class ConversationBuilder
                 }
                 else
                 {
-                    items.Add(new AssistantMessageItem
+                    var newAssistant = new AssistantMessageItem
                     {
                         Markdown = textEv.Text,
                         ParentToolUseId = textEv.ParentToolUseId,
@@ -418,7 +465,11 @@ public sealed class ConversationBuilder
                         IsLiveReveal = EnableLiveReveal,
                         RevealedLength = EnableLiveReveal ? 0 : textEv.Text.Length,
                         LastUpdatedUtc = DateTimeOffset.UtcNow
-                    });
+                    };
+                    items.Add(newAssistant);
+                    _activeTurnFirstItem ??= newAssistant;
+                    _activeTurnHasResponse = true;
+                    _activeTurnLastResponseTs = textEv.Timestamp;
                 }
                 break;
 
@@ -435,7 +486,7 @@ public sealed class ConversationBuilder
                 }
 
                 RemoveTrailingTranscriptTimestampIfPresent(items);
-                items.Add(new AssistantAttachmentItem
+                var attItem = new AssistantAttachmentItem
                 {
                     Kind = attEv.Kind,
                     Title = attEv.Title,
@@ -446,7 +497,11 @@ public sealed class ConversationBuilder
                     IsExpanded = string.Equals(attEv.Kind, "image", StringComparison.OrdinalIgnoreCase),
                     ParentToolUseId = attEv.ParentToolUseId,
                     Timestamp = attEv.Timestamp
-                });
+                };
+                items.Add(attItem);
+                _activeTurnFirstItem ??= attItem;
+                _activeTurnHasResponse = true;
+                _activeTurnLastResponseTs = attEv.Timestamp;
                 break;
 
             case ToolUseEvent toolEv:
@@ -463,7 +518,7 @@ public sealed class ConversationBuilder
 
                 RemoveTrailingTranscriptTimestampIfPresent(items);
                 ToolActivityGroupItem group;
-                if (items.Count > 0 && items[^1] is ToolActivityGroupItem existingGroup)
+                if (_activeTurnFirstItem is not null && items.Count > 0 && items[^1] is ToolActivityGroupItem existingGroup)
                 {
                     group = existingGroup;
                 }
@@ -475,6 +530,7 @@ public sealed class ConversationBuilder
                         Timestamp = toolEv.Timestamp
                     };
                     items.Add(group);
+                    _activeTurnFirstItem ??= group;
                 }
 
                 _toolEntriesById[toolEv.Entry.ToolUseId] = toolEv.Entry;

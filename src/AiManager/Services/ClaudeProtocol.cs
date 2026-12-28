@@ -40,7 +40,7 @@ public sealed record TaskItemCreatedEvent(string ToolUseId, string Subject, stri
 public sealed record TaskItemUpdatedEvent(string TaskId, string? Status, string? Subject, string? ActiveForm, string? ParentToolUseId) : ClaudeEvent;
 public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) : ClaudeEvent;
 public sealed record AskUserQuestionEvent(AskUserQuestionPromptItem Prompt) : ClaudeEvent;
-public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText, DateTimeOffset? Timestamp = null) : ClaudeEvent;
+public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText, DateTimeOffset? Timestamp = null, string? ErrorDetail = null) : ClaudeEvent;
 public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp, string? ParentToolUseId = null) : ClaudeEvent;
 public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null, bool? IsBackground = null) : ClaudeEvent;
 public sealed record PermissionDenialInfo(string ToolName, string? ToolUseId, string? Target, string? Reason);
@@ -394,13 +394,47 @@ public static class ClaudeProtocol
                 case "result":
                     ParseResultUsage(root, events);
                     ParsePermissionDenials(root, events);
+                    string? errorDetail = null;
+                    if (root.TryGetProperty("errors", out var errorsEl))
+                    {
+                        if (errorsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            var parts = new List<string>();
+                            foreach (var errItem in errorsEl.EnumerateArray())
+                            {
+                                if (errItem.ValueKind == JsonValueKind.String)
+                                {
+                                    var s = errItem.GetString()?.Trim();
+                                    if (!string.IsNullOrEmpty(s))
+                                    {
+                                        parts.Add(s);
+                                    }
+                                }
+                            }
+
+                            if (parts.Count > 0)
+                            {
+                                errorDetail = string.Join("; ", parts);
+                            }
+                        }
+                        else if (errorsEl.ValueKind == JsonValueKind.String)
+                        {
+                            var s = errorsEl.GetString()?.Trim();
+                            if (!string.IsNullOrEmpty(s))
+                            {
+                                errorDetail = s;
+                            }
+                        }
+                    }
+
                     events.Add(new TurnResultEvent(
                         sessionId,
                         GetBool(root, "is_error"),
                         GetString(root, "subtype"),
                         GetString(root, "terminal_reason"),
                         GetString(root, "result"),
-                        GetTimestamp(root)));
+                        GetTimestamp(root),
+                        errorDetail));
                     break;
             }
 

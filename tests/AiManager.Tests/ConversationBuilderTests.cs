@@ -94,13 +94,13 @@ public sealed class ConversationBuilderTests
             var userMsg = Assert.IsType<UserMessageItem>(items[0]);
             Assert.Equal("Check readme", userMsg.Text);
 
-            var toolGroup = Assert.IsType<ToolActivityGroupItem>(items[1]);
+            var tsDivider = Assert.IsType<ResponseTimestampItem>(items[1]);
+
+            var toolGroup = Assert.IsType<ToolActivityGroupItem>(items[2]);
             Assert.True(toolGroup.Entries[0].IsCompleted);
 
-            var reply = Assert.IsType<AssistantMessageItem>(items[2]);
+            var reply = Assert.IsType<AssistantMessageItem>(items[3]);
             Assert.Equal("All checked.", reply.Markdown);
-
-            var tsDivider = Assert.IsType<ResponseTimestampItem>(items[3]);
             Assert.Equal(reply.Timestamp, tsDivider.CompletedAt);
         }
         finally
@@ -135,7 +135,10 @@ public sealed class ConversationBuilderTests
 
         builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, tDone));
         Assert.Equal(4, items.Count);
-        var divider = Assert.IsType<ResponseTimestampItem>(items[3]);
+        Assert.IsType<UserMessageItem>(items[0]);
+        var divider = Assert.IsType<ResponseTimestampItem>(items[1]);
+        Assert.IsType<AssistantMessageItem>(items[2]);
+        Assert.IsType<ToolActivityGroupItem>(items[3]);
         Assert.Equal(tDone, divider.CompletedAt);
         Assert.Equal(ResponseTimestampItem.FormatLocalTime(tDone), divider.FormattedTime);
         Assert.Equal(ResponseTimestampItem.FormatFullLocalTimestamp(tDone), divider.FullTooltip);
@@ -215,8 +218,10 @@ public sealed class ConversationBuilderTests
             TranscriptLoader.LoadFromFile(tempFile, items, builder);
 
             Assert.Equal(6, items.Count);
-            var firstDivider = Assert.IsType<ResponseTimestampItem>(items[2]);
-            var secondDivider = Assert.IsType<ResponseTimestampItem>(items[5]);
+            var firstDivider = Assert.IsType<ResponseTimestampItem>(items[1]);
+            Assert.IsType<AssistantMessageItem>(items[2]);
+            var secondDivider = Assert.IsType<ResponseTimestampItem>(items[4]);
+            Assert.IsType<AssistantMessageItem>(items[5]);
             Assert.Equal(DateTimeOffset.Parse("2026-12-22T18:01:05Z"), firstDivider.CompletedAt);
             Assert.Equal(DateTimeOffset.Parse("2026-12-22T18:06:10Z"), secondDivider.CompletedAt);
 
@@ -228,12 +233,73 @@ public sealed class ConversationBuilderTests
 
             builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, finalTurnTs));
             Assert.Equal(6, items.Count);
-            var finalDivider = Assert.IsType<ResponseTimestampItem>(items[5]);
+            var finalDivider = Assert.IsType<ResponseTimestampItem>(items[4]);
+            Assert.IsType<AssistantMessageItem>(items[5]);
             Assert.Equal(finalTurnTs, finalDivider.CompletedAt);
         }
         finally
         {
             File.Delete(tempFile);
         }
+    }
+
+    [Fact]
+    public void AutonomousSecondTurn_StartsSeparateResponseWithOwnTopTimestampDivider()
+    {
+        var items = new ObservableCollection<ConversationItem>();
+        var builder = new ConversationBuilder();
+        var t0 = new DateTimeOffset(2026, 12, 22, 18, 0, 0, TimeSpan.Zero);
+        var t1 = t0.AddSeconds(10);
+        var t2 = t0.AddSeconds(30);
+        var t3 = t0.AddSeconds(45);
+
+        builder.Apply(items, new UserTextEvent("u1", "Start task", null, t0));
+        builder.Apply(items, new AssistantTextEvent("a1", "First reply", null, t1, 0));
+        builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, t1));
+
+        builder.Apply(items, new AssistantTextEvent("a2", "Second reply", null, t2, 0));
+        builder.Apply(items, new TurnResultEvent("s1", false, "success", "end_turn", null, t3));
+
+        Assert.Equal(5, items.Count);
+        Assert.IsType<UserMessageItem>(items[0]);
+        var d1 = Assert.IsType<ResponseTimestampItem>(items[1]);
+        Assert.Equal(t1, d1.CompletedAt);
+        Assert.Equal("First reply", Assert.IsType<AssistantMessageItem>(items[2]).Markdown);
+        var d2 = Assert.IsType<ResponseTimestampItem>(items[3]);
+        Assert.Equal(t3, d2.CompletedAt);
+        Assert.Equal("Second reply", Assert.IsType<AssistantMessageItem>(items[4]).Markdown);
+    }
+
+    [Fact]
+    public void TurnResultEvent_DoesNotCopyAssistantAnswerIntoErrorMessage()
+    {
+        var answer = "1. No new PR is needed. The fixes were already in both branches.";
+        var agent = new ViewModels.AgentViewModel(
+            new AgentRecord { Id = "a-err", Name = "migrations", WorkingDirectory = "/repo" },
+            _ => { },
+            _ => { },
+            a => a());
+
+        agent.ApplyStreamEventForTesting(new AssistantTextEvent("a1", answer, null, DateTimeOffset.UtcNow, 0));
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", true, "success", null, answer));
+        Assert.Null(agent.ErrorMessage);
+        Assert.Equal(AgentStatus.Done, agent.Status);
+
+        agent.Status = AgentStatus.Working;
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", true, "error_during_execution", "error_during_execution", answer));
+        Assert.Equal("Turn ended with an error", agent.ErrorMessage);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+
+        var json = """{"type":"result","session_id":"s1","is_error":true,"subtype":"error_during_execution","result":"1. No new PR is needed. The fixes were already in both branches.","errors":["Rate limit exceeded"]}""";
+        var parsedResult = Assert.Single(ClaudeProtocol.ParseStreamLine(json).OfType<TurnResultEvent>());
+        agent.Status = AgentStatus.Working;
+        agent.ApplyStreamEventForTesting(parsedResult);
+        Assert.Equal("Rate limit exceeded", agent.ErrorMessage);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+
+        agent.Status = AgentStatus.Working;
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", true, "error_during_execution", "aborted_tools", answer));
+        Assert.Null(agent.ErrorMessage);
+        Assert.Equal(AgentStatus.Done, agent.Status);
     }
 }

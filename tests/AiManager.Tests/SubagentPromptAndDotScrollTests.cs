@@ -125,8 +125,8 @@ public sealed class SubagentPromptAndDotScrollTests
 
             Assert.Equal(3, sub.Items.Count);
             Assert.Equal("Review API error codes.", Assert.IsType<UserMessageItem>(sub.Items[0]).Text);
-            Assert.Equal("All routes checked.", Assert.IsType<AssistantMessageItem>(sub.Items[1]).Markdown);
-            Assert.IsType<ResponseTimestampItem>(sub.Items[2]);
+            Assert.IsType<ResponseTimestampItem>(sub.Items[1]);
+            Assert.Equal("All routes checked.", Assert.IsType<AssistantMessageItem>(sub.Items[2]).Markdown);
         }
         finally
         {
