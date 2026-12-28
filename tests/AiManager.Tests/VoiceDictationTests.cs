@@ -300,4 +300,103 @@ public sealed class VoiceDictationTests
         Assert.Contains(allItems, i => i.Action == AppAction.OpenSideChat);
         Assert.Contains(allItems, i => i.Action == AppAction.VoiceDictation);
     }
+
+    [Fact]
+    public void WhisperVoiceService_ResolveNativeLibraryPath_FindsSingleFileAndFallbackDirs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"aim-whisper-path-{Guid.NewGuid():N}");
+        var extractDir = Path.Combine(root, "extract");
+        var baseDir = Path.Combine(root, "base");
+        Directory.CreateDirectory(extractDir);
+        Directory.CreateDirectory(baseDir);
+
+        try
+        {
+            var winCpuDir = Path.Combine(extractDir, "runtimes", "win-x64");
+            Directory.CreateDirectory(winCpuDir);
+            File.WriteAllText(Path.Combine(winCpuDir, "whisper.dll"), string.Empty);
+
+            var winResolved = WhisperVoiceService.ResolveNativeLibraryPath(
+                $"{extractDir};{baseDir}",
+                baseDir,
+                Path.Combine(baseDir, "ai-manager.exe"),
+                null,
+                "win",
+                "x64",
+                "whisper.dll",
+                ';');
+            Assert.NotNull(winResolved);
+            Assert.Equal(extractDir, Path.GetDirectoryName(winResolved));
+
+            var linuxExtract = Path.Combine(root, "linux-extract");
+            var linuxCpuDir = Path.Combine(linuxExtract, "runtimes", "linux-x64");
+            Directory.CreateDirectory(linuxCpuDir);
+            File.WriteAllText(Path.Combine(linuxCpuDir, "libwhisper.so"), string.Empty);
+
+            var linuxResolved = WhisperVoiceService.ResolveNativeLibraryPath(
+                $"{linuxExtract}{Path.PathSeparator}{baseDir}",
+                baseDir,
+                Path.Combine(baseDir, "ai-manager"),
+                null,
+                "linux",
+                "x64",
+                "libwhisper.so",
+                Path.PathSeparator);
+            Assert.NotNull(linuxResolved);
+            Assert.Equal(linuxExtract, Path.GetDirectoryName(linuxResolved));
+
+            var noAvxExtract = Path.Combine(root, "noavx-extract");
+            var noAvxDir = Path.Combine(noAvxExtract, "runtimes", "noavx", "linux-x64");
+            Directory.CreateDirectory(noAvxDir);
+            File.WriteAllText(Path.Combine(noAvxDir, "libwhisper.so"), string.Empty);
+
+            var noAvxResolved = WhisperVoiceService.ResolveNativeLibraryPath(
+                $"{noAvxExtract}{Path.PathSeparator}{baseDir}",
+                baseDir,
+                Path.Combine(baseDir, "ai-manager"),
+                null,
+                "linux",
+                "x64",
+                "libwhisper.so",
+                Path.PathSeparator);
+            Assert.NotNull(noAvxResolved);
+            Assert.Equal(noAvxExtract, Path.GetDirectoryName(noAvxResolved));
+
+            var regularBaseDir = Path.Combine(root, "regular-base");
+            var regularWinDir = Path.Combine(regularBaseDir, "runtimes", "win-x64");
+            Directory.CreateDirectory(regularWinDir);
+            File.WriteAllText(Path.Combine(regularWinDir, "whisper.dll"), string.Empty);
+
+            var regularResolved = WhisperVoiceService.ResolveNativeLibraryPath(
+                null,
+                regularBaseDir,
+                Path.Combine(regularBaseDir, "ai-manager.exe"),
+                null,
+                "win",
+                "x64",
+                "whisper.dll",
+                Path.PathSeparator);
+            Assert.NotNull(regularResolved);
+            Assert.Equal(regularBaseDir, Path.GetDirectoryName(regularResolved));
+
+            var emptyDir = Path.Combine(root, "empty");
+            Directory.CreateDirectory(emptyDir);
+            Assert.Null(WhisperVoiceService.ResolveNativeLibraryPath(
+                null,
+                emptyDir,
+                Path.Combine(emptyDir, "ai-manager.exe"),
+                null,
+                "win",
+                "x64",
+                "whisper.dll",
+                Path.PathSeparator));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
 }

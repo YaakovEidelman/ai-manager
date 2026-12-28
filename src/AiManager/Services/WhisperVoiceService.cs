@@ -1,6 +1,9 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Whisper.net;
+using Whisper.net.LibraryLoader;
 
 namespace AiManager.Services;
 
@@ -50,6 +53,9 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
     {
         Timeout = TimeSpan.FromMinutes(15)
     };
+
+    private static readonly object NativeLibraryConfigLock = new();
+    private static bool _nativeLibraryConfigured;
 
     private readonly string _modelsDirectory;
     private readonly SemaphoreSlim _factoryLock = new(1, 1);
@@ -263,6 +269,126 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
         }
     }
 
+    public static void EnsureNativeLibraryConfigured()
+    {
+        lock (NativeLibraryConfigLock)
+        {
+            if (_nativeLibraryConfigured)
+            {
+                return;
+            }
+
+            var (platform, libraryFileName) = OperatingSystem.IsWindows()
+                ? ("win", "whisper.dll")
+                : OperatingSystem.IsMacOS()
+                    ? ("macos", "libwhisper.dylib")
+                    : ("linux", "libwhisper.so");
+
+            var architecture = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 => "x64",
+                Architecture.Arm64 => "arm64",
+                Architecture.X86 => "x86",
+                Architecture.Arm => "arm",
+                _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+            };
+
+            var resolved = ResolveNativeLibraryPath(
+                AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string,
+                AppContext.BaseDirectory,
+                Environment.ProcessPath,
+                null,
+                platform,
+                architecture,
+                libraryFileName,
+                Path.PathSeparator);
+
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                RuntimeOptions.LibraryPath = resolved;
+            }
+
+            _nativeLibraryConfigured = true;
+        }
+    }
+
+    public static string? ResolveNativeLibraryPath(
+        string? nativeDllSearchDirectories,
+        string? baseDirectory,
+        string? processPath,
+        string? assemblyLocation,
+        string platform,
+        string architecture,
+        string libraryFileName,
+        char pathSeparator)
+    {
+        var candidates = new List<string>();
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        void AddCandidate(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+
+            var trimmed = raw.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (trimmed.Length > 0 && seen.Add(trimmed))
+            {
+                candidates.Add(trimmed);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(nativeDllSearchDirectories))
+        {
+            foreach (var entry in nativeDllSearchDirectories.Split(pathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                AddCandidate(entry);
+            }
+        }
+
+        AddCandidate(baseDirectory);
+
+        if (!string.IsNullOrWhiteSpace(processPath))
+        {
+            AddCandidate(Path.GetDirectoryName(processPath));
+        }
+
+        if (!string.IsNullOrWhiteSpace(assemblyLocation))
+        {
+            AddCandidate(Path.GetDirectoryName(assemblyLocation));
+        }
+
+        var rid = $"{platform}-{architecture}";
+        string[] subfolders =
+        [
+            Path.Combine("runtimes", rid),
+            Path.Combine("runtimes", "cuda", rid),
+            Path.Combine("runtimes", "cuda12", rid),
+            Path.Combine("runtimes", "vulkan", rid),
+            Path.Combine("runtimes", "coreml", rid),
+            Path.Combine("runtimes", "openvino", rid),
+            Path.Combine("runtimes", "noavx", rid)
+        ];
+
+        foreach (var dir in candidates)
+        {
+            foreach (var subfolder in subfolders)
+            {
+                var candidateLib = Path.Combine(dir, subfolder, libraryFileName);
+                if (File.Exists(candidateLib))
+                {
+                    return Path.Combine(dir, "whisper");
+                }
+            }
+        }
+
+        return null;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WhisperFactory CreateFactory(string modelPath) => WhisperFactory.FromPath(modelPath);
+
     public async Task WarmUpModelAsync(string modelId, CancellationToken ct)
     {
         if (_disposed)
@@ -282,7 +408,10 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
             if (_factory is null || !string.Equals(_loadedModelId, option.Id, StringComparison.OrdinalIgnoreCase))
             {
                 _factory?.Dispose();
-                _factory = WhisperFactory.FromPath(GetModelPath(option.Id));
+                _factory = null;
+                _loadedModelId = null;
+                EnsureNativeLibraryConfigured();
+                _factory = CreateFactory(GetModelPath(option.Id));
                 _loadedModelId = option.Id;
             }
         }
@@ -325,7 +454,10 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
             if (_factory is null || !string.Equals(_loadedModelId, option.Id, StringComparison.OrdinalIgnoreCase))
             {
                 _factory?.Dispose();
-                _factory = WhisperFactory.FromPath(GetModelPath(option.Id));
+                _factory = null;
+                _loadedModelId = null;
+                EnsureNativeLibraryConfigured();
+                _factory = CreateFactory(GetModelPath(option.Id));
                 _loadedModelId = option.Id;
             }
 
