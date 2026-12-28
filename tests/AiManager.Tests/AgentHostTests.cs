@@ -640,6 +640,104 @@ public sealed class AgentHostTests
         Assert.Equal(AgentStatus.Done, idleAgent.Status);
     }
 
+    [Fact]
+    public async Task SendNow_WithActiveSubagent_SteersDirectlyWithoutSendingInterrupt()
+    {
+        var socketPath = Path.Combine(Path.GetTempPath(), $"aim-steer-{Guid.NewGuid().ToString("N")[..8]}.sock");
+        var workDir = Path.Combine(Path.GetTempPath(), $"aim-steer-wd-{Guid.NewGuid().ToString("N")[..8]}");
+        Directory.CreateDirectory(workDir);
+
+        await using var server = new AgentHostServer(socketPath);
+        await using var client = new AgentHostClient();
+
+        try
+        {
+            await server.StartAsync();
+            Assert.True(await client.ConnectOrStartAsync(socketPath, autoStartHost: false));
+
+            var received = new ConcurrentQueue<string>();
+            var signal = new SemaphoreSlim(0);
+            client.RawLineReceived += (agentId, line) =>
+            {
+                if (agentId == "a-steer")
+                {
+                    received.Enqueue(line);
+                    signal.Release();
+                }
+            };
+
+            var (cmdExe, cmdArgs) = BuildPersistentEchoCommand();
+            var attach = await client.StartSessionAsync(new HostStartSessionArgs
+            {
+                AgentId = "a-steer",
+                ClaudePath = cmdExe,
+                WorkingDirectory = workDir,
+                RawCommandArgs = cmdArgs
+            });
+            Assert.True(attach.IsRunning);
+
+            var allEchoed = new ConcurrentQueue<string>();
+            client.RawLineReceived += (agentId, line) =>
+            {
+                if (agentId == "a-steer")
+                {
+                    allEchoed.Enqueue(line);
+                }
+            };
+
+            var agent = new AgentViewModel(new AgentRecord
+            {
+                Id = "a-steer",
+                Name = "steer",
+                WorkingDirectory = workDir
+            }, _ => { }, _ => { }, a => a());
+            agent.AttachToHostSession(client, attach);
+
+            await WaitForLineAsync(signal, received, line => line.Contains("mock-sess-1", StringComparison.Ordinal));
+
+            agent.Status = AgentStatus.Working;
+            agent.ApplyStreamEventForTesting(new SubagentStartedEvent("task-fg", "toolu_fg", "fg worker", "Explore", "do fg", 1, false, DateTimeOffset.UtcNow));
+            agent.ApplyStreamEventForTesting(new SubagentStartedEvent("task-bg", "toolu_bg", "bg worker", "Explore", "do bg", 1, true, DateTimeOffset.UtcNow));
+
+            await agent.SendMessageAsync("later", "/nonexistent/claude");
+            Assert.Single(agent.QueuedMessages);
+
+            await agent.SendMessageAsync("urgent steer", "/nonexistent/claude", sendImmediately: true);
+            await WaitForLineAsync(signal, received, line => line.Contains("\"urgent steer\"", StringComparison.Ordinal));
+
+            var queuedSteer = Assert.Single(agent.QueuedMessages);
+            Assert.Equal("later", queuedSteer.Text);
+
+            await agent.SendMessageAsync("queued steer", "/nonexistent/claude");
+            Assert.Equal(2, agent.QueuedMessages.Count);
+            await agent.SendQueuedNowAsync(agent.QueuedMessages[1]);
+            await WaitForLineAsync(signal, received, line => line.Contains("\"queued steer\"", StringComparison.Ordinal));
+
+            await Task.Delay(100);
+            Assert.DoesNotContain(allEchoed, line => line.Contains("\"subtype\":\"interrupt\"", StringComparison.Ordinal));
+            Assert.Single(agent.QueuedMessages);
+            Assert.Equal("later", agent.QueuedMessages[0].Text);
+            Assert.Contains(agent.Items.OfType<UserMessageItem>(), m => m.Text == "urgent steer");
+            Assert.Contains(agent.Items.OfType<UserMessageItem>(), m => m.Text == "queued steer");
+            Assert.All(agent.Subagents, s => Assert.Equal(AgentStatus.Working, s.Status));
+
+            agent.DetachProcess();
+        }
+        finally
+        {
+            await server.StopAsync();
+            if (Directory.Exists(workDir))
+            {
+                try { Directory.Delete(workDir, true); } catch { }
+            }
+
+            if (File.Exists(socketPath))
+            {
+                try { File.Delete(socketPath); } catch { }
+            }
+        }
+    }
+
     private static async Task WaitForLineAsync(
         SemaphoreSlim signal,
         ConcurrentQueue<string> queue,

@@ -42,7 +42,7 @@ public sealed record PermissionControlRequestEvent(PermissionPromptItem Prompt) 
 public sealed record AskUserQuestionEvent(AskUserQuestionPromptItem Prompt) : ClaudeEvent;
 public sealed record TurnResultEvent(string? SessionId, bool IsError, string? Subtype, string? TerminalReason, string? ResultText, DateTimeOffset? Timestamp = null) : ClaudeEvent;
 public sealed record SubagentStartedEvent(string TaskId, string ToolUseId, string Description, string SubagentType, string? Prompt, int SpawnDepth, bool IsBackground, DateTimeOffset Timestamp, string? ParentToolUseId = null) : ClaudeEvent;
-public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null) : ClaudeEvent;
+public sealed record SubagentUpdatedEvent(string TaskId, string? ToolUseId, string Status, string? Summary, string? OutputFile = null, bool? IsBackground = null) : ClaudeEvent;
 public sealed record PermissionDenialInfo(string ToolName, string? ToolUseId, string? Target, string? Reason);
 public sealed record PermissionDenialsEvent(IReadOnlyList<PermissionDenialInfo> Denials, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record BackgroundTaskSnapshot(string TaskId, string TaskType, string Description, DateTimeOffset? StartedAtUtc);
@@ -674,7 +674,7 @@ public static class ClaudeProtocol
                 var agentType = subagentType ?? "Agent";
                 var prompt = GetString(root, "prompt");
                 var spawnDepth = GetInt(root, "spawn_depth", 1);
-                var isBackground = GetBool(root, "is_backgrounded");
+                var isBackground = GetBool(root, "is_backgrounded") || GetBool(root, "run_in_background");
                 var parentToolUseId = GetString(root, "parent_tool_use_id")
                     ?? GetString(root, "parentToolUseId")
                     ?? GetString(root, "parent_task_id")
@@ -711,15 +711,28 @@ public static class ClaudeProtocol
             var toolUseId = GetString(root, "tool_use_id");
             string? status = null;
             string? outputFile = null;
+            bool? isBackground = null;
             if (root.TryGetProperty("patch", out var patch) && patch.ValueKind == JsonValueKind.Object)
             {
                 status = GetString(patch, "status");
                 outputFile = GetString(patch, "output_file");
+                if (patch.TryGetProperty("is_backgrounded", out var bgEl) &&
+                    bgEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    isBackground = bgEl.ValueKind == JsonValueKind.True;
+                }
             }
 
-            if (!string.IsNullOrEmpty(status))
+            if (!isBackground.HasValue &&
+                root.TryGetProperty("is_backgrounded", out var rootBgEl) &&
+                rootBgEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
             {
-                events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, null, outputFile));
+                isBackground = rootBgEl.ValueKind == JsonValueKind.True;
+            }
+
+            if (!string.IsNullOrEmpty(status) || isBackground.HasValue)
+            {
+                events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status ?? string.Empty, null, outputFile, isBackground));
             }
         }
         else if (subtype == "task_notification")
@@ -1381,6 +1394,7 @@ public static class ClaudeProtocol
         string? writtenContent = null;
         string? subagentPrompt = null;
         string? subagentType = null;
+        var subagentRunInBackground = false;
         var added = 0;
         var removed = 0;
 
@@ -1388,6 +1402,7 @@ public static class ClaudeProtocol
         {
             subagentPrompt = GetString(input, "prompt");
             subagentType = GetString(input, "subagent_type");
+            subagentRunInBackground = GetBool(input, "run_in_background") || GetBool(input, "is_backgrounded");
         }
 
         if (category == ToolCategory.Edit && input.ValueKind == JsonValueKind.Object)
@@ -1423,6 +1438,7 @@ public static class ClaudeProtocol
             WrittenContent = writtenContent,
             SubagentPrompt = subagentPrompt,
             SubagentType = subagentType,
+            SubagentRunInBackground = subagentRunInBackground,
             AddedLines = added,
             RemovedLines = removed
         };

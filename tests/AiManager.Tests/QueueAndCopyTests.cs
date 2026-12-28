@@ -73,6 +73,54 @@ public sealed class QueueAndCopyTests
     }
 
     [Fact]
+    public void BackgroundSubagentDetection_PreservesIsBackgroundFromToolInputPatchAndAsyncResult()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a-bg-detect", Name = "worker", WorkingDirectory = "/tmp" },
+            _ => { },
+            _ => { },
+            action => action());
+
+        var toolUseBgLine = """{"type":"assistant","uuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_bg1","name":"Agent","input":{"description":"bg one","prompt":"work","run_in_background":true}}]}}""";
+        var toolEv1 = Assert.Single(ClaudeProtocol.ParseStreamLine(toolUseBgLine).OfType<ToolUseEvent>());
+        Assert.True(toolEv1.Entry.SubagentRunInBackground);
+        agent.ApplyStreamEventForTesting(toolEv1);
+
+        agent.ApplyStreamEventForTesting(new SubagentStartedEvent("task_bg1", "toolu_bg1", "bg one", "Agent", "work", 1, false, DateTimeOffset.UtcNow));
+        var sub1 = Assert.Single(agent.Subagents, s => s.ToolUseId == "toolu_bg1");
+        Assert.True(sub1.IsBackground);
+
+        var toolUseFg2Line = """{"type":"assistant","uuid":"u2","message":{"content":[{"type":"tool_use","id":"toolu_bg2","name":"Agent","input":{"description":"bg two","prompt":"work2"}}]}}""";
+        var toolEv2 = Assert.Single(ClaudeProtocol.ParseStreamLine(toolUseFg2Line).OfType<ToolUseEvent>());
+        Assert.False(toolEv2.Entry.SubagentRunInBackground);
+        agent.ApplyStreamEventForTesting(toolEv2);
+        agent.ApplyStreamEventForTesting(new SubagentStartedEvent("task_bg2", "toolu_bg2", "bg two", "Agent", "work2", 1, false, DateTimeOffset.UtcNow));
+
+        var patchLine = """{"type":"system","subtype":"task_updated","task_id":"task_bg2","tool_use_id":"toolu_bg2","patch":{"is_backgrounded":true}}""";
+        var patchEv = Assert.Single(ClaudeProtocol.ParseStreamLine(patchLine).OfType<SubagentUpdatedEvent>());
+        Assert.True(patchEv.IsBackground);
+        agent.ApplyStreamEventForTesting(patchEv);
+
+        var sub2 = Assert.Single(agent.Subagents, s => s.ToolUseId == "toolu_bg2");
+        Assert.True(sub2.IsBackground);
+
+        var toolUseFg3Line = """{"type":"assistant","uuid":"u3","message":{"content":[{"type":"tool_use","id":"toolu_bg3","name":"Agent","input":{"description":"bg three","prompt":"work3"}}]}}""";
+        var toolEv3 = Assert.Single(ClaudeProtocol.ParseStreamLine(toolUseFg3Line).OfType<ToolUseEvent>());
+        agent.ApplyStreamEventForTesting(toolEv3);
+        agent.ApplyStreamEventForTesting(new ToolResultEvent("toolu_bg3", false, "Async agent launched successfully.", null));
+
+        var sub3 = Assert.Single(agent.Subagents, s => s.ToolUseId == "toolu_bg3");
+        Assert.True(sub3.IsBackground);
+        Assert.Equal(AgentStatus.Working, sub3.Status);
+
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("s1", false, "success", "aborted_streaming", null));
+
+        Assert.Equal(AgentStatus.Working, sub1.Status);
+        Assert.Equal(AgentStatus.Working, sub2.Status);
+        Assert.Equal(AgentStatus.Working, sub3.Status);
+    }
+
+    [Fact]
     public async Task AgentViewModel_EditQueuedMessageWhileWorking_UpdatesTextAndClearsSlashDescription()
     {
         var agent = new AgentViewModel(

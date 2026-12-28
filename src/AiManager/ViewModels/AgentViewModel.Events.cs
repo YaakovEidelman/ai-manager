@@ -271,7 +271,10 @@ public sealed partial class AgentViewModel : ObservableObject
                     startedEv.SpawnDepth,
                     isLive: true,
                     parentSubagentId: startedEv.ParentToolUseId);
-                startedSub.IsBackground = startedEv.IsBackground;
+                if (startedEv.IsBackground)
+                {
+                    startedSub.IsBackground = true;
+                }
                 startedSub.Status = AgentStatus.Working;
                 startedSub.SetInitialPrompt(startedEv.Prompt, startedEv.Timestamp);
                 NotifySubagentsSummaryChanged();
@@ -281,6 +284,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 var updatedSub = FindSubagent(updatedEv.TaskId) ?? FindSubagent(updatedEv.ToolUseId);
                 if (updatedSub is not null)
                 {
+                    if (updatedEv.IsBackground == true)
+                    {
+                        updatedSub.IsBackground = true;
+                    }
+
                     if (!string.IsNullOrWhiteSpace(updatedEv.Summary))
                     {
                         updatedSub.Summary = updatedEv.Summary;
@@ -304,7 +312,10 @@ public sealed partial class AgentViewModel : ObservableObject
                 var updatedTask = FindBackgroundTask(updatedEv.TaskId) ?? FindBackgroundTask(updatedEv.ToolUseId);
                 if (updatedTask is not null)
                 {
-                    updatedTask.Status = updatedEv.Status;
+                    if (!string.IsNullOrEmpty(updatedEv.Status))
+                    {
+                        updatedTask.Status = updatedEv.Status;
+                    }
                     if (!string.IsNullOrWhiteSpace(updatedEv.Summary))
                     {
                         updatedTask.Summary = updatedEv.Summary;
@@ -646,6 +657,10 @@ public sealed partial class AgentViewModel : ObservableObject
                         isLive: true,
                         parentSubagentId: toolEv.Entry.ParentToolUseId);
                     toolSub.SetInitialPrompt(toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+                    if (toolEv.Entry.SubagentRunInBackground)
+                    {
+                        toolSub.IsBackground = true;
+                    }
                 }
 
                 if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
@@ -724,10 +739,19 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 var finishedSub = FindSubagent(toolResEv.ToolUseId);
-                if (finishedSub is not null && !finishedSub.IsBackground)
+                if (finishedSub is not null)
                 {
-                    finishedSub.Status = AgentStatus.Done;
-                    NotifySubagentsSummaryChanged();
+                    var isAsyncLaunch = !string.IsNullOrWhiteSpace(toolResEv.BackgroundTaskId)
+                        || (toolResEv.Preview?.Contains("Async agent launched", StringComparison.OrdinalIgnoreCase) == true);
+                    if (isAsyncLaunch)
+                    {
+                        finishedSub.IsBackground = true;
+                    }
+                    else if (!finishedSub.IsBackground)
+                    {
+                        finishedSub.Status = AgentStatus.Done;
+                        NotifySubagentsSummaryChanged();
+                    }
                 }
 
                 if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))

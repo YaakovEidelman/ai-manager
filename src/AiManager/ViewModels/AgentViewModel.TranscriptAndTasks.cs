@@ -918,6 +918,8 @@ public sealed partial class AgentViewModel : ObservableObject
         NotifySubagentsSummaryChanged();
     }
 
+    private bool HasActiveSubagent => Subagents.Any(s => s.Status != AgentStatus.Done);
+
     public async Task SendMessageAsync(
         string text,
         string? claudePath,
@@ -958,6 +960,12 @@ public sealed partial class AgentViewModel : ObservableObject
 
             if (sendImmediately)
             {
+                if (HasActiveSubagent && _process is { IsRunning: true } && !IsClearSlashCommand(trimmed))
+                {
+                    await SteerMessageWhileWorkingAsync(trimmed, slashDescription);
+                    return;
+                }
+
                 QueuedMessages.Insert(0, queued);
                 NotifyQueueChanged();
                 _sendNextQueuedOnTurnEnd = true;
@@ -988,6 +996,14 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (Status == AgentStatus.Working)
         {
+            if (HasActiveSubagent && _process is { IsRunning: true } && !IsClearSlashCommand(item.Text))
+            {
+                QueuedMessages.RemoveAt(idx);
+                NotifyQueueChanged();
+                await SteerMessageWhileWorkingAsync(item.Text, item.SlashDescription);
+                return;
+            }
+
             if (idx > 0)
             {
                 QueuedMessages.Move(idx, 0);
@@ -1356,6 +1372,73 @@ public sealed partial class AgentViewModel : ObservableObject
         ErrorMessage = null;
         SessionId = null;
         ConversationUpdated?.Invoke();
+    }
+
+    private async Task SteerMessageWhileWorkingAsync(string trimmed, string? slashDescription = null)
+    {
+        if (_process is not { IsRunning: true })
+        {
+            return;
+        }
+
+        CancelInterruptAckGrace();
+        ErrorMessage = null;
+        if (TryParseSlashCommand(trimmed, out var slashCmd, out var slashArgs))
+        {
+            var isCompact = string.Equals(slashCmd, "/compact", StringComparison.OrdinalIgnoreCase);
+            var slashItem = new SlashCommandItem
+            {
+                CommandName = slashCmd,
+                Arguments = slashArgs,
+                Description = slashDescription ?? string.Empty,
+                IsRunning = true,
+                StatusLabel = isCompact ? "compacting..." : "running...",
+                Timestamp = DateTimeOffset.UtcNow
+            };
+            Items.Add(slashItem);
+            _activeSlashCommandItem = slashItem;
+            _activeSlashItemIndex = Items.Count - 1;
+            ActiveSlashCommand = slashCmd;
+            IsCompacting = isCompact;
+        }
+        else
+        {
+            _activeSlashCommandItem = null;
+            _activeSlashItemIndex = -1;
+            ActiveSlashCommand = null;
+            _builder.CompletePendingTurn(Items);
+            Items.Add(new UserMessageItem
+            {
+                Text = trimmed,
+                Timestamp = DateTimeOffset.UtcNow
+            });
+        }
+
+        ConversationUpdated?.Invoke();
+        IsViewed = false;
+        SyncRecord();
+
+        try
+        {
+            await _process.SendUserMessageAsync(trimmed);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            Status = AgentStatus.NeedsYou;
+            IsCompacting = false;
+            ActiveSlashCommand = null;
+            if (_activeSlashCommandItem is { IsRunning: true } activeSlash)
+            {
+                activeSlash.IsRunning = false;
+                activeSlash.IsError = true;
+                activeSlash.StatusLabel = "failed";
+            }
+
+            _activeSlashCommandItem = null;
+            _activeSlashItemIndex = -1;
+            SyncRecord();
+        }
     }
 
     private async Task DispatchMessageDirectAsync(

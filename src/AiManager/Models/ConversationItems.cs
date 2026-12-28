@@ -217,6 +217,7 @@ public sealed partial class ToolCallEntry : ObservableObject
     public string? WrittenContent { get; init; }
     public string? SubagentPrompt { get; init; }
     public string? SubagentType { get; init; }
+    public bool SubagentRunInBackground { get; init; }
     public int AddedLines { get; init; }
     public int RemovedLines { get; init; }
 

@@ -66,7 +66,7 @@ public static class ShortcutsCatalogService
                 [
                     FromAction(registry, "Composer & Input", AppAction.SendMessage, "Send or Queue Message", "Send your message, or queue it if the agent is currently busy."),
                     FromAction(registry, "Composer & Input", AppAction.InsertNewLine, "Insert New Line", "Insert a line break inside the message composer without sending."),
-                    FromAction(registry, "Composer & Input", AppAction.SendMessageNow, "Interrupt Turn and Send Now", "Interrupt the active turn and immediately send the drafted message."),
+                    FromAction(registry, "Composer & Input", AppAction.SendMessageNow, "Interrupt Turn and Send Now", "Send the drafted message immediately without waiting for the queue (avoids interrupting when subagents are running)."),
                     FromAction(registry, "Composer & Input", AppAction.VoiceDictation, "Voice Dictation (Microphone)", "Hold or toggle microphone speech-to-text dictation into the message input."),
                     BuiltIn("Composer & Input", "Slash Commands & Skills", "Type / to browse slash commands and installed skills.", "/"),
                     BuiltIn("Composer & Input", "File Path Mentions", "Type @ to search and insert workspace file paths.", "@"),
