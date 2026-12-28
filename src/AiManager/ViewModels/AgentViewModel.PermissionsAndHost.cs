@@ -569,28 +569,93 @@ public sealed partial class AgentViewModel : ObservableObject
                 .Select(e => e.ResolvedRequestId!),
             StringComparer.Ordinal);
 
+        var parsedLines = new List<(string RawLine, IReadOnlyList<ClaudeEvent> Events)>(payload.BufferedLines.Count);
+        var completedToolUseIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in Items.OfType<ToolActivityGroupItem>())
+        {
+            foreach (var entry in group.Entries)
+            {
+                if (entry.IsCompleted && !string.IsNullOrWhiteSpace(entry.ToolUseId))
+                {
+                    completedToolUseIds.Add(entry.ToolUseId);
+                }
+            }
+        }
+
+        var terminalSubagentIds = new HashSet<string>(StringComparer.Ordinal);
+        var lastTurnResultLineIndex = -1;
+        for (var lineIdx = 0; lineIdx < payload.BufferedLines.Count; lineIdx++)
+        {
+            var rawLine = payload.BufferedLines[lineIdx];
+            var parsedEvents = ClaudeProtocol.ParseStreamLine(rawLine);
+            parsedLines.Add((rawLine, parsedEvents));
+
+            foreach (var parsedEv in parsedEvents)
+            {
+                switch (parsedEv)
+                {
+                    case ToolResultEvent trEv when !string.IsNullOrWhiteSpace(trEv.ToolUseId):
+                        completedToolUseIds.Add(trEv.ToolUseId);
+                        break;
+                    case SubagentUpdatedEvent subEv when subEv.Status is "completed" or "failed" or "stopped" or "killed":
+                        if (!string.IsNullOrWhiteSpace(subEv.TaskId))
+                        {
+                            terminalSubagentIds.Add(subEv.TaskId);
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(subEv.ToolUseId))
+                        {
+                            terminalSubagentIds.Add(subEv.ToolUseId);
+                        }
+                        break;
+                    case TurnResultEvent:
+                        lastTurnResultLineIndex = lineIdx;
+                        break;
+                }
+            }
+        }
+
         var lastActivityAfterTurnResult = false;
         var endedWithTurnResult = false;
         _isReplayingHostBuffer = true;
         _suppressItemsChanged = true;
         try
         {
-            foreach (var line in payload.BufferedLines)
+            for (var lineIdx = 0; lineIdx < parsedLines.Count; lineIdx++)
             {
+                var (line, events) = parsedLines[lineIdx];
                 RecordRawJsonLine(line);
-                foreach (var ev in ClaudeProtocol.ParseStreamLine(line))
+                foreach (var ev in events)
                 {
                     if (ev is AssistantTextDeltaEvent)
                     {
                         continue;
                     }
 
-                    if (ev is PermissionControlRequestEvent permReqEv && resolvedIds.Contains(permReqEv.Prompt.RequestId))
+                    if (ev is PermissionControlRequestEvent permReqEv &&
+                        ShouldSkipReplayedPrompt(
+                            permReqEv.Prompt.RequestId,
+                            permReqEv.Prompt.ToolUseId,
+                            permReqEv.Prompt.ParentToolUseId,
+                            lineIdx,
+                            lastTurnResultLineIndex,
+                            resolvedIds,
+                            completedToolUseIds,
+                            terminalSubagentIds))
                     {
                         continue;
                     }
 
-                    if (ev is AskUserQuestionEvent questionReqEv && resolvedIds.Contains(questionReqEv.Prompt.RequestId))
+                    if (ev is AskUserQuestionEvent questionReqEv &&
+                        ShouldSkipReplayedPrompt(
+                            questionReqEv.Prompt.RequestId,
+                            questionReqEv.Prompt.ToolUseId,
+                            questionReqEv.Prompt.ParentToolUseId,
+                            lineIdx,
+                            lastTurnResultLineIndex,
+                            resolvedIds,
+                            completedToolUseIds,
+                            terminalSubagentIds))
                     {
                         continue;
                     }
@@ -818,6 +883,103 @@ public sealed partial class AgentViewModel : ObservableObject
                 q.IsResolved = true;
                 q.ResolutionSummary = "submitted";
             }
+        }
+
+        if (!HasAnyUnresolvedPermission() && PendingQuestion is not { IsResolved: false } && Status == AgentStatus.NeedsYou)
+        {
+            Status = AgentStatus.Working;
+        }
+    }
+
+    private bool ShouldSkipReplayedPrompt(
+        string? requestId,
+        string? toolUseId,
+        string? parentToolUseId,
+        int lineIdx,
+        int lastTurnResultLineIndex,
+        HashSet<string> resolvedIds,
+        HashSet<string> completedToolUseIds,
+        HashSet<string> terminalSubagentIds)
+    {
+        if (!string.IsNullOrWhiteSpace(requestId) && resolvedIds.Contains(requestId))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(toolUseId) && completedToolUseIds.Contains(toolUseId))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(parentToolUseId))
+        {
+            return lineIdx < lastTurnResultLineIndex;
+        }
+
+        return IsSubagentDismissed(parentToolUseId, parentToolUseId) || terminalSubagentIds.Contains(parentToolUseId);
+    }
+
+    private void ResolvePromptByToolUseId(string toolUseId)
+    {
+        if (string.IsNullOrWhiteSpace(toolUseId))
+        {
+            return;
+        }
+
+        _permissions.ResolveByToolUseId(toolUseId, "resolved");
+
+        if (PendingPermission is { IsResolved: false } perm &&
+            string.Equals(perm.ToolUseId, toolUseId, StringComparison.Ordinal))
+        {
+            perm.CancelAutoApprove();
+            perm.IsResolved = true;
+            perm.ResolutionText = "resolved";
+            PendingPermission = null;
+        }
+
+        SyncPendingPermissionSlot();
+
+        if (PendingQuestion is { IsResolved: false } question &&
+            string.Equals(question.ToolUseId, toolUseId, StringComparison.Ordinal))
+        {
+            question.IsResolved = true;
+            question.ResolutionSummary = "submitted";
+            PendingQuestion = null;
+            ClearSubagentPendingQuestion(question.ParentToolUseId);
+        }
+
+        var updatedSubagents = false;
+        foreach (var item in Items)
+        {
+            if (item is PermissionPromptItem p && !p.IsResolved && string.Equals(p.ToolUseId, toolUseId, StringComparison.Ordinal))
+            {
+                p.CancelAutoApprove();
+                p.IsResolved = true;
+                p.ResolutionText = "resolved";
+                if (!string.IsNullOrWhiteSpace(p.ParentToolUseId))
+                {
+                    var sub = FindSubagent(p.ParentToolUseId);
+                    if (sub is not null &&
+                        sub.Status == AgentStatus.NeedsYou &&
+                        !sub.HasPendingQuestion &&
+                        !SubagentHasUnresolvedPermission(sub))
+                    {
+                        sub.Status = AgentStatus.Working;
+                        updatedSubagents = true;
+                    }
+                }
+            }
+            else if (item is AskUserQuestionPromptItem q && !q.IsResolved && string.Equals(q.ToolUseId, toolUseId, StringComparison.Ordinal))
+            {
+                q.IsResolved = true;
+                q.ResolutionSummary = "submitted";
+                ClearSubagentPendingQuestion(q.ParentToolUseId);
+            }
+        }
+
+        if (updatedSubagents)
+        {
+            NotifySubagentsSummaryChanged();
         }
 
         if (!HasAnyUnresolvedPermission() && PendingQuestion is not { IsResolved: false } && Status == AgentStatus.NeedsYou)

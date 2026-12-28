@@ -7,7 +7,7 @@ namespace AiManager.Host;
 public sealed class HostedClaudeSession : IAsyncDisposable
 {
     public const int MaxBufferedLines = 4000;
-    public const int MaxBufferedEvents = 200;
+    public const int MaxBufferedEvents = 4000;
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _bufferLock = new();
@@ -220,10 +220,17 @@ public sealed class HostedClaudeSession : IAsyncDisposable
             };
             lock (_bufferLock)
             {
-                _sentEvents.Add(recorded);
-                if (_sentEvents.Count > MaxBufferedEvents)
+                var isDuplicateResolution =
+                    string.IsNullOrEmpty(userMessageText) &&
+                    !string.IsNullOrEmpty(resolvedRequestId) &&
+                    _sentEvents.Any(e => string.Equals(e.ResolvedRequestId, resolvedRequestId, StringComparison.Ordinal));
+                if (!isDuplicateResolution)
                 {
-                    _sentEvents.RemoveAt(0);
+                    _sentEvents.Add(recorded);
+                    if (_sentEvents.Count > MaxBufferedEvents)
+                    {
+                        _sentEvents.RemoveAt(0);
+                    }
                 }
             }
         }

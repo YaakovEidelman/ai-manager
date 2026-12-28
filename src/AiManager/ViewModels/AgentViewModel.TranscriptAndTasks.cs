@@ -1591,8 +1591,18 @@ public sealed partial class AgentViewModel : ObservableObject
             return false;
         }
 
+        if (IsSubagentDismissed(prompt.ParentToolUseId, prompt.ParentToolUseId))
+        {
+            return false;
+        }
+
         var sub = FindSubagent(prompt.ParentToolUseId);
-        return sub is null || (sub.IsBackground && sub.Status != AgentStatus.Done);
+        if (sub is null)
+        {
+            return !_isReplayingHostBuffer;
+        }
+
+        return sub.IsBackground && sub.Status != AgentStatus.Done;
     }
 
     private void CancelParentTurnAutoApproveAndPrune()

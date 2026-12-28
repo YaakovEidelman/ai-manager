@@ -781,6 +781,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case ToolResultEvent toolResEv:
+                if (!string.IsNullOrWhiteSpace(toolResEv.ToolUseId))
+                {
+                    ResolvePromptByToolUseId(toolResEv.ToolUseId);
+                }
+
                 if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))
                 {
                     FindSubagent(toolResEv.ParentToolUseId)?.ApplyTodoEvent(toolResEv);

@@ -218,6 +218,91 @@ public sealed class AutoApproveAndModelDiscoveryTests
     }
 
     [Fact]
+    public async Task AttachToHostSession_SkipsCompletedOrDismissedGhostPermissionsWhenStdinResolutionsEvicted()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord
+            {
+                Id = "a-ghost",
+                Name = "ghost-parent",
+                WorkingDirectory = Environment.CurrentDirectory,
+                Status = AgentStatus.Done,
+                IsViewed = true,
+                DismissedSubagentIds = ["sub_dismissed"]
+            },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 0));
+
+        var parentPermLine = """{"type":"control_request","request_id":"req_parent_done","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"toolu_p1","input":{"command":"echo done"}}}""";
+        var parentResultLine = """{"type":"user","uuid":"u_p1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_p1","content":"done","is_error":false}]}}""";
+        var dismissedPermLine = """{"type":"control_request","request_id":"req_sub_dismissed","request":{"subtype":"can_use_tool","tool_name":"Bash","parent_tool_use_id":"sub_dismissed","tool_use_id":"toolu_sd1","input":{"command":"ls"}}}""";
+        var dismissedResultLine = """{"type":"user","uuid":"u_sd1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_sd1","content":"ok","is_error":false}]}}""";
+        var completedSubPermLine = """{"type":"control_request","request_id":"req_sub_done","request":{"subtype":"can_use_tool","tool_name":"Bash","parent_tool_use_id":"sub_finished","tool_use_id":"toolu_sf1","input":{"command":"pwd"}}}""";
+        var completedSubNotifyLine = """{"type":"system","subtype":"task_notification","task_id":"sub_finished","status":"completed"}""";
+        var oldTurnPermLine = """{"type":"control_request","request_id":"req_old_turn","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"date"}}}""";
+        var finalResultLine = """{"type":"result","subtype":"success","is_error":false,"session_id":"sess-ghost","terminal_reason":"completed","result":"all done"}""";
+
+        await using var hostClient = new AgentHostClient();
+        agent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-ghost",
+            ClaudeSessionId = "sess-ghost",
+            IsRunning = true,
+            BufferedLines =
+            [
+                parentPermLine,
+                parentResultLine,
+                dismissedPermLine,
+                dismissedResultLine,
+                completedSubPermLine,
+                completedSubNotifyLine,
+                oldTurnPermLine,
+                finalResultLine
+            ],
+            BufferedStdinEvents = []
+        });
+
+        await Task.Delay(60);
+        Assert.Empty(agent.Items.OfType<PermissionPromptItem>());
+        Assert.Null(agent.PendingPermission);
+        Assert.Equal(AgentStatus.Done, agent.Status);
+        Assert.True(agent.IsViewed);
+    }
+
+    [Fact]
+    public void ToolResultEvent_ResolvesPendingPermissionAndCancelsAutoApprove()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord { Id = "a-tr-perm", Name = "tr-perm", WorkingDirectory = Environment.CurrentDirectory },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 2))
+        {
+            AutoApproveTickInterval = TimeSpan.FromMilliseconds(50)
+        };
+
+        var prompt = new PermissionPromptItem
+        {
+            RequestId = "req_live_tr",
+            ToolUseId = "toolu_live_tr",
+            ToolName = "Bash",
+            PromptText = "echo hi"
+        };
+        agent.ApplyStreamEventForTesting(new PermissionControlRequestEvent(prompt));
+        Assert.Same(prompt, agent.PendingPermission);
+        Assert.False(prompt.IsResolved);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+
+        agent.ApplyStreamEventForTesting(new ToolResultEvent("toolu_live_tr", false, "ok", null));
+        Assert.True(prompt.IsResolved);
+        Assert.Null(agent.PendingPermission);
+        Assert.Equal(AgentStatus.Working, agent.Status);
+    }
+
+    [Fact]
     public async Task AgentViewModel_TurnResultDoesNotCancelBackgroundSubagentAutoApprove()
     {
         var agent = new AgentViewModel(

@@ -46,6 +46,26 @@ public sealed class PermissionQueueController
         }
     }
 
+    public void ResolveByToolUseId(string toolUseId, string resolutionText = "resolved")
+    {
+        if (string.IsNullOrWhiteSpace(toolUseId))
+        {
+            return;
+        }
+
+        foreach (var prompt in _pending.Where(p => string.Equals(p.ToolUseId, toolUseId, StringComparison.Ordinal)).ToList())
+        {
+            prompt.CancelAutoApprove();
+            if (!prompt.IsResolved)
+            {
+                prompt.IsResolved = true;
+                prompt.ResolutionText = resolutionText;
+            }
+
+            _pending.Remove(prompt);
+        }
+    }
+
     public int PruneResolved() => _pending.RemoveAll(p => p.IsResolved);
 
     public IReadOnlyList<PermissionPromptItem> ClearForSubagent(string subagentKey)
