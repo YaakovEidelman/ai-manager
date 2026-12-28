@@ -101,6 +101,11 @@ public sealed class WorkingMascot : Control
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
+        if (!IsEffectivelyVisible)
+        {
+            return;
+        }
+
         InvalidateVisual();
     }
 

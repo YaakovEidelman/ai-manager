@@ -204,8 +204,9 @@ public sealed class SimpleMarkdownBlock : StackPanel
 
     private void EnsureRevealAnimationRunning()
     {
-        if (!_isAttachedToVisualTree || !SmoothReveal || !_isRevealingHeight)
+        if (!_isAttachedToVisualTree || !SmoothReveal || !_isRevealingHeight || !IsEffectivelyVisible)
         {
+            StopRevealAnimation();
             return;
         }
 
@@ -281,7 +282,7 @@ public sealed class SimpleMarkdownBlock : StackPanel
     private void OnRevealFrame(TimeSpan timestamp)
     {
         _revealFramePending = false;
-        if (!_revealAnimating || !_isAttachedToVisualTree || !SmoothReveal)
+        if (!_revealAnimating || !_isAttachedToVisualTree || !SmoothReveal || !IsEffectivelyVisible)
         {
             StopRevealAnimation();
             ClearRevealVisuals();

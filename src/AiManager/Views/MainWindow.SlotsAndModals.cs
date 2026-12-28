@@ -141,6 +141,8 @@ public sealed partial class MainWindow : Window
         var now = Environment.TickCount64;
         var isRapidSwitch = allowRapidDebounce && _lastSwitchTickMs > 0 && now - _lastSwitchTickMs < RapidSwitchThresholdMs;
         _lastSwitchTickMs = now;
+        _isJumpingToDot = false;
+        _jumpVersion++;
 
         var currentActive = getActiveSlot();
         if (owner is null || itemsSource is null || scrollState is null)
@@ -293,7 +295,14 @@ public sealed partial class MainWindow : Window
                 UpdateLoadEarlierButton(slot);
                 slot.Scroll.UpdateLayout();
                 var delta = Math.Max(0, slot.Scroll.Extent.Height - oldExtent);
-                slot.Scroll.Offset = new Vector(slot.Scroll.Offset.X, oldOffset + delta);
+                var targetOffset = oldOffset + delta;
+                slot.PendingProgrammaticOffsetY = targetOffset;
+                slot.PendingProgrammaticScrollToEnd = false;
+                slot.Scroll.Offset = new Vector(slot.Scroll.Offset.X, targetOffset);
+                if (_keyboardScrollActive && ReferenceEquals(_keyboardScrollTargetSlot, slot))
+                {
+                    _keyboardScrollTargetY += delta;
+                }
                 if (GetOwnerScrollState(slot.Owner) is { } state && !state.IsPinnedToBottom)
                 {
                     state.UnpinAt(slot.Scroll.Offset.Y, slot.BottomSpacer.Height);
@@ -553,6 +562,8 @@ public sealed partial class MainWindow : Window
 
                 if (slot.Scroll.ScrollBarMaximum.Y > slot.Scroll.Offset.Y + 0.5)
                 {
+                    slot.PendingProgrammaticScrollToEnd = true;
+                    slot.PendingProgrammaticOffsetY = null;
                     slot.Scroll.ScrollToEnd();
                 }
 
@@ -568,6 +579,8 @@ public sealed partial class MainWindow : Window
             var targetY = state.ResolveRestoreOffset(slot.Scroll.ScrollBarMaximum.Y);
             if (Math.Abs(slot.Scroll.Offset.Y - targetY) > 1.0)
             {
+                slot.PendingProgrammaticOffsetY = targetY;
+                slot.PendingProgrammaticScrollToEnd = false;
                 slot.Scroll.Offset = new Vector(0, targetY);
             }
         }
@@ -597,6 +610,8 @@ public sealed partial class MainWindow : Window
         if (e.Delta.Y > 0 && slot.Scroll.ScrollBarMaximum.Y > 0.5)
         {
             StopSmoothScroll();
+            slot.PendingProgrammaticScrollToEnd = false;
+            slot.PendingProgrammaticOffsetY = null;
             slot.UserScrolledManually = true;
             GetOwnerScrollState(slot.Owner)?.UnpinAt(slot.Scroll.Offset.Y, slot.BottomSpacer.Height);
         }
@@ -634,6 +649,17 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        var isOwnProgrammatic =
+            (slot.PendingProgrammaticScrollToEnd && e.OffsetDelta.Y >= -0.5 && slot.Scroll.Offset.Y >= slot.Scroll.ScrollBarMaximum.Y - 4.0) ||
+            (slot.PendingProgrammaticOffsetY is double progY && Math.Abs(slot.Scroll.Offset.Y - progY) <= 2.5);
+        if (isOwnProgrammatic)
+        {
+            slot.PendingProgrammaticScrollToEnd = false;
+            slot.PendingProgrammaticOffsetY = null;
+            QueueActiveDotUpdate(slot.IsSubagent);
+            return;
+        }
+
         var isOwnSmoothStep = _pendingSmoothScrollOffsetY is double expectedY &&
                               e.OffsetDelta.Y >= -0.5 &&
                               Math.Abs(slot.Scroll.Offset.Y - expectedY) <= 2.0;
@@ -643,6 +669,8 @@ public sealed partial class MainWindow : Window
         }
         else if (Math.Abs(e.OffsetDelta.Y) > 0.5)
         {
+            slot.PendingProgrammaticScrollToEnd = false;
+            slot.PendingProgrammaticOffsetY = null;
             slot.UserScrolledManually = true;
         }
 
@@ -804,6 +832,8 @@ public sealed partial class MainWindow : Window
         public bool HasCompletedInitialLayout { get; set; }
         public bool UserScrolledManually { get; set; }
         public bool IsLoadingEarlier { get; set; }
+        public double? PendingProgrammaticOffsetY { get; set; }
+        public bool PendingProgrammaticScrollToEnd { get; set; }
     }
 
     private void PermissionCard_PointerPressed(object? sender, PointerPressedEventArgs e)
@@ -816,6 +846,12 @@ public sealed partial class MainWindow : Window
 
     private void SlashCommandList_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (e.InitialPressMouseButton != MouseButton.Left ||
+            (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>() is null)
+        {
+            return;
+        }
+
         if (ViewModel is not null)
         {
             ViewModel.AcceptSelectedSlashCommand();
@@ -826,6 +862,12 @@ public sealed partial class MainWindow : Window
 
     private void MentionList_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (e.InitialPressMouseButton != MouseButton.Left ||
+            (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>() is null)
+        {
+            return;
+        }
+
         if (ViewModel is not null)
         {
             var caret = ViewModel.AcceptSelectedMention();

@@ -335,6 +335,11 @@ public static class ClaudePermissionsService
         }
 
         var root = LoadJsonObject(filePath);
+        if (root is null)
+        {
+            return false;
+        }
+
         if (root["permissions"] is not JsonObject permsObj)
         {
             permsObj = new JsonObject();
@@ -359,7 +364,7 @@ public static class ClaudePermissionsService
         }
 
         arr.Add(cleanRule);
-        File.WriteAllText(filePath, root.ToJsonString(WriteOptions));
+        SaveJsonObjectAtomic(filePath, root);
         return true;
     }
 
@@ -372,7 +377,7 @@ public static class ClaudePermissionsService
         }
 
         var root = LoadJsonObject(filePath);
-        if (root["permissions"] is not JsonObject permsObj)
+        if (root is null || root["permissions"] is not JsonObject permsObj)
         {
             return false;
         }
@@ -397,7 +402,7 @@ public static class ClaudePermissionsService
 
         if (removed)
         {
-            File.WriteAllText(filePath, root.ToJsonString(WriteOptions));
+            SaveJsonObjectAtomic(filePath, root);
         }
 
         return removed;
@@ -457,26 +462,81 @@ public static class ClaudePermissionsService
         public static implicit operator JsonObjectOrElement(JsonElement el) => new(el);
     }
 
-    private static JsonObject LoadJsonObject(string filePath)
+    private static JsonObject? LoadJsonObject(string filePath)
     {
         if (!File.Exists(filePath))
         {
             return new JsonObject();
         }
 
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var text = reader.ReadToEnd();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return new JsonObject();
+                }
+
+                return JsonNode.Parse(text, documentOptions: new JsonDocumentOptions
+                {
+                    CommentHandling = JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true
+                }) as JsonObject;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(20 * (attempt + 1));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static void SaveJsonObjectAtomic(string filePath, JsonObject root)
+    {
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var tmpPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
         try
         {
-            var text = File.ReadAllText(filePath);
-            if (string.IsNullOrWhiteSpace(text))
+            File.WriteAllText(tmpPath, root.ToJsonString(WriteOptions));
+            for (var attempt = 0; attempt < 5; attempt++)
             {
-                return new JsonObject();
+                try
+                {
+                    File.Move(tmpPath, filePath, overwrite: true);
+                    return;
+                }
+                catch (IOException) when (attempt < 4)
+                {
+                    Thread.Sleep(20 * (attempt + 1));
+                }
             }
-
-            return JsonNode.Parse(text) as JsonObject ?? new JsonObject();
         }
-        catch
+        finally
         {
-            return new JsonObject();
+            try
+            {
+                if (File.Exists(tmpPath))
+                {
+                    File.Delete(tmpPath);
+                }
+            }
+            catch
+            {
+            }
         }
     }
 }

@@ -261,9 +261,7 @@ public sealed class DesktopNotificationService : INotificationService
             FileName = fileName,
             UseShellExecute = false,
             CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
+            WindowStyle = ProcessWindowStyle.Hidden
         };
         foreach (var arg in args)
         {
@@ -276,7 +274,16 @@ public sealed class DesktopNotificationService : INotificationService
             return;
         }
 
-        process.WaitForExit(4000);
+        if (!process.WaitForExit(4000))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+            }
+        }
     }
 
     [DllImport("user32.dll")]

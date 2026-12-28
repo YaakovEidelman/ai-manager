@@ -279,6 +279,10 @@ public sealed partial class SideChatViewModel : ObservableObject, IAsyncDisposab
             _dispatchToUi(() =>
             {
                 _forkedFromSessionId = null;
+                IsWorking = false;
+                PendingPermission = null;
+                _streamingAssistantItem = null;
+                _activeToolGroup = null;
                 Items.Add(new UserMessageItem
                 {
                     Text = AllowReadOnlyTools
@@ -328,7 +332,11 @@ public sealed partial class SideChatViewModel : ObservableObject, IAsyncDisposab
         }
         catch (Exception ex)
         {
-            _dispatchToUi(() => ErrorMessage = ex.Message);
+            _dispatchToUi(() =>
+            {
+                IsWorking = false;
+                ErrorMessage = ex.Message;
+            });
         }
     }
 
@@ -349,7 +357,11 @@ public sealed partial class SideChatViewModel : ObservableObject, IAsyncDisposab
         }
         catch (Exception ex)
         {
-            _dispatchToUi(() => ErrorMessage = ex.Message);
+            _dispatchToUi(() =>
+            {
+                IsWorking = false;
+                ErrorMessage = ex.Message;
+            });
         }
     }
 
@@ -409,6 +421,20 @@ public sealed partial class SideChatViewModel : ObservableObject, IAsyncDisposab
                 appendSystemPrompt: SideChatSystemPrompt,
                 tools: desiredReadOnly ? ReadOnlyToolList : string.Empty,
                 allowedTools: desiredReadOnly ? ReadOnlyToolList : null).ConfigureAwait(false);
+
+            if (_disposed)
+            {
+                process.EventReceived -= OnClaudeEventReceived;
+                process.Exited -= OnClaudeProcessExited;
+                if (ReferenceEquals(_process, process))
+                {
+                    _process = null;
+                }
+
+                await process.StopAsync().ConfigureAwait(false);
+                await process.DisposeAsync().ConfigureAwait(false);
+                return null;
+            }
 
             return process;
         }
@@ -625,6 +651,5 @@ public sealed partial class SideChatViewModel : ObservableObject, IAsyncDisposab
         _parentAgent.PropertyChanged -= OnParentAgentPropertyChanged;
         await Voice.DisposeAsync().ConfigureAwait(false);
         await StopProcessAsync().ConfigureAwait(false);
-        _sendLock.Dispose();
     }
 }

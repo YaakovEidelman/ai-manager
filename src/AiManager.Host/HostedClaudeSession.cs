@@ -56,7 +56,7 @@ public sealed class HostedClaudeSession : IAsyncDisposable
         }
 
         _exitCode = null;
-        ClaudeSessionId = args.ResumeSessionId;
+        ClaudeSessionId = args.ForkSession ? null : args.ResumeSessionId;
         LastActivityUtc = DateTimeOffset.UtcNow;
 
         var psi = new ProcessStartInfo
@@ -112,15 +112,23 @@ public sealed class HostedClaudeSession : IAsyncDisposable
         _stdoutTask = Task.Run(() => ReadStdoutLoopAsync(process, _cts.Token));
         _stderrTask = Task.Run(() => ReadStderrLoopAsync(process, _cts.Token));
 
-        if (!isCustomRawCommand)
+        try
         {
-            var initPayload = JsonSerializer.Serialize(new
+            if (!isCustomRawCommand)
             {
-                type = "control_request",
-                request_id = $"init_{Guid.NewGuid():N}",
-                request = new { subtype = "initialize" }
-            });
-            await SendLineAsync(initPayload, null, null).ConfigureAwait(false);
+                var initPayload = JsonSerializer.Serialize(new
+                {
+                    type = "control_request",
+                    request_id = $"init_{Guid.NewGuid():N}",
+                    request = new { subtype = "initialize" }
+                });
+                await SendLineAsync(initPayload, null, null).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            await StopAsync().ConfigureAwait(false);
+            throw;
         }
     }
 
@@ -286,12 +294,17 @@ public sealed class HostedClaudeSession : IAsyncDisposable
         {
             if (!process.HasExited)
             {
+                await _writeLock.WaitAsync().ConfigureAwait(false);
                 try
                 {
                     process.StandardInput.Close();
                 }
                 catch
                 {
+                }
+                finally
+                {
+                    _writeLock.Release();
                 }
 
                 using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -409,6 +422,17 @@ public sealed class HostedClaudeSession : IAsyncDisposable
             }
             catch
             {
+            }
+
+            if (_stderrTask is { IsCompleted: false } stderrTask)
+            {
+                try
+                {
+                    await stderrTask.WaitAsync(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
             }
 
             var code = process.HasExited ? process.ExitCode : -1;

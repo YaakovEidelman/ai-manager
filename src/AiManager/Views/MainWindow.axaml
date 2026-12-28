@@ -2733,7 +2733,7 @@
                           Padding="12,6"
                           IsVisible="{Binding IsWorking, FallbackValue=False}">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                      <ctrl:WorkingMascot IsActive="{Binding IsWorking, FallbackValue=False}" />
+                      <ctrl:WorkingMascot IsActive="{Binding IsWorking, FallbackValue=False}" IsVisible="{Binding IsWorking, FallbackValue=False}" />
                       <TextBlock Text="thinking..."
                                  FontSize="11.5"
                                  Foreground="{StaticResource TextDim}"

@@ -187,6 +187,7 @@ public sealed class PtySession : IDisposable
 
         var hPC = IntPtr.Zero;
         var attrList = IntPtr.Zero;
+        var attrListInitialized = false;
         var envPtr = IntPtr.Zero;
         var pProcess = IntPtr.Zero;
         var pThread = IntPtr.Zero;
@@ -204,8 +205,12 @@ public sealed class PtySession : IDisposable
             attrList = Marshal.AllocHGlobal(attrSize);
             if (!Win32.InitializeProcThreadAttributeList(attrList, 1, 0, ref attrSize))
             {
+                Marshal.FreeHGlobal(attrList);
+                attrList = IntPtr.Zero;
                 throw new InvalidOperationException($"InitializeProcThreadAttributeList failed: {Marshal.GetLastWin32Error()}");
             }
+
+            attrListInitialized = true;
 
             if (!Win32.UpdateProcThreadAttribute(
                 attrList,
@@ -275,6 +280,7 @@ public sealed class PtySession : IDisposable
 
             var writeLock = new object();
             var consoleLock = new object();
+            var procLock = new object();
             var hPcLocal = hPC;
             var pProcLocal = pProcess;
             var consoleClosed = 0;
@@ -284,19 +290,26 @@ public sealed class PtySession : IDisposable
             Win32.DeleteProcThreadAttributeList(attrList);
             Marshal.FreeHGlobal(attrList);
             attrList = IntPtr.Zero;
+            attrListInitialized = false;
             Marshal.FreeHGlobal(envPtr);
             envPtr = IntPtr.Zero;
 
             void CloseWinResources(bool killProcess)
             {
-                if (killProcess && pProcLocal != IntPtr.Zero)
+                if (killProcess)
                 {
-                    try
+                    lock (procLock)
                     {
-                        Win32.TerminateProcess(pProcLocal, 1);
-                    }
-                    catch
-                    {
+                        if (pProcLocal != IntPtr.Zero)
+                        {
+                            try
+                            {
+                                Win32.TerminateProcess(pProcLocal, 1);
+                            }
+                            catch
+                            {
+                            }
+                        }
                     }
                 }
 
@@ -308,12 +321,15 @@ public sealed class PtySession : IDisposable
                     }
                 }
 
-                try
+                lock (writeLock)
                 {
-                    writeStream.Dispose();
-                }
-                catch
-                {
+                    try
+                    {
+                        writeStream.Dispose();
+                    }
+                    catch
+                    {
+                    }
                 }
 
                 try
@@ -383,9 +399,13 @@ public sealed class PtySession : IDisposable
                 }
                 finally
                 {
-                    if (pProcLocal != IntPtr.Zero)
+                    lock (procLock)
                     {
-                        Win32.CloseHandle(pProcLocal);
+                        if (pProcLocal != IntPtr.Zero)
+                        {
+                            Win32.CloseHandle(pProcLocal);
+                            pProcLocal = IntPtr.Zero;
+                        }
                     }
 
                     CloseWinResources(killProcess: false);
@@ -414,7 +434,11 @@ public sealed class PtySession : IDisposable
 
             if (attrList != IntPtr.Zero)
             {
-                Win32.DeleteProcThreadAttributeList(attrList);
+                if (attrListInitialized)
+                {
+                    Win32.DeleteProcThreadAttributeList(attrList);
+                }
+
                 Marshal.FreeHGlobal(attrList);
             }
 
@@ -590,27 +614,38 @@ public sealed class PtySession : IDisposable
             var masterHandle = new SafeFileHandle(new IntPtr(masterFd), ownsHandle: true);
             var masterStream = new FileStream(masterHandle, FileAccess.ReadWrite, 4096, isAsync: false);
             var writeLock = new object();
+            var procLock = new object();
+            var processReaped = false;
             var stopFlag = 0;
 
             void StopPosixResources()
             {
                 if (Interlocked.Exchange(ref stopFlag, 1) == 0)
                 {
+                    lock (procLock)
+                    {
+                        if (!processReaped)
+                        {
+                            try
+                            {
+                                Posix.kill(-pid, 9);
+                            }
+                            catch
+                            {
+                            }
+                        }
+                    }
+                }
+
+                lock (writeLock)
+                {
                     try
                     {
-                        Posix.kill(-pid, 9);
+                        masterStream.Dispose();
                     }
                     catch
                     {
                     }
-                }
-
-                try
-                {
-                    masterStream.Dispose();
-                }
-                catch
-                {
                 }
             }
 
@@ -638,7 +673,25 @@ public sealed class PtySession : IDisposable
                         ws_xpixel = 0,
                         ws_ypixel = 0
                     };
-                    Posix.ioctl_winsize(masterFd, tiocSwinsz, ref nextWs);
+                    var refAdded = false;
+                    try
+                    {
+                        masterHandle.DangerousAddRef(ref refAdded);
+                        if (!masterHandle.IsClosed)
+                        {
+                            Posix.ioctl_winsize(masterHandle.DangerousGetHandle().ToInt32(), tiocSwinsz, ref nextWs);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        if (refAdded)
+                        {
+                            masterHandle.DangerousRelease();
+                        }
+                    }
                 },
                 StopPosixResources);
 
@@ -689,13 +742,21 @@ public sealed class PtySession : IDisposable
                 }
                 finally
                 {
-                    Interlocked.Exchange(ref stopFlag, 1);
-                    try
+                    lock (procLock)
                     {
-                        masterStream.Dispose();
+                        processReaped = true;
                     }
-                    catch
+
+                    Interlocked.Exchange(ref stopFlag, 1);
+                    lock (writeLock)
                     {
+                        try
+                        {
+                            masterStream.Dispose();
+                        }
+                        catch
+                        {
+                        }
                     }
 
                     session.RaiseExited(exitCode);

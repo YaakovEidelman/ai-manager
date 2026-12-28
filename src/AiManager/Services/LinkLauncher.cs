@@ -38,11 +38,16 @@ public static class LinkLauncher
 
             if (uri.Scheme == "file")
             {
-                launchTarget = uri.AbsoluteUri;
-                return true;
+                if (candidate.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                {
+                    launchTarget = uri.AbsoluteUri;
+                    return true;
+                }
             }
-
-            return false;
+            else
+            {
+                return false;
+            }
         }
 
         var hashIdx = candidate.IndexOf('#');

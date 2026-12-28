@@ -42,7 +42,7 @@
                             <TextBlock Text="{Binding StatusSymbol}"
                                        FontSize="10"
                                        Foreground="{StaticResource TermAccentGreen}"
-                                       IsVisible="{Binding IsRunning}"
+                                       IsVisible="{Binding IsRunning, FallbackValue=False, TargetNullValue=False}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text="{Binding StatusSymbol}"
                                        FontSize="10"
@@ -53,7 +53,7 @@
                               <TextBlock Text="{Binding KindLabel}" FontSize="9.5" Foreground="{StaticResource TermTextDim}" />
                             </Border>
                             <TextBlock Text="{Binding TabTitle}"
-                                       IsVisible="{Binding IsRunning}"
+                                       IsVisible="{Binding IsRunning, FallbackValue=False, TargetNullValue=False}"
                                        MaxWidth="105"
                                        TextTrimming="CharacterEllipsis"
                                        FontSize="11.5"
@@ -83,7 +83,7 @@
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                 <Button Classes="term-danger-action"
                         DataContext="{Binding SelectedShellTask}"
-                        IsVisible="{Binding IsRunning}"
+                        IsVisible="{Binding IsRunning, FallbackValue=False, TargetNullValue=False}"
                         Command="{Binding StopCommand}">
                   <TextBlock Text="stop" />
                 </Button>

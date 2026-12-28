@@ -990,15 +990,41 @@ public sealed class ClaudeSessionCatalog
             return default;
         }
 
-        try
+        for (var attempt = 0; attempt < 5; attempt++)
         {
-            var json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<T>(json, JsonOptions);
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var json = reader.ReadToEnd();
+                return JsonSerializer.Deserialize<T>(json, JsonOptions);
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(20 * (attempt + 1));
+            }
+            catch (JsonException)
+            {
+                try
+                {
+                    if (File.Exists(path) && new FileInfo(path).Length > 0)
+                    {
+                        File.Copy(path, $"{path}.corrupt", overwrite: true);
+                    }
+                }
+                catch
+                {
+                }
+
+                return default;
+            }
+            catch
+            {
+                return default;
+            }
         }
-        catch
-        {
-            return default;
-        }
+
+        return default;
     }
 
     private static void SaveJsonAtomic<T>(string path, T value)
@@ -1010,8 +1036,35 @@ public sealed class ClaudeSessionCatalog
         }
 
         var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(value, JsonOptions));
-        File.Move(tmp, path, overwrite: true);
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(value, JsonOptions));
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    File.Move(tmp, path, overwrite: true);
+                    return;
+                }
+                catch (IOException) when (attempt < 4)
+                {
+                    Thread.Sleep(20 * (attempt + 1));
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tmp))
+                {
+                    File.Delete(tmp);
+                }
+            }
+            catch
+            {
+            }
+        }
     }
 
     private static bool TryGetString(JsonElement obj, string name, out string value)

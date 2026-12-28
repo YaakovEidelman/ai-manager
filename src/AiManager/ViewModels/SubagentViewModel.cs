@@ -113,7 +113,7 @@ public sealed partial class SubagentViewModel : ObservableObject
                 return true;
 
             case ToolResultEvent resEv:
-                if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.Preview))
+                if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.FullText ?? resEv.Preview))
                 {
                     NotifyTodoStateChanged();
                     return true;

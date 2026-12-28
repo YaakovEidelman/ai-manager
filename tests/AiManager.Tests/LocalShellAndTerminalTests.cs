@@ -100,8 +100,10 @@ public sealed class LocalShellAndTerminalTests
 
         Assert.Equal("cmd.exe", winCmd.FileName);
         Assert.Equal("/d", winCmd.ArgumentList[0]);
-        Assert.Equal("/c", winCmd.ArgumentList[1]);
-        Assert.Contains("__MARK__%CD%", winCmd.ArgumentList[2]);
+        Assert.Equal("/v:on", winCmd.ArgumentList[1]);
+        Assert.Equal("/c", winCmd.ArgumentList[2]);
+        Assert.Contains("__MARK__%CD%", winCmd.ArgumentList[3]);
+        Assert.Contains("__aimgr_ec=!ERRORLEVEL!", winCmd.ArgumentList[3]);
     }
 
     [Fact]

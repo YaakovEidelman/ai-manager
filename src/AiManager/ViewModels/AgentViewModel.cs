@@ -25,6 +25,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private string? _pendingExpectedResolvedModel;
     private int _pendingSilentEffortTurns;
     private string? _queuedSilentEffortLevel;
+    private bool _parentWasWorkingBeforePrompt;
     private readonly Dictionary<string, (string ToolName, string Target)> _toolMetaById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Prompt, DateTimeOffset Timestamp)> _subagentPromptByToolUseId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentParentByToolUseId = new(StringComparer.Ordinal);

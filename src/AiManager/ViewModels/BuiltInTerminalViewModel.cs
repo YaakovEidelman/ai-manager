@@ -195,22 +195,40 @@ public sealed partial class BuiltInTerminalViewModel : ObservableObject
 
         session.DataReceived += bytes =>
         {
+            lock (_ptyLock)
+            {
+                if (!ReferenceEquals(_pty, session))
+                {
+                    return;
+                }
+            }
+
             Buffer.Feed(bytes);
             ScreenUpdated?.Invoke();
         };
 
         session.Exited += code =>
         {
+            lock (_ptyLock)
+            {
+                if (!ReferenceEquals(_pty, session))
+                {
+                    return;
+                }
+            }
+
             Buffer.FeedText($"\r\n[process exited with code {code}]\r\n");
             ScreenUpdated?.Invoke();
             _dispatch(() =>
             {
                 lock (_ptyLock)
                 {
-                    if (ReferenceEquals(_pty, session))
+                    if (!ReferenceEquals(_pty, session))
                     {
-                        _pty = null;
+                        return;
                     }
+
+                    _pty = null;
                 }
 
                 ExitCode = code;

@@ -192,7 +192,7 @@ public sealed class LinkSelectableTextBlock : SelectableTextBlock
                 if (i > 0)
                 {
                     inlines.Add(new LineBreak());
-                    offset += 1;
+                    offset += Environment.NewLine.Length;
                 }
 
                 var part = parts[i];

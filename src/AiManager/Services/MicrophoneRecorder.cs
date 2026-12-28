@@ -69,9 +69,20 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
             }
 
             await backend.StartAsync(ct).ConfigureAwait(false);
+            var keepRunning = false;
             lock (_stateLock)
             {
-                _backend = backend;
+                if (_isRecording)
+                {
+                    _backend = backend;
+                    keepRunning = true;
+                }
+            }
+
+            if (!keepRunning)
+            {
+                await backend.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                await backend.DisposeAsync().ConfigureAwait(false);
             }
         }
         catch
@@ -435,7 +446,7 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
             {
                 for (var i = 0; i < slots.Length; i++)
                 {
-                    if (slots[i].HeaderPtr != IntPtr.Zero)
+                    if (slots[i] is not null && slots[i].HeaderPtr != IntPtr.Zero)
                     {
                         _ = waveInUnprepareHeader(handle, slots[i].HeaderPtr, headerSize);
                     }
@@ -451,7 +462,7 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
             {
                 for (var i = 0; i < slots.Length; i++)
                 {
-                    slots[i].Dispose();
+                    slots[i]?.Dispose();
                 }
             }
 
@@ -573,8 +584,7 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
                 Arguments = args,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
+                RedirectStandardOutput = true
             };
 
             var process = new Process { StartInfo = psi };
@@ -592,20 +602,37 @@ public sealed class PlatformMicrophoneRecorder : IMicrophoneRecorder
         private async Task ReadLoopAsync(Process process, CancellationToken ct)
         {
             var stream = process.StandardOutput.BaseStream;
-            var buffer = new byte[1600];
+            var buffer = new byte[1601];
             var scratch = new short[buffer.Length / 2];
+            var hasCarry = false;
+            byte carryByte = 0;
 
             try
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                    var offset = hasCarry ? 1 : 0;
+                    if (hasCarry)
+                    {
+                        buffer[0] = carryByte;
+                        hasCarry = false;
+                    }
+
+                    var read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), ct).ConfigureAwait(false);
                     if (read <= 0)
                     {
                         break;
                     }
 
-                    var sampleCount = read / 2;
+                    var total = offset + read;
+                    if ((total & 1) != 0)
+                    {
+                        carryByte = buffer[total - 1];
+                        hasCarry = true;
+                        total--;
+                    }
+
+                    var sampleCount = total / 2;
                     if (sampleCount > 0)
                     {
                         Buffer.BlockCopy(buffer, 0, scratch, 0, sampleCount * 2);

@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
     private bool _scrollQueued;
     private bool _forceScroll;
     private bool _isJumpingToDot;
+    private int _jumpVersion;
     private bool _initialScrollDone;
     private bool _isSwitchingSlot;
     private int _programmaticScrollDepth;
@@ -82,7 +83,7 @@ public sealed partial class MainWindow : Window
     private MenuFlyout? _activeModelFlyout;
     private SideChatViewModel? _subscribedSideChat;
     private bool _mainVoiceHoldKeyDown;
-    private bool _voiceHoldTargetsSideChat;
+    private SideChatViewModel? _voiceHoldSideChat;
     private LiveDictationAnchor? _mainVoiceAnchor;
     private LiveDictationAnchor? _sideChatVoiceAnchor;
     private AiManager.Views.Modals.SettingsModalView? _settingsModal;
@@ -304,31 +305,38 @@ public sealed partial class MainWindow : Window
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
+    private void UnsubscribeViewModel()
+    {
+        if (_subscribedViewModel is null)
+        {
+            return;
+        }
+
+        _subscribedViewModel.FocusPermissionRequested -= OnFocusPermissionRequested;
+        _subscribedViewModel.FocusInputRequested -= OnFocusInputRequested;
+        _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+        _subscribedViewModel.ScrollToConversationItemRequested -= OnScrollToConversationItemRequested;
+        _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
+        _subscribedViewModel.OpenEffortSwitcherRequested -= OnOpenEffortSwitcherRequested;
+        _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
+        _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
+        _subscribedViewModel.FocusTerminalRequested -= OnFocusTerminalRequested;
+        _subscribedViewModel.AgentRemoved -= OnAgentRemoved;
+        _subscribedViewModel.FocusSideChatInputRequested -= OnFocusSideChatInputRequested;
+        _subscribedViewModel.VoiceDictationStarted -= OnMainVoiceDictationStarted;
+        _subscribedViewModel.LiveVoiceTranscriptUpdated -= OnMainLiveVoiceTranscriptUpdated;
+        _subscribedViewModel.VoiceDictationCancelled -= OnMainVoiceDictationCancelled;
+        _subscribedViewModel.InsertVoiceTranscriptRequested -= OnInsertVoiceTranscriptRequested;
+        _subscribedViewModel.CopyToClipboardRequested -= OnCopyToClipboardRequested;
+        _subscribedViewModel.GitDiff.PropertyChanged -= OnGitDiffPropertyChanged;
+        _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        HookActiveSideChat(null);
+        _subscribedViewModel = null;
+    }
+
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (_subscribedViewModel is not null)
-        {
-            _subscribedViewModel.FocusPermissionRequested -= OnFocusPermissionRequested;
-            _subscribedViewModel.FocusInputRequested -= OnFocusInputRequested;
-            _subscribedViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
-            _subscribedViewModel.ScrollToConversationItemRequested -= OnScrollToConversationItemRequested;
-            _subscribedViewModel.OpenModelSwitcherRequested -= OnOpenModelSwitcherRequested;
-            _subscribedViewModel.OpenEffortSwitcherRequested -= OnOpenEffortSwitcherRequested;
-            _subscribedViewModel.FocusGroupModalRequested -= OnFocusGroupModalRequested;
-            _subscribedViewModel.FocusNotesRequested -= OnFocusNotesRequested;
-            _subscribedViewModel.FocusTerminalRequested -= OnFocusTerminalRequested;
-            _subscribedViewModel.AgentRemoved -= OnAgentRemoved;
-            _subscribedViewModel.FocusSideChatInputRequested -= OnFocusSideChatInputRequested;
-            _subscribedViewModel.VoiceDictationStarted -= OnMainVoiceDictationStarted;
-            _subscribedViewModel.LiveVoiceTranscriptUpdated -= OnMainLiveVoiceTranscriptUpdated;
-            _subscribedViewModel.VoiceDictationCancelled -= OnMainVoiceDictationCancelled;
-            _subscribedViewModel.InsertVoiceTranscriptRequested -= OnInsertVoiceTranscriptRequested;
-            _subscribedViewModel.CopyToClipboardRequested -= OnCopyToClipboardRequested;
-            _subscribedViewModel.GitDiff.PropertyChanged -= OnGitDiffPropertyChanged;
-            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-            HookActiveSideChat(null);
-            _subscribedViewModel = null;
-        }
+        UnsubscribeViewModel();
 
         ClearAllConversationSlots();
         StopSmoothScroll();
@@ -536,12 +544,13 @@ public sealed partial class MainWindow : Window
         StopShellsTimer();
         StopCacheClockTimer();
         _mainVoiceHoldKeyDown = false;
-        _voiceHoldTargetsSideChat = false;
-        HookActiveSideChat(null);
+        _voiceHoldSideChat = null;
+        var vm = _subscribedViewModel;
+        UnsubscribeViewModel();
 
-        if (_subscribedViewModel is not null)
+        if (vm is not null)
         {
-            _ = _subscribedViewModel.DisposeAllSideChatsAsync();
+            _ = vm.DisposeAllSideChatsAsync();
         }
     }
 

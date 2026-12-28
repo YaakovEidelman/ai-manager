@@ -9,7 +9,9 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
 {
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _stderrLock = new();
+    private readonly object _attachReplayLock = new();
     private readonly List<string> _recentStderr = [];
+    private readonly Queue<string> _attachReplayQueue = new();
     private readonly AgentHostClient? _hostClient;
     private readonly string? _agentId;
     private Process? _process;
@@ -18,6 +20,7 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
     private Task? _stderrTask;
     private bool _isHostedRunning;
     private bool _isHostedSubscribed;
+    private bool _isReplayingAttach;
     private bool _detached;
     private int _disposed;
 
@@ -85,8 +88,17 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
                 Model = model,
                 EffortLevel = effortLevel
             };
-            var payload = await _hostClient.StartSessionAsync(args).ConfigureAwait(false);
-            _isHostedRunning = payload.IsRunning;
+            try
+            {
+                var payload = await _hostClient.StartSessionAsync(args).ConfigureAwait(false);
+                _isHostedRunning = payload.IsRunning;
+            }
+            catch
+            {
+                UnsubscribeHostEvents();
+                throw;
+            }
+
             return;
         }
 
@@ -215,8 +227,16 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         _stdoutTask = Task.Run(() => ReadStdoutLoopAsync(process, _cts.Token));
         _stderrTask = Task.Run(() => ReadStderrLoopAsync(process, _cts.Token));
 
-        var initRequestId = $"init_{Guid.NewGuid():N}";
-        await SendLineAsync(ClaudeProtocol.BuildInitializeRequest(initRequestId)).ConfigureAwait(false);
+        try
+        {
+            var initRequestId = $"init_{Guid.NewGuid():N}";
+            await SendLineAsync(ClaudeProtocol.BuildInitializeRequest(initRequestId)).ConfigureAwait(false);
+        }
+        catch
+        {
+            await StopAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     public void Attach(HostAttachPayload payload, bool replayBufferedLines = true)
@@ -227,6 +247,15 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         }
 
         _detached = false;
+        if (replayBufferedLines)
+        {
+            lock (_attachReplayLock)
+            {
+                _attachReplayQueue.Clear();
+                _isReplayingAttach = true;
+            }
+        }
+
         SubscribeHostEvents();
         _isHostedRunning = payload.IsRunning;
 
@@ -247,13 +276,36 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             return;
         }
 
-        foreach (var line in payload.BufferedLines)
+        try
         {
-            RawLineReceived?.Invoke(line);
-            var events = ClaudeProtocol.ParseStreamLine(line);
-            foreach (var ev in events)
+            foreach (var line in payload.BufferedLines)
             {
-                EventReceived?.Invoke(ev);
+                DispatchRawLine(line);
+            }
+        }
+        finally
+        {
+            while (true)
+            {
+                string? queued = null;
+                lock (_attachReplayLock)
+                {
+                    if (_attachReplayQueue.Count > 0)
+                    {
+                        queued = _attachReplayQueue.Dequeue();
+                    }
+                    else
+                    {
+                        _isReplayingAttach = false;
+                    }
+                }
+
+                if (queued is null)
+                {
+                    break;
+                }
+
+                DispatchRawLine(queued);
             }
         }
     }
@@ -378,12 +430,17 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         {
             if (!process.HasExited)
             {
+                await _writeLock.WaitAsync().ConfigureAwait(false);
                 try
                 {
                     process.StandardInput.Close();
                 }
                 catch
                 {
+                }
+                finally
+                {
+                    _writeLock.Release();
                 }
 
                 using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -531,6 +588,17 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             {
             }
 
+            if (_stderrTask is { IsCompleted: false } stderrTask)
+            {
+                try
+                {
+                    await stderrTask.WaitAsync(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+
             var code = process.HasExited ? process.ExitCode : -1;
             Exited?.Invoke(code, RecentStderrText);
         }
@@ -639,6 +707,20 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
             return;
         }
 
+        lock (_attachReplayLock)
+        {
+            if (_isReplayingAttach)
+            {
+                _attachReplayQueue.Enqueue(line);
+                return;
+            }
+        }
+
+        DispatchRawLine(line);
+    }
+
+    private void DispatchRawLine(string line)
+    {
         RawLineReceived?.Invoke(line);
         var events = ClaudeProtocol.ParseStreamLine(line);
         foreach (var ev in events)

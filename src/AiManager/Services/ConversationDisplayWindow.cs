@@ -151,7 +151,7 @@ public sealed class ConversationDisplayWindow : IDisposable
                 }
                 else
                 {
-                    RebuildFrom(Math.Clamp(StartIndex, 0, _source.Count));
+                    RebuildFrom(Math.Clamp(e.OldStartingIndex, 0, _source.Count));
                 }
                 break;
 

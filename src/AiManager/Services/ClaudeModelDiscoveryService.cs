@@ -84,6 +84,7 @@ public static class ClaudeModelDiscoveryService
                 return [];
             }
 
+            process.BeginErrorReadLine();
             var effectiveTimeout = timeout ?? DefaultTimeout;
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(effectiveTimeout);

@@ -286,6 +286,11 @@ public sealed class AgentHostClient : IAsyncDisposable
             return false;
         }
 
+        if (_socket is not null || _readTask is not null)
+        {
+            await DisconnectAsync().ConfigureAwait(false);
+        }
+
         Socket? socket = null;
         NetworkStream? stream = null;
         StreamWriter? writer = null;
@@ -417,7 +422,13 @@ public sealed class AgentHostClient : IAsyncDisposable
 
                 if (string.Equals(msg.Kind, "event", StringComparison.Ordinal))
                 {
-                    DispatchEvent(msg);
+                    try
+                    {
+                        DispatchEvent(msg);
+                    }
+                    catch
+                    {
+                    }
                 }
             }
         }
@@ -432,6 +443,7 @@ public sealed class AgentHostClient : IAsyncDisposable
         if (unexpectedDisconnect)
         {
             IsConnected = false;
+            DisposeTransport();
             FailAllPending("Host connection closed.");
             Disconnected?.Invoke();
         }

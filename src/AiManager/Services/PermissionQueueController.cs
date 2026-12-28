@@ -31,8 +31,14 @@ public sealed class PermissionQueueController
 
     public bool RemovePending(PermissionPromptItem prompt) => _pending.Remove(prompt);
 
-    public void ResolveByRequestId(string requestId, string resolutionText = "resolved")
+    public IReadOnlyList<PermissionPromptItem> ResolveByRequestId(string requestId, string resolutionText = "resolved")
     {
+        if (string.IsNullOrWhiteSpace(requestId))
+        {
+            return [];
+        }
+
+        var matched = new List<PermissionPromptItem>();
         foreach (var prompt in _pending.Where(p => string.Equals(p.RequestId, requestId, StringComparison.Ordinal)).ToList())
         {
             prompt.CancelAutoApprove();
@@ -40,19 +46,23 @@ public sealed class PermissionQueueController
             {
                 prompt.IsResolved = true;
                 prompt.ResolutionText = resolutionText;
+                matched.Add(prompt);
             }
 
             _pending.Remove(prompt);
         }
+
+        return matched;
     }
 
-    public void ResolveByToolUseId(string toolUseId, string resolutionText = "resolved")
+    public IReadOnlyList<PermissionPromptItem> ResolveByToolUseId(string toolUseId, string resolutionText = "resolved")
     {
         if (string.IsNullOrWhiteSpace(toolUseId))
         {
-            return;
+            return [];
         }
 
+        var matched = new List<PermissionPromptItem>();
         foreach (var prompt in _pending.Where(p => string.Equals(p.ToolUseId, toolUseId, StringComparison.Ordinal)).ToList())
         {
             prompt.CancelAutoApprove();
@@ -60,10 +70,13 @@ public sealed class PermissionQueueController
             {
                 prompt.IsResolved = true;
                 prompt.ResolutionText = resolutionText;
+                matched.Add(prompt);
             }
 
             _pending.Remove(prompt);
         }
+
+        return matched;
     }
 
     public int PruneResolved() => _pending.RemoveAll(p => p.IsResolved);

@@ -72,12 +72,23 @@ public sealed class CopyIconButton : Button
         }
     }
 
+    private bool _isAttached;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _isAttached = true;
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        _isAttached = false;
         _resetCts?.Cancel();
         _resetCts?.Dispose();
         _resetCts = null;
+        _glyph.IsCopied = false;
+        ToolTip.SetTip(this, CopyTooltip);
     }
 
     protected override async void OnClick()
@@ -101,6 +112,11 @@ public sealed class CopyIconButton : Button
             await clipboard.SetTextAsync(text);
         }
         catch
+        {
+            return;
+        }
+
+        if (!_isAttached)
         {
             return;
         }

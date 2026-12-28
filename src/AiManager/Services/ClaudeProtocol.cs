@@ -34,7 +34,7 @@ public sealed record AssistantAttachmentEvent(
     string? ParentToolUseId,
     DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record ToolUseEvent(string Uuid, ToolCallEntry Entry, DateTimeOffset Timestamp) : ClaudeEvent;
-public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null) : ClaudeEvent;
+public sealed record ToolResultEvent(string ToolUseId, bool IsError, string? Preview, string? ParentToolUseId, string? BackgroundTaskId = null, string? BackgroundOutputFile = null, string? FullText = null) : ClaudeEvent;
 public sealed record TodoListReplacedEvent(List<TodoItemSnapshot> Todos, string? ParentToolUseId) : ClaudeEvent;
 public sealed record TaskItemCreatedEvent(string ToolUseId, string Subject, string? ActiveForm, string? ParentToolUseId) : ClaudeEvent;
 public sealed record TaskItemUpdatedEvent(string TaskId, string? Status, string? Subject, string? ActiveForm, string? ParentToolUseId) : ClaudeEvent;
@@ -764,19 +764,25 @@ public static class ClaudeProtocol
                 isBackground = rootBgEl.ValueKind == JsonValueKind.True;
             }
 
-            if (!string.IsNullOrEmpty(status) || isBackground.HasValue)
+            if (!string.IsNullOrEmpty(taskId) || !string.IsNullOrEmpty(toolUseId))
             {
-                events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status ?? string.Empty, null, outputFile, isBackground));
+                if (!string.IsNullOrEmpty(status) || isBackground.HasValue || !string.IsNullOrEmpty(outputFile))
+                {
+                    events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status ?? string.Empty, null, outputFile, isBackground));
+                }
             }
         }
         else if (subtype == "task_notification")
         {
             var taskId = GetString(root, "task_id") ?? string.Empty;
             var toolUseId = GetString(root, "tool_use_id");
-            var status = GetString(root, "status") ?? "completed";
-            var summary = GetString(root, "summary");
-            var outputFile = GetString(root, "output_file");
-            events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, summary, outputFile));
+            if (!string.IsNullOrEmpty(taskId) || !string.IsNullOrEmpty(toolUseId))
+            {
+                var status = GetString(root, "status") ?? "completed";
+                var summary = GetString(root, "summary");
+                var outputFile = GetString(root, "output_file");
+                events.Add(new SubagentUpdatedEvent(taskId, toolUseId, status, summary, outputFile));
+            }
         }
         else if (subtype == "background_tasks_changed")
         {
@@ -799,9 +805,22 @@ public static class ClaudeProtocol
                     var ttype = GetString(t, "task_type") ?? "local_bash";
                     var tdesc = GetString(t, "description") ?? ttype;
                     DateTimeOffset? started = null;
-                    if (t.TryGetProperty("start_time", out var st) && st.ValueKind == JsonValueKind.Number && st.TryGetInt64(out var ms))
+                    if (t.TryGetProperty("start_time", out var st) && st.ValueKind == JsonValueKind.Number)
                     {
-                        started = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+                        long ms;
+                        var hasMs = st.TryGetInt64(out ms);
+                        if (!hasMs && st.TryGetDouble(out var msDouble) && double.IsFinite(msDouble))
+                        {
+                            ms = (long)Math.Clamp(msDouble, DateTimeOffset.MinValue.ToUnixTimeMilliseconds(), DateTimeOffset.MaxValue.ToUnixTimeMilliseconds());
+                            hasMs = true;
+                        }
+
+                        if (hasMs &&
+                            ms >= DateTimeOffset.MinValue.ToUnixTimeMilliseconds() &&
+                            ms <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
+                        {
+                            started = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+                        }
                     }
 
                     snapshots.Add(new BackgroundTaskSnapshot(tid, ttype, tdesc, started));
@@ -1344,9 +1363,10 @@ public static class ClaudeProtocol
                 if (!string.IsNullOrEmpty(toolUseId))
                 {
                     var isError = GetBool(block, "is_error");
-                    var preview = ExtractToolResultPreview(block);
-                    var (bgTaskId, bgOutputFile) = ExtractBackgroundToolResultMetadata(block);
-                    events.Add(new ToolResultEvent(toolUseId, isError, preview, parentToolUseId, bgTaskId, bgOutputFile));
+                    var fullText = ExtractToolResultText(block);
+                    var preview = string.IsNullOrEmpty(fullText) ? null : Truncate(FirstLine(fullText), 120);
+                    var (bgTaskId, bgOutputFile) = ExtractBackgroundToolResultMetadata(fullText);
+                    events.Add(new ToolResultEvent(toolUseId, isError, preview, parentToolUseId, bgTaskId, bgOutputFile, fullText));
                 }
             }
             else if (blockType == "text")
@@ -1451,6 +1471,24 @@ public static class ClaudeProtocol
                     writtenContent = content.Length > maxCapturedChars
                         ? content[..maxCapturedChars]
                         : content;
+                }
+            }
+            else if (toolName.Equals("MultiEdit", StringComparison.OrdinalIgnoreCase) &&
+                     input.TryGetProperty("edits", out var editsEl) &&
+                     editsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var edit in editsEl.EnumerateArray())
+                {
+                    if (edit.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var oldText = GetString(edit, "old_string") ?? GetString(edit, "old_str");
+                    var newText = GetString(edit, "new_string") ?? GetString(edit, "new_str");
+                    var (ea, er) = CountLineDiff(oldText, newText);
+                    added += ea;
+                    removed += er;
                 }
             }
             else
@@ -1601,7 +1639,19 @@ public static class ClaudeProtocol
 
         if (toolName.Equals("TaskUpdate", StringComparison.OrdinalIgnoreCase))
         {
-            var taskId = GetString(input, "taskId") ?? GetString(input, "task_id") ?? GetString(input, "id");
+            string? taskId = null;
+            if (input.TryGetProperty("taskId", out var tidEl) ||
+                input.TryGetProperty("task_id", out tidEl) ||
+                input.TryGetProperty("id", out tidEl))
+            {
+                taskId = tidEl.ValueKind switch
+                {
+                    JsonValueKind.String => tidEl.GetString(),
+                    JsonValueKind.Number => tidEl.ToString(),
+                    _ => null
+                };
+            }
+
             var status = GetString(input, "status");
             if (!string.IsNullOrWhiteSpace(taskId))
             {
@@ -1913,29 +1963,31 @@ public static class ClaudeProtocol
         }
 
         var trimmed = text.Trim();
-        if (!trimmed.StartsWith("<local-command-stdout>", StringComparison.Ordinal) &&
-            !trimmed.StartsWith("<local-command-stderr>", StringComparison.Ordinal))
+        if (!trimmed.Contains("<local-command-stdout>", StringComparison.Ordinal) &&
+            !trimmed.Contains("<local-command-stderr>", StringComparison.Ordinal))
         {
             return false;
         }
 
         var stdout = ExtractXmlTagValue(trimmed, "local-command-stdout");
         var stderr = ExtractXmlTagValue(trimmed, "local-command-stderr");
+        var strippedStdout = string.IsNullOrWhiteSpace(stdout) ? string.Empty : LocalShellRunner.StripAnsi(stdout).Trim();
+        var strippedStderr = string.IsNullOrWhiteSpace(stderr) ? string.Empty : LocalShellRunner.StripAnsi(stderr).Trim();
         var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(stdout))
+        if (!string.IsNullOrWhiteSpace(strippedStdout))
         {
-            parts.Add(LocalShellRunner.StripAnsi(stdout).Trim());
+            parts.Add(strippedStdout);
         }
 
-        if (!string.IsNullOrWhiteSpace(stderr))
+        if (!string.IsNullOrWhiteSpace(strippedStderr))
         {
-            parts.Add(LocalShellRunner.StripAnsi(stderr).Trim());
+            parts.Add(strippedStderr);
         }
 
         var combined = string.Join(Environment.NewLine, parts);
         if (!string.IsNullOrWhiteSpace(combined))
         {
-            outputEvent = new SlashCommandOutputEvent(eventUuid, combined, !string.IsNullOrWhiteSpace(stderr), parentToolUseId, timestamp);
+            outputEvent = new SlashCommandOutputEvent(eventUuid, combined, !string.IsNullOrWhiteSpace(strippedStderr), parentToolUseId, timestamp);
         }
 
         return true;
@@ -2041,19 +2093,21 @@ public static class ClaudeProtocol
         {
             var stdout = ExtractXmlTagValue(trimmed, "bash-stdout");
             var stderr = ExtractXmlTagValue(trimmed, "bash-stderr");
+            var strippedStdout = string.IsNullOrWhiteSpace(stdout) ? string.Empty : LocalShellRunner.StripAnsi(stdout).TrimEnd();
+            var strippedStderr = string.IsNullOrWhiteSpace(stderr) ? string.Empty : LocalShellRunner.StripAnsi(stderr).TrimEnd();
             var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(stdout))
+            if (!string.IsNullOrWhiteSpace(strippedStdout))
             {
-                parts.Add(LocalShellRunner.StripAnsi(stdout).TrimEnd());
+                parts.Add(strippedStdout);
             }
 
-            if (!string.IsNullOrWhiteSpace(stderr))
+            if (!string.IsNullOrWhiteSpace(strippedStderr))
             {
-                parts.Add(LocalShellRunner.StripAnsi(stderr).TrimEnd());
+                parts.Add(strippedStderr);
             }
 
             var combined = string.Join(Environment.NewLine, parts);
-            var isErr = !string.IsNullOrWhiteSpace(stderr);
+            var isErr = !string.IsNullOrWhiteSpace(strippedStderr);
             bashEvent = new LocalShellOutputEvent(eventUuid, combined, isErr, parentToolUseId, timestamp);
             return true;
         }
@@ -2170,14 +2224,47 @@ public static class ClaudeProtocol
         return string.IsNullOrEmpty(val) ? null : val;
     }
 
-    private static (string? TaskId, string? OutputFile) ExtractBackgroundToolResultMetadata(JsonElement block)
+    private static string? ExtractToolResultText(JsonElement block)
     {
-        if (!block.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
+        if (!block.TryGetProperty("content", out var content))
         {
-            return (null, null);
+            return null;
         }
 
-        var raw = content.GetString();
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            return content.GetString();
+        }
+
+        if (content.ValueKind == JsonValueKind.Array)
+        {
+            var sb = new StringBuilder();
+            foreach (var item in content.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object &&
+                    GetString(item, "type") == "text")
+                {
+                    var text = GetString(item, "text");
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        if (sb.Length > 0)
+                        {
+                            sb.Append('\n');
+                        }
+
+                        sb.Append(text);
+                    }
+                }
+            }
+
+            return sb.Length > 0 ? sb.ToString() : null;
+        }
+
+        return null;
+    }
+
+    private static (string? TaskId, string? OutputFile) ExtractBackgroundToolResultMetadata(string? raw)
+    {
         if (string.IsNullOrWhiteSpace(raw))
         {
             return (null, null);

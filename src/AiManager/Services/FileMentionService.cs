@@ -201,12 +201,16 @@ public static class FileMentionService
                 return false;
             }
 
-            var output = process.StandardOutput.ReadToEnd();
+            var outTask = process.StandardOutput.ReadToEndAsync();
+            var errTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(2000))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return false;
             }
+
+            var output = outTask.GetAwaiter().GetResult();
+            _ = errTask;
 
             if (process.ExitCode != 0)
             {

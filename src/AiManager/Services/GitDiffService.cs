@@ -516,7 +516,13 @@ public sealed class GitDiffService : IGitDiffService
             }
         }
 
-        return trimmed.Replace('\\', '/').TrimStart('.', '/');
+        var norm = trimmed.Replace('\\', '/');
+        while (norm.StartsWith("./", StringComparison.Ordinal))
+        {
+            norm = norm[2..];
+        }
+
+        return norm.TrimStart('/');
     }
 
     private static void TryParseHunkHeader(string header, out int oldLine, out int newLine)
@@ -644,9 +650,10 @@ public sealed class GitDiffService : IGitDiffService
             psi.ArgumentList.Add(arg);
         }
 
+        Process? process = null;
         try
         {
-            using var process = Process.Start(psi);
+            process = Process.Start(psi);
             if (process is null)
             {
                 return new GitCommandResult(false, string.Empty, "Failed to start git.");
@@ -661,7 +668,25 @@ public sealed class GitDiffService : IGitDiffService
         }
         catch (Exception ex)
         {
+            if (process is not null)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
             return new GitCommandResult(false, string.Empty, ex.Message);
+        }
+        finally
+        {
+            process?.Dispose();
         }
     }
 }

@@ -352,7 +352,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     FindSubagent(resEv.ParentToolUseId)?.ApplyTodoEvent(resEv);
                 }
-                else if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.Preview) &&
+                else if (_todoTracker.ApplyTaskCreateResult(resEv.ToolUseId, resEv.FullText ?? resEv.Preview) &&
                          !_suppressMetadataNotifications)
                 {
                     NotifyTodoStateChanged();
@@ -369,7 +369,10 @@ public sealed partial class AgentViewModel : ObservableObject
                         DateTimeOffset.UtcNow);
                 }
 
-                if (!string.IsNullOrWhiteSpace(resEv.BackgroundTaskId) || !string.IsNullOrWhiteSpace(resEv.BackgroundOutputFile))
+                var isSubagentToolResult = _toolMetaById.TryGetValue(resEv.ToolUseId, out var resultToolMeta) &&
+                    ClaudeProtocol.ClassifyTool(resultToolMeta.ToolName) == ToolCategory.Subagent;
+                if (!isSubagentToolResult &&
+                    (!string.IsNullOrWhiteSpace(resEv.BackgroundTaskId) || !string.IsNullOrWhiteSpace(resEv.BackgroundOutputFile)))
                 {
                     var task = GetOrCreateBackgroundTask(
                         resEv.BackgroundTaskId ?? resEv.ToolUseId,
@@ -602,7 +605,9 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (_process is { IsRunning: true })
         {
-            if (Status == AgentStatus.Working)
+            if (Status == AgentStatus.Working ||
+                HasAnyUnresolvedPermission() ||
+                PendingQuestion is { IsResolved: false })
             {
                 _queuedSilentEffortLevel = normalized;
                 return;
@@ -836,6 +841,7 @@ public sealed partial class AgentViewModel : ObservableObject
         if (Subagents.Remove(subagent))
         {
             subagent.PropertyChanged -= OnSubagentPropertyChanged;
+            ClearSubagentPrompts(subagent);
             if (Subagents.Count == 0)
             {
                 IsSubagentsExpanded = false;
@@ -1038,6 +1044,10 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             if (!ReferenceEquals(existing, item) && existing.IsEditing)
             {
+                if (ReferenceEquals(existing, QueuedMessages.FirstOrDefault()))
+                {
+                    _deferredAutoDequeue = false;
+                }
                 existing.EditText = existing.Text;
                 existing.IsEditing = false;
             }
@@ -1109,7 +1119,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
             NotifyQueueChanged();
             if (_deferredAutoDequeue &&
-                Status != AgentStatus.Working &&
+                Status == AgentStatus.Done &&
                 QueuedMessages.Count > 0 &&
                 !QueuedMessages[0].IsEditing)
             {
@@ -1137,7 +1147,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     private async Task TryFlushDeferredQueueAsync()
     {
-        if (!_deferredAutoDequeue || Status == AgentStatus.Working || QueuedMessages.Count == 0 || QueuedMessages[0].IsEditing)
+        if (!_deferredAutoDequeue || Status != AgentStatus.Done || QueuedMessages.Count == 0 || QueuedMessages[0].IsEditing)
         {
             return;
         }
@@ -1324,6 +1334,10 @@ public sealed partial class AgentViewModel : ObservableObject
     private void ResetConversationForClear(bool clearAllBackgroundTasks)
     {
         CancelInterruptAckGrace();
+        _pendingSilentEffortTurns = 0;
+        _queuedSilentEffortLevel = null;
+        _pendingExpectedResolvedModel = null;
+        _parentWasWorkingBeforePrompt = false;
         StopRunningLocalShells();
         _activeSlashCommandItem = null;
         _activeSlashItemIndex = -1;
@@ -1451,6 +1465,7 @@ public sealed partial class AgentViewModel : ObservableObject
         bool? autoRemoteControl,
         string? slashDescription = null)
     {
+        _deferredAutoDequeue = false;
         if (!_hasLoadedTranscript)
         {
             await EnsureTranscriptLoadedAsync();
@@ -1616,6 +1631,66 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         SyncPendingPermissionSlot();
+    }
+
+    private bool ShouldKeepQuestionOnTurnEnd(AskUserQuestionPromptItem question)
+    {
+        if (question.IsResolved || string.IsNullOrWhiteSpace(question.ParentToolUseId))
+        {
+            return false;
+        }
+
+        if (IsSubagentDismissed(question.ParentToolUseId, question.ParentToolUseId))
+        {
+            return false;
+        }
+
+        var sub = FindSubagent(question.ParentToolUseId);
+        if (sub is null)
+        {
+            return !_isReplayingHostBuffer;
+        }
+
+        return sub.IsBackground && sub.Status != AgentStatus.Done;
+    }
+
+    private void ClearSubagentPrompts(SubagentViewModel sub)
+    {
+        ClearSubagentPendingPermissions(sub.ToolUseId);
+        if (!string.Equals(sub.TaskId, sub.ToolUseId, StringComparison.Ordinal))
+        {
+            ClearSubagentPendingPermissions(sub.TaskId);
+        }
+
+        sub.HasPendingQuestion = false;
+        if (PendingQuestion is { IsResolved: false } q &&
+            !string.IsNullOrWhiteSpace(q.ParentToolUseId) &&
+            (string.Equals(q.ParentToolUseId, sub.ToolUseId, StringComparison.Ordinal) ||
+             (!string.IsNullOrWhiteSpace(sub.TaskId) && string.Equals(q.ParentToolUseId, sub.TaskId, StringComparison.Ordinal))))
+        {
+            q.IsResolved = true;
+            q.ResolutionSummary = "cancelled";
+            PendingQuestion = null;
+        }
+
+        if (Status == AgentStatus.NeedsYou &&
+            string.IsNullOrWhiteSpace(ErrorMessage) &&
+            !HasAnyUnresolvedPermission() &&
+            PendingQuestion is not { IsResolved: false })
+        {
+            Status = _process is { IsRunning: true } && _parentWasWorkingBeforePrompt
+                ? AgentStatus.Working
+                : AgentStatus.Done;
+            if (Status != AgentStatus.Working)
+            {
+                _parentWasWorkingBeforePrompt = false;
+            }
+
+            if (!_isReplayingHostBuffer)
+            {
+                SyncRecord();
+            }
+        }
     }
 
     private void ClearSubagentPendingPermissions(string? subagentKey)

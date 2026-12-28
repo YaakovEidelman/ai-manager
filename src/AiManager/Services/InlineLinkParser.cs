@@ -491,7 +491,7 @@ public static class InlineLinkParser
         }
 
         var finalUrl = raw[..trimmedLen];
-        if (matchedPrefix == "www." && !finalUrl.Contains('.', StringComparison.Ordinal))
+        if (matchedPrefix == "www." && !finalUrl.AsSpan(matchedPrefix.Length).Contains('.'))
         {
             return false;
         }

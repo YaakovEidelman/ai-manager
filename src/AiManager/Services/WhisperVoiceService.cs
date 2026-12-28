@@ -62,7 +62,7 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
     private readonly SemaphoreSlim _downloadLock = new(1, 1);
     private WhisperFactory? _factory;
     private string? _loadedModelId;
-    private bool _disposed;
+    private int _disposed;
 
     public WhisperVoiceService(string? modelsDirectoryOverride = null)
     {
@@ -192,7 +192,7 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
 
     public async Task EnsureModelDownloadedAsync(string modelId, IProgress<double>? progress, CancellationToken ct)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
         var option = ResolveModel(modelId);
         if (IsModelDownloaded(option.Id))
@@ -222,11 +222,11 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
             response.EnsureSuccessStatusCode();
 
             var totalBytes = response.Content.Headers.ContentLength;
+            long received = 0;
             await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             await using (var destination = File.Create(tmpPath))
             {
                 var buffer = new byte[81920];
-                long received = 0;
                 int read;
                 var lastReportedPct = -1.0;
                 while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
@@ -243,6 +243,11 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
                         }
                     }
                 }
+            }
+
+            if (totalBytes is > 0 && received < totalBytes.Value)
+            {
+                throw new IOException($"Incomplete model download ({received}/{totalBytes.Value} bytes).");
             }
 
             File.Move(tmpPath, targetPath, overwrite: true);
@@ -391,7 +396,7 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
 
     public async Task WarmUpModelAsync(string modelId, CancellationToken ct)
     {
-        if (_disposed)
+        if (Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
@@ -428,7 +433,7 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
         CancellationToken ct,
         bool fastLivePass = false)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
         var minSamples = fastLivePass ? MinLiveSpeechSamples : MinFinalSpeechSamples;
         if (!HasSpeechEnergy(pcm16kMono, minSamples))
@@ -541,16 +546,22 @@ public sealed partial class WhisperVoiceService : IVoiceTranscriptionService
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-        _factory?.Dispose();
-        _factory = null;
-        _factoryLock.Dispose();
-        _downloadLock.Dispose();
+        _factoryLock.Wait();
+        try
+        {
+            _factory?.Dispose();
+            _factory = null;
+            _loadedModelId = null;
+        }
+        finally
+        {
+            _factoryLock.Release();
+        }
     }
 
     [GeneratedRegex(@"\[(?:BLANK_AUDIO|MUSIC|SILENCE|APPLAUSE|LAUGHTER|INAUDIBLE|NOISE|SOUND|BREATHING|COUGH|SIGH|FOREIGN)\]", RegexOptions.IgnoreCase)]

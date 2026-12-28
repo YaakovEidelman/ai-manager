@@ -131,6 +131,30 @@ public sealed partial class AgentViewModel : ObservableObject
             return;
         }
 
+        if (sender is SubagentViewModel changedSub)
+        {
+            if (changedSub.IsChildrenExpanded)
+            {
+                var key = GetSubagentPersistenceKey(changedSub);
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    _restoredExpandedSubagentIds.Add(key);
+                }
+            }
+            else if (changedSub.VisibleChildSubagents.Count > 0)
+            {
+                if (!string.IsNullOrWhiteSpace(changedSub.ToolUseId))
+                {
+                    _restoredExpandedSubagentIds.Remove(changedSub.ToolUseId);
+                }
+
+                if (!string.IsNullOrWhiteSpace(changedSub.TaskId))
+                {
+                    _restoredExpandedSubagentIds.Remove(changedSub.TaskId);
+                }
+            }
+        }
+
         var ids = Subagents
             .Where(s => s.IsChildrenExpanded)
             .Select(GetSubagentPersistenceKey)
@@ -412,16 +436,31 @@ public sealed partial class AgentViewModel : ObservableObject
                 return;
             }
 
+            CancelInterruptAckGrace();
+            CancelPendingAutoApprove();
+            _permissions.ClearAllPending();
+            PendingPermission = null;
+            PendingQuestion = null;
+            _pendingSilentEffortTurns = 0;
+            _queuedSilentEffortLevel = null;
+            _pendingExpectedResolvedModel = null;
+            var wasWorkingOrPrompting = Status is AgentStatus.Working or AgentStatus.NeedsYou;
+            _parentWasWorkingBeforePrompt = false;
             _process = null;
             MarkActiveChildrenStopped();
             ResetRemoteControlState();
             OnPropertyChanged(nameof(IsProcessRunning));
-            if (Status == AgentStatus.Working)
+            if (Status == AgentStatus.Working || (wasWorkingOrPrompting && exitCode != 0))
             {
                 ErrorMessage = !string.IsNullOrWhiteSpace(stderr)
                     ? stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim()
                     : $"claude exited with code {exitCode}";
                 Status = AgentStatus.NeedsYou;
+                SyncRecord();
+            }
+            else if (Status == AgentStatus.NeedsYou && string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                Status = AgentStatus.Done;
                 SyncRecord();
             }
         });

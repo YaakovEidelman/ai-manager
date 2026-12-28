@@ -40,6 +40,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (item.Subagent is not null)
         {
+            if (!_allAgents.Contains(item.Subagent.Parent))
+            {
+                return;
+            }
+
             SelectSubagent(item.Subagent);
             if (item.TargetItem is not null)
             {
@@ -51,6 +56,11 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (item.Agent is not null)
         {
+            if (!_allAgents.Contains(item.Agent))
+            {
+                return;
+            }
+
             SelectAgent(item.Agent);
             if (item.TargetItem is not null)
             {
@@ -447,18 +457,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void RequestDeleteAgent(AgentViewModel agent)
     {
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsGroupModalOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
+        CloseAllModals();
         PendingDeleteAgent = agent;
         IsDeleteAgentConfirmOpen = true;
     }
@@ -894,20 +893,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void CloseOtherModalsForGroup()
     {
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsSessionsManagerOpen = false;
-        IsHostModalOpen = false;
+        CloseAllModals();
     }
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -1011,7 +997,7 @@ public sealed partial class MainViewModel : ObservableObject
         subagent.Parent.RemoveSubagent(subagent);
     }
 
-    private async Task RemoveAgentFromWorkspaceAsync(AgentViewModel agent)
+    private void CleanupAgentReferences(AgentViewModel agent)
     {
         if (ReferenceEquals(ShellsModalAgent, agent))
         {
@@ -1030,10 +1016,21 @@ public sealed partial class MainViewModel : ObservableObject
             _editingAgent = null;
         }
 
+        if (ReferenceEquals(PendingDeleteAgent, agent))
+        {
+            IsDeleteAgentConfirmOpen = false;
+            PendingDeleteAgent = null;
+        }
+
         if (SelectedSubagent is not null && ReferenceEquals(SelectedSubagent.Parent, agent))
         {
             SelectedSubagent = null;
         }
+    }
+
+    private async Task RemoveAgentFromWorkspaceAsync(AgentViewModel agent)
+    {
+        CleanupAgentReferences(agent);
 
         DisposeSideChatForAgent(agent.Id);
         await agent.StopProcessAsync();
@@ -1138,6 +1135,7 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task DisconnectWindowAsync()
     {
         PersistSelectedChatToConfig(immediate: true);
+        await DisposeAllSideChatsAsync();
         var client = _hostClient;
         if (client is { IsConnected: true })
         {
@@ -1166,6 +1164,7 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task ShutdownHostAndQuitAsync()
     {
         PersistSelectedChatToConfig(immediate: true);
+        await DisposeAllSideChatsAsync();
         if (_isDirtyForSave)
         {
             await FlushSaveAsync();
@@ -1199,6 +1198,7 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task ShutdownAllAsync()
     {
         PersistSelectedChatToConfig(immediate: true);
+        await DisposeAllSideChatsAsync();
         SaveAgents();
         await FlushSaveAsync();
         var tasks = _allAgents.Select(a => a.StopProcessAsync()).ToList();
@@ -1308,7 +1308,12 @@ public sealed partial class MainViewModel : ObservableObject
         IsHostConnected = false;
         HostPid = null;
         HostActiveSessionCount = 0;
+        var client = _hostClient;
         _hostClient = null;
+        if (client is not null)
+        {
+            _ = client.DisposeAsync();
+        }
         foreach (var agent in _allAgents)
         {
             if (agent.IsProcessRunning || agent.Status == AgentStatus.Working)
@@ -1341,9 +1346,10 @@ public sealed partial class MainViewModel : ObservableObject
             if (!desiredIds.Contains(_allAgents[i].Id))
             {
                 var removed = _allAgents[i];
+                CleanupAgentReferences(removed);
                 DisposeSideChatForAgent(removed.Id);
                 removed.DetachProcess();
-                _allAgents.RemoveAt(i);
+                UnregisterAgent(removed);
                 AgentRemoved?.Invoke(removed);
             }
         }
@@ -1367,8 +1373,10 @@ public sealed partial class MainViewModel : ObservableObject
                     existing.Record.IsFork = true;
                 }
 
-                if (!string.IsNullOrWhiteSpace(record.EffortLevel) && string.IsNullOrWhiteSpace(existing.EffortLevel))
+                if (!string.IsNullOrWhiteSpace(record.EffortLevel) &&
+                    !string.Equals(record.EffortLevel, existing.Record.EffortLevel, StringComparison.OrdinalIgnoreCase))
                 {
+                    existing.Record.EffortLevel = record.EffortLevel;
                     existing.EffortLevel = record.EffortLevel;
                 }
 
@@ -1396,7 +1404,16 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshGroups();
         if (SelectedAgent is not null && !_allAgents.Contains(SelectedAgent))
         {
-            SelectedAgent = GetFlatAgents().FirstOrDefault();
+            var fallback = GetFlatAgents().FirstOrDefault();
+            if (fallback is not null)
+            {
+                SelectAgent(fallback);
+            }
+            else
+            {
+                SelectedSubagent = null;
+                SelectedAgent = null;
+            }
         }
     }
 

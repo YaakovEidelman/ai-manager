@@ -143,7 +143,20 @@ public sealed partial class ChatSearchViewModel : ObservableObject
         {
             IsSearchingHistory = true;
             StatusSummary = "Loading chat transcripts...";
-            await Task.WhenAll(unloaded.Select(a => a.EnsureTranscriptLoadedAsync()));
+            try
+            {
+                await Task.WhenAll(unloaded.Select(a => a.EnsureTranscriptLoadedAsync()));
+            }
+            catch
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    IsSearchingHistory = false;
+                    StatusSummary = "Search error loading transcripts";
+                }
+                return;
+            }
+
             if (ct.IsCancellationRequested)
             {
                 return;

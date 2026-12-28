@@ -102,6 +102,13 @@ public sealed partial class MainViewModel : ObservableObject
             ApplySessionMetadataToActiveAgent,
             OpenSessionFromManagerAsync);
         GitDiff = new GitDiffViewModel(copyToClipboard: text => CopyToClipboardRequested?.Invoke(text));
+        GitDiff.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(GitDiffViewModel.IsOpen))
+            {
+                OnPropertyChanged(nameof(HasAnyOverlayModalOpen));
+            }
+        };
         RawJsonInspector = new RawJsonInspectorViewModel();
         RawJsonInspector.PropertyChanged += (_, e) =>
         {
@@ -216,14 +223,17 @@ public sealed partial class MainViewModel : ObservableObject
         while (true)
         {
             AgentViewModel? next = null;
-            if (SelectedAgent is { HasLoadedTranscript: false } currentSelected)
+            await DispatchToUiAsync(() =>
             {
-                next = currentSelected;
-            }
-            else
-            {
-                next = _allAgents.FirstOrDefault(a => !a.HasLoadedTranscript);
-            }
+                if (SelectedAgent is { HasLoadedTranscript: false } currentSelected)
+                {
+                    next = currentSelected;
+                }
+                else
+                {
+                    next = _allAgents.FirstOrDefault(a => !a.HasLoadedTranscript);
+                }
+            }).ConfigureAwait(false);
 
             if (next is null)
             {
@@ -947,7 +957,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsDeleteAgentConfirmOpen || IsDeleteGroupConfirmOpen || IsGroupModalOpen ||
         IsShellsModalOpen || IsPromptModalOpen || IsRawJsonModalOpen ||
         IsPermissionsModalOpen || IsSessionsManagerOpen || IsSearchModalOpen ||
-        IsHostModalOpen;
+        IsHostModalOpen || GitDiff.IsOpen;
     public bool IsEmptyWorkspaceVisible => !HasActiveSelection;
     public bool IsChatWorkspaceVisible => HasActiveSelection;
     public bool IsViewingSubagent => SelectedSubagent is not null;
@@ -1179,7 +1189,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         UpdateSlashPopup(value);
         NotifyInputModeChanged();
-        if (IsSlashPopupOpen)
+        if (IsSlashPopupOpen || IsPromptHistoryBrowsing)
         {
             _activeMentionSpan = null;
             IsMentionPopupOpen = false;
@@ -1193,7 +1203,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _hasExternalCaretSync = true;
         _inputCaretIndex = Math.Clamp(caretIndex, 0, text.Length);
-        if (IsSlashPopupOpen)
+        if (IsSlashPopupOpen || IsPromptHistoryBrowsing)
         {
             _activeMentionSpan = null;
             IsMentionPopupOpen = false;

@@ -91,15 +91,31 @@ public sealed class AgentStore
             return default;
         }
 
-        try
+        for (var attempt = 0; attempt < 5; attempt++)
         {
-            var json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<T>(json, JsonOptions);
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var json = reader.ReadToEnd();
+                return JsonSerializer.Deserialize<T>(json, JsonOptions);
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(20 * (attempt + 1));
+            }
+            catch (JsonException)
+            {
+                TryBackupCorruptFile(path);
+                return default;
+            }
+            catch
+            {
+                return default;
+            }
         }
-        catch
-        {
-            return default;
-        }
+
+        return default;
     }
 
     private static void SaveJsonAtomic<T>(string path, T value)
@@ -112,7 +128,48 @@ public sealed class AgentStore
 
         var tmpPath = $"{path}.{Guid.NewGuid():N}.tmp";
         var json = JsonSerializer.Serialize(value, JsonOptions);
-        File.WriteAllText(tmpPath, json);
-        File.Move(tmpPath, path, overwrite: true);
+        try
+        {
+            File.WriteAllText(tmpPath, json);
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    File.Move(tmpPath, path, overwrite: true);
+                    return;
+                }
+                catch (IOException) when (attempt < 4)
+                {
+                    Thread.Sleep(20 * (attempt + 1));
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tmpPath))
+                {
+                    File.Delete(tmpPath);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static void TryBackupCorruptFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path) && new FileInfo(path).Length > 0)
+            {
+                File.Copy(path, $"{path}.corrupt", overwrite: true);
+            }
+        }
+        catch
+        {
+        }
     }
 }

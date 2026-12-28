@@ -401,12 +401,24 @@ public sealed partial class MainWindow : Window
 
         if (_subscribedSideChat is not null)
         {
-            _subscribedSideChat.ScrollToBottomRequested -= OnSideChatScrollToBottomRequested;
-            _subscribedSideChat.VoiceDictationStarted -= OnSideChatVoiceDictationStarted;
-            _subscribedSideChat.LiveVoiceTranscriptUpdated -= OnSideChatLiveVoiceTranscriptUpdated;
-            _subscribedSideChat.VoiceDictationCancelled -= OnSideChatVoiceDictationCancelled;
-            _subscribedSideChat.InsertTranscriptRequested -= OnInsertSideChatTranscriptRequested;
-            _subscribedSideChat.FocusInputRequested -= OnFocusSideChatInputRequested;
+            var previous = _subscribedSideChat;
+            previous.ScrollToBottomRequested -= OnSideChatScrollToBottomRequested;
+            previous.VoiceDictationStarted -= OnSideChatVoiceDictationStarted;
+            previous.LiveVoiceTranscriptUpdated -= OnSideChatLiveVoiceTranscriptUpdated;
+            previous.VoiceDictationCancelled -= OnSideChatVoiceDictationCancelled;
+            previous.InsertTranscriptRequested -= OnInsertSideChatTranscriptRequested;
+            previous.FocusInputRequested -= OnFocusSideChatInputRequested;
+            if (previous.Voice.IsActive)
+            {
+                _ = previous.Voice.CancelAsync();
+            }
+
+            if (ReferenceEquals(_voiceHoldSideChat, previous))
+            {
+                _voiceHoldSideChat = null;
+                _mainVoiceHoldKeyDown = false;
+            }
+
             _subscribedSideChat = null;
             _sideChatVoiceAnchor = null;
         }
@@ -420,15 +432,20 @@ public sealed partial class MainWindow : Window
             _subscribedSideChat.VoiceDictationCancelled += OnSideChatVoiceDictationCancelled;
             _subscribedSideChat.InsertTranscriptRequested += OnInsertSideChatTranscriptRequested;
             _subscribedSideChat.FocusInputRequested += OnFocusSideChatInputRequested;
-            OnSideChatScrollToBottomRequested();
+            ScrollSideChatToBottom(force: true);
         }
     }
 
-    private void OnSideChatScrollToBottomRequested()
+    private void OnSideChatScrollToBottomRequested() => ScrollSideChatToBottom(force: false);
+
+    private void ScrollSideChatToBottom(bool force)
     {
         Dispatcher.UIThread.Post(() =>
         {
-            SideChatScrollViewer.ScrollToEnd();
+            if (force || SideChatScrollViewer.Offset.Y >= SideChatScrollViewer.ScrollBarMaximum.Y - 40)
+            {
+                SideChatScrollViewer.ScrollToEnd();
+            }
         }, DispatcherPriority.Background);
     }
 
@@ -571,13 +588,21 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var targetsSideChat = _voiceHoldTargetsSideChat;
+        var holdSideChat = _voiceHoldSideChat;
         _mainVoiceHoldKeyDown = false;
-        _voiceHoldTargetsSideChat = false;
+        _voiceHoldSideChat = null;
 
-        if (targetsSideChat && ViewModel.ActiveSideChat is { } activeSc)
+        if (holdSideChat is not null)
         {
-            _ = activeSc.Voice.StopAndTranscribeAsync(OnInsertSideChatTranscriptRequested);
+            if (ReferenceEquals(holdSideChat, ViewModel.ActiveSideChat))
+            {
+                _ = holdSideChat.Voice.StopAndTranscribeAsync(OnInsertSideChatTranscriptRequested);
+            }
+            else
+            {
+                _ = holdSideChat.Voice.CancelAsync();
+            }
+
             return;
         }
 
@@ -1821,12 +1846,15 @@ public sealed partial class MainWindow : Window
             scroll.Viewport.Height,
             contentHeightWithoutSpacer);
 
+        var jumpVersion = ++_jumpVersion;
         _isJumpingToDot = true;
         _programmaticScrollDepth++;
         try
         {
             spacer.Height = neededSpacer;
             scroll.UpdateLayout();
+            slot.PendingProgrammaticOffsetY = targetY;
+            slot.PendingProgrammaticScrollToEnd = false;
             scroll.Offset = new Vector(scroll.Offset.X, targetY);
             if (GetOwnerScrollState(slot.Owner) is { } jumpState)
             {
@@ -1852,9 +1880,17 @@ public sealed partial class MainWindow : Window
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (jumpVersion != _jumpVersion ||
+                !ReferenceEquals(slot.IsSubagent ? _activeSubagentSlot : _activeAgentSlot, slot))
+            {
+                return;
+            }
+
             _programmaticScrollDepth++;
             try
             {
+                slot.PendingProgrammaticOffsetY = targetY;
+                slot.PendingProgrammaticScrollToEnd = false;
                 scroll.Offset = new Vector(scroll.Offset.X, targetY);
                 if (GetOwnerScrollState(slot.Owner) is { } settledState)
                 {
@@ -1956,15 +1992,26 @@ public sealed partial class MainWindow : Window
         }
 
         var targetYs = new List<double>(entries.Count);
-        if (slot.Scroll.Content is Visual contentVisual)
+        var ownerItems = slot.Owner switch
         {
-            foreach (var (msg, _, _) in entries)
+            AgentViewModel a => a.Items,
+            SubagentViewModel s => s.Items,
+            _ => null
+        };
+        var windowStart = slot.DisplayWindow.StartIndex;
+        var windowEnd = windowStart + slot.DisplayWindow.VisibleItems.Count;
+        var contentVisual = slot.Scroll.Content as Visual;
+        foreach (var (msg, _, _) in entries)
+        {
+            var container = contentVisual is not null ? slot.ItemsControl.ContainerFromItem(msg) : null;
+            if (contentVisual is not null && container?.TranslatePoint(new Point(0, 0), contentVisual) is { } pt)
             {
-                var container = slot.ItemsControl.ContainerFromItem(msg);
-                if (container?.TranslatePoint(new Point(0, 0), contentVisual) is { } pt)
-                {
-                    targetYs.Add(Math.Max(0, pt.Y - 16));
-                }
+                targetYs.Add(Math.Max(0, pt.Y - 16));
+            }
+            else if (ownerItems is not null)
+            {
+                var idx = ownerItems.IndexOf(msg);
+                targetYs.Add(idx >= windowEnd ? double.PositiveInfinity : double.NegativeInfinity);
             }
         }
 
@@ -2010,6 +2057,7 @@ public sealed partial class MainWindow : Window
 
         var scroll = slot.Scroll;
         var spacer = slot.BottomSpacer;
+        var jumpVersion = ++_jumpVersion;
         _isJumpingToDot = true;
         slot.UserScrolledManually = false;
         _programmaticScrollDepth++;
@@ -2018,6 +2066,8 @@ public sealed partial class MainWindow : Window
             spacer.Height = 0;
             GetOwnerScrollState(slot.Owner)?.PinToBottom();
             scroll.UpdateLayout();
+            slot.PendingProgrammaticScrollToEnd = true;
+            slot.PendingProgrammaticOffsetY = null;
             scroll.ScrollToEnd();
         }
         finally
@@ -2027,9 +2077,17 @@ public sealed partial class MainWindow : Window
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (jumpVersion != _jumpVersion ||
+                !ReferenceEquals(slot.IsSubagent ? _activeSubagentSlot : _activeAgentSlot, slot))
+            {
+                return;
+            }
+
             _programmaticScrollDepth++;
             try
             {
+                slot.PendingProgrammaticScrollToEnd = true;
+                slot.PendingProgrammaticOffsetY = null;
                 scroll.ScrollToEnd();
                 GetOwnerScrollState(slot.Owner)?.PinToBottom();
             }

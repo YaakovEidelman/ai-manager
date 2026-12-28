@@ -22,18 +22,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void OpenNewAgentForGroup(string? groupName)
     {
-        IsPaletteOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
+        CloseAllModals();
         NewAgentError = null;
         NewAgentName = string.Empty;
         NewAgentDescription = string.Empty;
@@ -209,7 +198,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             IsUngroupedExpanded = true;
         }
-        SelectedAgent = vm;
+        SelectAgent(vm);
         SaveAgents();
         IsNewAgentOpen = false;
         IsSessionsManagerOpen = false;
@@ -230,18 +219,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void OpenEditAgentFor(AgentViewModel agent)
     {
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
+        CloseAllModals();
         _editingAgent = agent;
         EditAgentName = agent.Name;
         EditAgentDescription = agent.Description ?? string.Empty;
@@ -305,20 +283,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void OpenSettingsAt(string section)
     {
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsSessionsManagerOpen = false;
-        IsGroupModalOpen = false;
-        CancelShortcutCapture();
+        CloseAllModals();
         SettingsPermissionMode = _config.PermissionMode ?? string.Empty;
         SettingsGlobalEnvText = EnvVarParser.Format(_config.Environment);
         SettingsBedrockEnvText = EnvVarParser.Format(_config.BedrockEnvironment);
@@ -711,19 +676,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task OpenSessionsManagerAsync()
     {
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
+        CloseAllModals();
         IsSessionsManagerOpen = true;
         await SessionsManager.LoadAsync(GetOpenSessionIds());
     }
@@ -817,6 +770,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         foreach (var agent in matches)
         {
+            CleanupAgentReferences(agent);
             DisposeSideChatForAgent(agent.Id);
             await agent.StopProcessAsync();
             UnregisterAgent(agent);
@@ -827,7 +781,16 @@ public sealed partial class MainViewModel : ObservableObject
         SaveAgents();
         if (SelectedAgent is not null && matches.Contains(SelectedAgent))
         {
-            SelectedAgent = GetFlatAgents().FirstOrDefault();
+            var fallback = GetFlatAgents().FirstOrDefault();
+            if (fallback is not null)
+            {
+                SelectAgent(fallback);
+            }
+            else
+            {
+                SelectedSubagent = null;
+                SelectedAgent = null;
+            }
         }
     }
 
@@ -855,18 +818,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void OpenPalette()
     {
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsShellsModalOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
+        CloseAllModals();
         PaletteQuery = string.Empty;
         RebuildPaletteItems();
         IsPaletteOpen = true;

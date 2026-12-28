@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace AiManager.Host;
 
@@ -11,7 +12,15 @@ public sealed class AgentHostServer : IAsyncDisposable
     {
         private readonly Socket _socket;
         private readonly StreamWriter _writer;
-        private readonly SemaphoreSlim _writeLock = new(1, 1);
+        private readonly Channel<string> _outgoing = Channel.CreateBounded<string>(new BoundedChannelOptions(4096)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest
+        });
+        private readonly CancellationTokenSource _writerCts = new();
+        private readonly Task _writerTask;
+        private int _disposed;
 
         public ClientConnection(Socket socket)
         {
@@ -19,28 +28,69 @@ public sealed class AgentHostServer : IAsyncDisposable
             Id = Guid.NewGuid().ToString("N");
             Stream = new NetworkStream(socket, ownsSocket: true);
             _writer = new StreamWriter(Stream, new UTF8Encoding(false)) { AutoFlush = true };
+            _writerTask = Task.Run(() => WriteLoopAsync(_writerCts.Token));
         }
 
         public string Id { get; }
         public NetworkStream Stream { get; }
         public string? ReportedClientId { get; set; }
 
+        public bool EnqueueSend(HostMessage message)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return false;
+            }
+
+            var json = JsonSerializer.Serialize(message, HostProtocol.JsonOptions);
+            return _outgoing.Writer.TryWrite(json);
+        }
+
         public async Task SendAsync(HostMessage message)
         {
             var json = JsonSerializer.Serialize(message, HostProtocol.JsonOptions);
-            await _writeLock.WaitAsync().ConfigureAwait(false);
+            await _outgoing.Writer.WriteAsync(json, _writerCts.Token).ConfigureAwait(false);
+        }
+
+        private async Task WriteLoopAsync(CancellationToken ct)
+        {
             try
             {
-                await _writer.WriteLineAsync(json).ConfigureAwait(false);
+                await foreach (var json in _outgoing.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    await _writer.WriteLineAsync(json.AsMemory(), ct).ConfigureAwait(false);
+                    await _writer.FlushAsync(ct).ConfigureAwait(false);
+                }
             }
-            finally
+            catch
             {
-                _writeLock.Release();
             }
         }
 
         public async ValueTask DisposeAsync()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            _outgoing.Writer.TryComplete();
+            try
+            {
+                _writerCts.CancelAfter(TimeSpan.FromMilliseconds(250));
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                await _writerTask.ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
             try
             {
                 _writer.Dispose();
@@ -65,8 +115,7 @@ public sealed class AgentHostServer : IAsyncDisposable
             {
             }
 
-            _writeLock.Dispose();
-            await Task.CompletedTask;
+            _writerCts.Dispose();
         }
     }
 
@@ -104,40 +153,75 @@ public sealed class AgentHostServer : IAsyncDisposable
             Directory.CreateDirectory(parentDir);
         }
 
-        if (File.Exists(_socketPath))
+        var lockPath = $"{_socketPath}.lock";
+        FileStream? lockFile = null;
+        try
         {
-            if (await IsSocketAliveAsync(_socketPath).ConfigureAwait(false))
+            for (var attempt = 0; attempt < 20; attempt++)
             {
-                throw new InvalidOperationException("Host already running");
+                try
+                {
+                    lockFile = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    break;
+                }
+                catch (IOException) when (attempt < 19)
+                {
+                    await Task.Delay(50).ConfigureAwait(false);
+                }
             }
 
+            if (File.Exists(_socketPath))
+            {
+                if (await IsSocketAliveAsync(_socketPath).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException("Host already running");
+                }
+
+                try
+                {
+                    File.Delete(_socketPath);
+                }
+                catch
+                {
+                }
+            }
+
+            var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             try
             {
-                File.Delete(_socketPath);
+                listener.Bind(new UnixDomainSocketEndPoint(_socketPath));
+                listener.Listen(32);
             }
-            catch
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
             {
+                listener.Dispose();
+                if (await IsSocketAliveAsync(_socketPath).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException("Host already running", ex);
+                }
+
+                throw;
             }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    File.SetUnixFileMode(_socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                }
+                catch
+                {
+                }
+            }
+
+            _listener = listener;
+            _cts = new CancellationTokenSource();
+            _acceptTask = Task.Run(() => AcceptLoopAsync(listener, _cts.Token));
         }
-
-        var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        listener.Bind(new UnixDomainSocketEndPoint(_socketPath));
-        listener.Listen(32);
-
-        if (!OperatingSystem.IsWindows())
+        finally
         {
-            try
-            {
-                File.SetUnixFileMode(_socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-            catch
-            {
-            }
+            lockFile?.Dispose();
         }
-
-        _listener = listener;
-        _cts = new CancellationTokenSource();
-        _acceptTask = Task.Run(() => AcceptLoopAsync(listener, _cts.Token));
     }
 
     public async Task StopAsync()
@@ -157,7 +241,7 @@ public sealed class AgentHostServer : IAsyncDisposable
                 HostPid = Environment.ProcessId,
                 ProtocolVersion = HostProtocol.ProtocolVersion,
                 ActiveSessionCount = 0
-            }, excludeConnectionId: null).ConfigureAwait(false);
+            }, excludeConnectionId: null).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
         }
         catch
         {
@@ -192,7 +276,19 @@ public sealed class AgentHostServer : IAsyncDisposable
             }
         }
 
-        var stopTasks = _sessions.Values.Select(async s =>
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        List<HostedClaudeSession> sessionsToStop;
+        try
+        {
+            sessionsToStop = _sessions.Values.ToList();
+            _sessions.Clear();
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+
+        var stopTasks = sessionsToStop.Select(async s =>
         {
             try
             {
@@ -206,7 +302,6 @@ public sealed class AgentHostServer : IAsyncDisposable
             }
         }).ToList();
         await Task.WhenAll(stopTasks).ConfigureAwait(false);
-        _sessions.Clear();
 
         var clientDisposeTasks = _clients.Values.Select(async c => await c.DisposeAsync().ConfigureAwait(false)).ToList();
         await Task.WhenAll(clientDisposeTasks).ConfigureAwait(false);
@@ -381,7 +476,18 @@ public sealed class AgentHostServer : IAsyncDisposable
                             session.Exited += OnSessionExited;
                             _sessions[args.AgentId] = session;
                             alreadyRunning = false;
-                            await session.StartAsync(args).ConfigureAwait(false);
+                            try
+                            {
+                                await session.StartAsync(args).ConfigureAwait(false);
+                            }
+                            catch
+                            {
+                                _sessions.TryRemove(args.AgentId, out _);
+                                session.RawLineReceived -= OnSessionRawLine;
+                                session.Exited -= OnSessionExited;
+                                await session.DisposeAsync().ConfigureAwait(false);
+                                throw;
+                            }
                         }
                     }
                     finally
@@ -459,14 +565,24 @@ public sealed class AgentHostServer : IAsyncDisposable
 
                 case "stop_session":
                 {
-                    if (string.IsNullOrWhiteSpace(req.AgentId) ||
-                        !_sessions.TryRemove(req.AgentId, out var session))
+                    HostedClaudeSession? session;
+                    await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+                    try
                     {
-                        return MakeOk(req.RequestId);
+                        if (string.IsNullOrWhiteSpace(req.AgentId) ||
+                            !_sessions.TryRemove(req.AgentId, out session))
+                        {
+                            return MakeOk(req.RequestId);
+                        }
+
+                        session.RawLineReceived -= OnSessionRawLine;
+                        session.Exited -= OnSessionExited;
+                    }
+                    finally
+                    {
+                        _lifecycleLock.Release();
                     }
 
-                    session.RawLineReceived -= OnSessionRawLine;
-                    session.Exited -= OnSessionExited;
                     await session.StopAsync().ConfigureAwait(false);
                     var summary = session.GetSummary();
                     await session.DisposeAsync().ConfigureAwait(false);
@@ -568,7 +684,7 @@ public sealed class AgentHostServer : IAsyncDisposable
         }, excludeConnectionId: null);
     }
 
-    private async Task BroadcastAsync(HostMessage message, string? excludeConnectionId)
+    private Task BroadcastAsync(HostMessage message, string? excludeConnectionId)
     {
         foreach (var (id, conn) in _clients)
         {
@@ -579,12 +695,14 @@ public sealed class AgentHostServer : IAsyncDisposable
 
             try
             {
-                await conn.SendAsync(message).ConfigureAwait(false);
+                conn.EnqueueSend(message);
             }
             catch
             {
             }
         }
+
+        return Task.CompletedTask;
     }
 
     private static async Task<bool> IsSocketAliveAsync(string socketPath)

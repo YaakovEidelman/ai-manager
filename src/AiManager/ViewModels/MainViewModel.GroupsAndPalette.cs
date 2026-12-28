@@ -189,6 +189,13 @@ public sealed partial class MainViewModel : ObservableObject
         }
         else if (e.PropertyName is nameof(AgentViewModel.HasSubagents) or nameof(AgentViewModel.HasVisibleSubagents))
         {
+            if (SelectedSubagent is { } selectedSub &&
+                ReferenceEquals(selectedSub.Parent, sender) &&
+                !selectedSub.Parent.Subagents.Contains(selectedSub))
+            {
+                SelectedSubagent = null;
+            }
+
             NotifyThreadRibbonChanged();
         }
         else if (e.PropertyName == nameof(AgentViewModel.IsSubagentsExpanded))
@@ -627,13 +634,25 @@ public sealed partial class MainViewModel : ObservableObject
     private Task RestartAgentForUpdatedCliAsync(AgentViewModel agent)
     {
         _claudePath ??= ClaudeLocator.FindClaudeExecutable(_config.ClaudePath);
-        return agent.RestartProcessAsync(
-            _claudePath,
-            DisableHooks,
-            _config.PermissionMode,
-            _config.Environment,
-            EnableChrome,
-            _config.AutoRemoteControl);
+        return RestartAgentCoreAsync(agent);
+    }
+
+    private async Task RestartAgentCoreAsync(AgentViewModel agent)
+    {
+        try
+        {
+            await agent.RestartProcessAsync(
+                _claudePath,
+                DisableHooks,
+                _config.PermissionMode,
+                _config.Environment,
+                EnableChrome,
+                _config.AutoRemoteControl);
+        }
+        catch (Exception ex)
+        {
+            agent.ErrorMessage = ex.Message;
+        }
     }
 
     private static DateTime? TryGetFileLastWriteUtc(string? path)
@@ -784,7 +803,7 @@ public sealed partial class MainViewModel : ObservableObject
                 () =>
                 {
                     IsSessionsManagerOpen = false;
-                    SelectedAgent = captured;
+                    SelectAgent(captured);
                 }));
         }
 

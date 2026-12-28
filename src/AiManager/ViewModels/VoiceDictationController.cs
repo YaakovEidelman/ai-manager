@@ -242,6 +242,14 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
             ResetBars();
         });
 
+        var token = cts.Token;
+        var liveToken = liveCts.Token;
+        Action? cancelCallback;
+        lock (_opLock)
+        {
+            cancelCallback = _activeCancelledCallback;
+        }
+
         try
         {
             if (!_transcriber.IsModelDownloaded(resolvedModelId))
@@ -263,7 +271,7 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
                     });
                 });
 
-                await _transcriber.EnsureModelDownloadedAsync(resolvedModelId, progress, cts.Token).ConfigureAwait(false);
+                await _transcriber.EnsureModelDownloadedAsync(resolvedModelId, progress, token).ConfigureAwait(false);
                 _dispatchToUi(() =>
                 {
                     IsDownloadingModel = false;
@@ -271,20 +279,24 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
                 });
             }
 
-            if (cts.IsCancellationRequested)
+            if (token.IsCancellationRequested)
             {
                 ClearActiveState();
+                if (cancelCallback is not null)
+                {
+                    _dispatchToUi(cancelCallback);
+                }
                 return;
             }
 
-            var warmUpTask = Task.Run(() => _transcriber.WarmUpModelAsync(resolvedModelId, cts.Token), cts.Token);
-            await _recorder.StartAsync(cts.Token).ConfigureAwait(false);
+            var warmUpTask = Task.Run(() => _transcriber.WarmUpModelAsync(resolvedModelId, token), token);
+            await _recorder.StartAsync(token).ConfigureAwait(false);
             _ = warmUpTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
             bool abortedEarly;
             lock (_opLock)
             {
-                abortedEarly = _stopRequestedWhileStarting || cts.IsCancellationRequested;
+                abortedEarly = _stopRequestedWhileStarting || token.IsCancellationRequested;
             }
 
             if (abortedEarly)
@@ -301,6 +313,10 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
                 }
 
                 ClearActiveState();
+                if (cancelCallback is not null)
+                {
+                    _dispatchToUi(cancelCallback);
+                }
                 return;
             }
 
@@ -314,7 +330,7 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
 
             if (onLiveTranscript is not null)
             {
-                var loopTask = Task.Run(() => RunLiveStreamingLoopAsync(resolvedModelId, contextPrompt, liveCts.Token));
+                var loopTask = Task.Run(() => RunLiveStreamingLoopAsync(resolvedModelId, contextPrompt, liveToken));
                 lock (_opLock)
                 {
                     _liveLoopTask = loopTask;
@@ -324,11 +340,19 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         catch (OperationCanceledException)
         {
             ClearActiveState();
+            if (cancelCallback is not null)
+            {
+                _dispatchToUi(cancelCallback);
+            }
         }
         catch (Exception ex)
         {
             ShowError(ex.Message);
             ClearActiveState();
+            if (cancelCallback is not null)
+            {
+                _dispatchToUi(cancelCallback);
+            }
         }
         finally
         {
@@ -498,6 +522,7 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         string? contextPrompt;
         string alreadyEmitted;
 
+        Action? cancelCallback;
         lock (_opLock)
         {
             cts = _activeCts;
@@ -508,10 +533,26 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
             modelId = _activeModelId;
             contextPrompt = _activeContextPrompt;
             alreadyEmitted = _lastEmittedTranscript;
+            cancelCallback = _activeCancelledCallback;
         }
 
         if (cts is null)
         {
+            return;
+        }
+
+        CancellationToken stopToken;
+        try
+        {
+            stopToken = cts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            ClearActiveState();
+            if (cancelCallback is not null)
+            {
+                _dispatchToUi(cancelCallback);
+            }
             return;
         }
 
@@ -537,23 +578,25 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
 
         try
         {
-            var pcm = await _recorder.StopAsync(cts.Token).ConfigureAwait(false);
+            var pcm = await _recorder.StopAsync(stopToken).ConfigureAwait(false);
             if (liveTask is not null)
             {
                 try
                 {
-                    await liveTask.WaitAsync(TimeSpan.FromSeconds(5), cts.Token).ConfigureAwait(false);
+                    await liveTask.WaitAsync(TimeSpan.FromSeconds(5), stopToken).ConfigureAwait(false);
                 }
                 catch
                 {
                 }
             }
 
-            liveCts?.Dispose();
-
-            if (cts.IsCancellationRequested || pcm.Length == 0)
+            if (stopToken.IsCancellationRequested || pcm.Length == 0)
             {
                 ClearActiveState();
+                if (cancelCallback is not null)
+                {
+                    _dispatchToUi(cancelCallback);
+                }
                 return;
             }
 
@@ -579,7 +622,7 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
                     tailSlice,
                     modelId,
                     contextPrompt,
-                    cts.Token,
+                    stopToken,
                     fastLivePass: false).ConfigureAwait(false);
             }
 
@@ -595,18 +638,26 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
             {
                 _dispatchToUi(() => onFinalTranscript(finalText));
             }
-            else if (_activeCancelledCallback is { } clearEmpty)
+            else if (cancelCallback is not null)
             {
-                _dispatchToUi(clearEmpty);
+                _dispatchToUi(cancelCallback);
             }
         }
         catch (OperationCanceledException)
         {
             ClearActiveState();
+            if (cancelCallback is not null)
+            {
+                _dispatchToUi(cancelCallback);
+            }
         }
         catch (Exception ex)
         {
             ClearActiveState();
+            if (cancelCallback is not null)
+            {
+                _dispatchToUi(cancelCallback);
+            }
             ShowError(ex.Message);
         }
     }
@@ -662,8 +713,6 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
         {
         }
 
-        liveCts?.Dispose();
-        cts?.Dispose();
         ClearActiveState();
         if (storedCancel is not null)
         {
@@ -708,14 +757,15 @@ public sealed partial class VoiceDictationController : ObservableObject, IAsyncD
             return;
         }
 
+        var clearToken = clearCts.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(_errorClearDelay, clearCts.Token).ConfigureAwait(false);
+                await Task.Delay(_errorClearDelay, clearToken).ConfigureAwait(false);
                 _dispatchToUi(() =>
                 {
-                    if (!clearCts.IsCancellationRequested)
+                    if (!clearToken.IsCancellationRequested)
                     {
                         ErrorText = null;
                     }

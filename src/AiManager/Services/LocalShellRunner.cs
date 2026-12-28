@@ -194,10 +194,17 @@ public static partial class LocalShellRunner
             {
                 psi.FileName = resolve("cmd.exe") ?? "cmd.exe";
                 psi.ArgumentList.Add("/d");
-                psi.ArgumentList.Add("/c");
-                psi.ArgumentList.Add(trackCwd && !string.IsNullOrEmpty(cwdMarker)
-                    ? $"{command} & echo {cwdMarker}%CD%"
-                    : command);
+                if (trackCwd && !string.IsNullOrEmpty(cwdMarker))
+                {
+                    psi.ArgumentList.Add("/v:on");
+                    psi.ArgumentList.Add("/c");
+                    psi.ArgumentList.Add($"({command}) & set __aimgr_ec=!ERRORLEVEL! & echo {cwdMarker}%CD% & exit /b !__aimgr_ec!");
+                }
+                else
+                {
+                    psi.ArgumentList.Add("/c");
+                    psi.ArgumentList.Add(command);
+                }
             }
         }
         else
@@ -265,8 +272,13 @@ public static partial class LocalShellRunner
         }
 
         if (command.Contains(';') ||
+            command.Contains('&') ||
             command.Contains("&&", StringComparison.Ordinal) ||
             command.Contains("||", StringComparison.Ordinal) ||
+            command.Contains("$(", StringComparison.Ordinal) ||
+            command.Contains('`') ||
+            command.Contains('$') ||
+            command.Contains('%') ||
             command.Contains('|') ||
             command.Contains('\n') ||
             command.Contains('\r') ||

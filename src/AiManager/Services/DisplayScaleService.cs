@@ -905,12 +905,13 @@ public static partial class DisplayScaleService
                 return null;
             }
 
-            var output = process.StandardOutput.ReadToEnd();
+            var outTask = process.StandardOutput.ReadToEndAsync();
+            var errTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(600))
             {
                 try
                 {
-                    process.Kill();
+                    process.Kill(entireProcessTree: true);
                 }
                 catch
                 {
@@ -919,6 +920,8 @@ public static partial class DisplayScaleService
                 return null;
             }
 
+            var output = outTask.GetAwaiter().GetResult();
+            _ = errTask;
             return process.ExitCode == 0 ? output : null;
         }
         catch

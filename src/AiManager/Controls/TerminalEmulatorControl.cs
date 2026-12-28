@@ -117,7 +117,7 @@ public sealed class TerminalEmulatorControl : Control
     protected override Size ArrangeOverride(Size finalSize)
     {
         var arranged = base.ArrangeOverride(finalSize);
-        if (IsVisible)
+        if (IsEffectivelyVisible)
         {
             EnsureCellMeasured();
             UpdateGridSize(arranged);
@@ -320,6 +320,12 @@ public sealed class TerminalEmulatorControl : Control
         }
     }
 
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        _isSelecting = false;
+    }
+
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
@@ -371,11 +377,6 @@ public sealed class TerminalEmulatorControl : Control
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
 
         if (ctrl && e.Key == Key.OemTilde)
-        {
-            return;
-        }
-
-        if (ctrl && e.Key == Key.K)
         {
             return;
         }
@@ -569,7 +570,7 @@ public sealed class TerminalEmulatorControl : Control
 
     private void SyncSizeAndMaybeStart()
     {
-        if (!IsVisible)
+        if (!IsEffectivelyVisible)
         {
             return;
         }

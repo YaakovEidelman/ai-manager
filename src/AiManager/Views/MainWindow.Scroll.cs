@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
                 slot.Scroll.UpdateLayout();
             }
 
+            slot.PendingProgrammaticScrollToEnd = true;
+            slot.PendingProgrammaticOffsetY = null;
             slot.Scroll.ScrollToEnd();
         }
         finally

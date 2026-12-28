@@ -36,6 +36,23 @@ public sealed class SavedChats(string agentsFilePath)
 
     public bool MarkDone(string agentId) => Set(agentId, "status", "Done");
 
+    public bool Remove(string agentId)
+    {
+        var removed = false;
+        Edit(chats =>
+        {
+            for (var i = chats.Count - 1; i >= 0; i--)
+            {
+                if (chats[i] is JsonObject chat && (string?)chat["id"] == agentId)
+                {
+                    chats.RemoveAt(i);
+                    removed = true;
+                }
+            }
+        });
+        return removed;
+    }
+
     private bool Set(string agentId, string property, string value)
     {
         var found = false;
@@ -54,22 +71,68 @@ public sealed class SavedChats(string agentsFilePath)
     {
         var chats = Load();
         change(chats);
-        Directory.CreateDirectory(Path.GetDirectoryName(agentsFilePath)!);
+        var dir = Path.GetDirectoryName(agentsFilePath);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
         var temporary = $"{agentsFilePath}.{Guid.NewGuid():N}.tmp";
         try
         {
             File.WriteAllText(temporary, chats.ToJsonString(JsonOptions));
-            File.Move(temporary, agentsFilePath, overwrite: true);
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    File.Move(temporary, agentsFilePath, overwrite: true);
+                    return;
+                }
+                catch (IOException) when (attempt < 4)
+                {
+                    Thread.Sleep(20 * (attempt + 1));
+                }
+            }
         }
         finally
         {
-            File.Delete(temporary);
+            try
+            {
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch
+            {
+            }
         }
     }
 
-    private JsonArray Load() => File.Exists(agentsFilePath)
-        ? JsonNode.Parse(File.ReadAllText(agentsFilePath)) as JsonArray ?? throw new InvalidDataException("The saved chat list could not be read.")
-        : [];
+    private JsonArray Load()
+    {
+        if (!File.Exists(agentsFilePath))
+        {
+            return [];
+        }
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(agentsFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var text = reader.ReadToEnd();
+                return JsonNode.Parse(text) as JsonArray ?? throw new InvalidDataException("The saved chat list could not be read.");
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(20 * (attempt + 1));
+            }
+        }
+
+        throw new IOException("The saved chat list could not be read.");
+    }
 
     private static JsonObject? Find(JsonArray chats, string agentId) =>
         chats.OfType<JsonObject>().FirstOrDefault(chat => (string?)chat["id"] == agentId);

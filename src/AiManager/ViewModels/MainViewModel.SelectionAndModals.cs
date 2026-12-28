@@ -51,7 +51,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         subagent.EnsureTranscriptLoaded();
-        if (!ReferenceEquals(SelectedAgent, subagent.Parent))
+        var parentChanged = !ReferenceEquals(SelectedAgent, subagent.Parent);
+        if (parentChanged)
         {
             _isBatchSelecting = true;
             try
@@ -64,6 +65,21 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             RefreshProjectSkills(subagent.Parent.WorkingDirectory);
+            RefreshActiveForkFamily();
+            if (IsSideChatOpen)
+            {
+                ActiveSideChat = GetOrCreateSideChat(subagent.Parent);
+                IsThreadDeckOpen = false;
+            }
+            else
+            {
+                IsThreadDeckOpen = IsThreadRibbonVisible && subagent.Parent.IsSubagentsExpanded;
+            }
+
+            OnPropertyChanged(nameof(IsSelectedSideChatWorking));
+            OnPropertyChanged(nameof(ActiveRightSidebarSubagents));
+            OnPropertyChanged(nameof(CompletedRightSidebarSubagents));
+            NotifyThreadRibbonChanged();
         }
 
         SelectedSubagent = subagent;
@@ -120,18 +136,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        IsPaletteOpen = false;
-        IsNewAgentOpen = false;
-        IsEditAgentOpen = false;
-        IsSettingsOpen = false;
-        IsPromptModalOpen = false;
-        IsRawJsonModalOpen = false;
-        ClosePermissionsModal();
-        DetachRawJsonSource();
-        IsDeleteAgentConfirmOpen = false;
-        IsDeleteGroupConfirmOpen = false;
-        IsSearchModalOpen = false;
-        IsGroupModalOpen = false;
+        CloseAllModals();
         if (!target.HasRunningTasks && target.HasCompletedBackgroundTasks && !target.ShowCompletedTasks)
         {
             target.ShowCompletedTasks = true;
@@ -1106,6 +1111,7 @@ public sealed partial class MainViewModel : ObservableObject
             forked.ErrorMessage = ex.Message;
             forked.Status = AgentStatus.NeedsYou;
             RefreshGroups();
+            SaveAgents();
         }
 
         FocusInputRequested?.Invoke();

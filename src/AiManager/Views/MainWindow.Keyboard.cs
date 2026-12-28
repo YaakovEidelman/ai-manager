@@ -179,11 +179,13 @@ public sealed partial class MainWindow : Window
             if (e.Key == Key.Up)
             {
                 vm.MovePaletteSelection(-1);
+                EnsureCommandPaletteModal().ScrollSelectedIntoView();
                 e.Handled = true;
             }
             else if (e.Key == Key.Down)
             {
                 vm.MovePaletteSelection(1);
+                EnsureCommandPaletteModal().ScrollSelectedIntoView();
                 e.Handled = true;
             }
             else if (e.Key == Key.Enter)
@@ -422,6 +424,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (vm.GitDiff.IsOpen)
+        {
+            return;
+        }
+
         if (MessageInput.IsFocused && vm.IsSlashPopupOpen)
         {
             if (e.Key == Key.Up)
@@ -612,7 +619,7 @@ public sealed partial class MainWindow : Window
         if (vm.ActiveSideChat is { Voice.IsActive: true } activeScVoice)
         {
             _mainVoiceHoldKeyDown = false;
-            _voiceHoldTargetsSideChat = false;
+            _voiceHoldSideChat = null;
             _ = activeScVoice.Voice.CancelAsync();
             return true;
         }
@@ -620,7 +627,7 @@ public sealed partial class MainWindow : Window
         if (vm.Voice.IsActive)
         {
             _mainVoiceHoldKeyDown = false;
-            _voiceHoldTargetsSideChat = false;
+            _voiceHoldSideChat = null;
             _ = vm.Voice.CancelAsync();
             return true;
         }
@@ -900,18 +907,22 @@ public sealed partial class MainWindow : Window
                 return true;
 
             case AppAction.JumpNextNeedsYou:
+                if (hasOpenModal) return false;
                 vm.JumpToNextNeedsYou();
                 return true;
 
             case AppAction.PreviousAgent:
+                if (hasOpenModal) return false;
                 vm.SelectAdjacentAgent(-1);
                 return true;
 
             case AppAction.NextAgent:
+                if (hasOpenModal) return false;
                 vm.SelectAdjacentAgent(1);
                 return true;
 
             case AppAction.OpenInTerminal:
+                if (hasOpenModal) return false;
                 _ = vm.OpenInTerminalAsync();
                 return true;
 
@@ -925,14 +936,17 @@ public sealed partial class MainWindow : Window
                 return false;
 
             case AppAction.ExpandAllTools:
+                if (hasOpenModal) return false;
                 vm.SelectedAgent?.SetAllToolGroupsExpanded(true);
                 return true;
 
             case AppAction.CollapseAllTools:
+                if (hasOpenModal) return false;
                 vm.SelectedAgent?.SetAllToolGroupsExpanded(false);
                 return true;
 
             case AppAction.RemoveAgent:
+                if (hasOpenModal) return false;
                 _ = vm.DeleteSelectedAgentAsync();
                 return true;
 
@@ -961,6 +975,7 @@ public sealed partial class MainWindow : Window
                 return true;
 
             case AppAction.ToggleSubagents:
+                if (hasOpenModal) return false;
                 vm.ToggleSelectedSubagentsExpanded();
                 return true;
 
@@ -989,6 +1004,7 @@ public sealed partial class MainWindow : Window
                 return true;
 
             case AppAction.ToggleTerminal:
+                if (hasOpenModal) return false;
                 vm.ToggleSelectedTerminal();
                 return true;
 
@@ -1001,6 +1017,7 @@ public sealed partial class MainWindow : Window
                 return false;
 
             case AppAction.ToggleSidebar:
+                if (hasOpenModal) return false;
                 vm.ToggleSidebar();
                 return true;
 
@@ -1103,13 +1120,7 @@ public sealed partial class MainWindow : Window
                 return false;
 
             case AppAction.NewGroup:
-                if (vm.IsHostModalOpen)
-        {
-            vm.CloseHostModal();
-            return true;
-        }
-
-        if (vm.IsGroupModalOpen)
+                if (vm.IsGroupModalOpen)
                 {
                     vm.CloseGroupModal();
                 }
@@ -1225,7 +1236,7 @@ public sealed partial class MainWindow : Window
                         if (!_mainVoiceHoldKeyDown)
                         {
                             _mainVoiceHoldKeyDown = true;
-                            _voiceHoldTargetsSideChat = targetSideChat is not null;
+                            _voiceHoldSideChat = targetSideChat;
                             if (targetSideChat is not null)
                             {
                                 OnSideChatVoiceDictationStarted();

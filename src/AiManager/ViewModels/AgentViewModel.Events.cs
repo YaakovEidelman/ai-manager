@@ -185,7 +185,9 @@ public sealed partial class AgentViewModel : ObservableObject
                     var expected = _pendingExpectedResolvedModel;
                     _pendingExpectedResolvedModel = null;
                     if (!string.Equals(modelEv.Model?.Trim(), expected, StringComparison.OrdinalIgnoreCase) &&
-                        Status != AgentStatus.Working &&
+                        Status == AgentStatus.Done &&
+                        !HasAnyUnresolvedPermission() &&
+                        PendingQuestion is not { IsResolved: false } &&
                         !string.IsNullOrWhiteSpace(SessionId) &&
                         _onModelSwitchNeedsRestart is not null)
                     {
@@ -195,10 +197,14 @@ public sealed partial class AgentViewModel : ObservableObject
                 break;
 
             case ModelChangeFailedEvent failedEv:
-                if (!_isReplayingHostBuffer && !string.IsNullOrWhiteSpace(_pendingExpectedResolvedModel))
+                if (!_isReplayingHostBuffer)
                 {
+                    var hadExpected = !string.IsNullOrWhiteSpace(_pendingExpectedResolvedModel);
                     _pendingExpectedResolvedModel = null;
-                    if (Status != AgentStatus.Working &&
+                    if (hadExpected &&
+                        Status == AgentStatus.Done &&
+                        !HasAnyUnresolvedPermission() &&
+                        PendingQuestion is not { IsResolved: false } &&
                         !string.IsNullOrWhiteSpace(SessionId) &&
                         _onModelSwitchNeedsRestart is not null)
                     {
@@ -342,11 +348,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     {
                         updatedSub.CompletePendingTurn(DateTimeOffset.UtcNow);
                         updatedSub.Status = AgentStatus.Done;
-                        ClearSubagentPendingPermissions(updatedSub.ToolUseId);
-                        if (!string.Equals(updatedSub.TaskId, updatedSub.ToolUseId, StringComparison.Ordinal))
-                        {
-                            ClearSubagentPendingPermissions(updatedSub.TaskId);
-                        }
+                        ClearSubagentPrompts(updatedSub);
                     }
 
                     NotifySubagentsSummaryChanged();
@@ -452,6 +454,14 @@ public sealed partial class AgentViewModel : ObservableObject
 
                 _permissions.TryAddPending(permEv.Prompt);
                 PendingPermission = permEv.Prompt;
+                if (Status == AgentStatus.Working)
+                {
+                    _parentWasWorkingBeforePrompt = true;
+                }
+                else if (Status == AgentStatus.Done && !string.IsNullOrWhiteSpace(permEv.Prompt.ParentToolUseId))
+                {
+                    _parentWasWorkingBeforePrompt = false;
+                }
                 Status = AgentStatus.NeedsYou;
                 SyncRecord();
                 ConversationUpdated?.Invoke();
@@ -498,6 +508,14 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 PendingQuestion = questionEv.Prompt;
+                if (Status == AgentStatus.Working)
+                {
+                    _parentWasWorkingBeforePrompt = true;
+                }
+                else if (Status == AgentStatus.Done && !string.IsNullOrWhiteSpace(questionEv.Prompt.ParentToolUseId))
+                {
+                    _parentWasWorkingBeforePrompt = false;
+                }
                 Status = AgentStatus.NeedsYou;
                 SyncRecord();
                 ConversationUpdated?.Invoke();
@@ -563,7 +581,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 CancelParentTurnAutoApproveAndPrune();
-                PendingQuestion = null;
+                if (PendingQuestion is { IsResolved: false } activeTurnQ && !ShouldKeepQuestionOnTurnEnd(activeTurnQ))
+                {
+                    PendingQuestion = null;
+                }
+                _parentWasWorkingBeforePrompt = false;
                 foreach (var sub in Subagents)
                 {
                     if (!sub.IsBackground && sub.Status != AgentStatus.Done)
@@ -648,6 +670,16 @@ public sealed partial class AgentViewModel : ObservableObject
                         }
                         else
                         {
+                            if (!_isReplayingHostBuffer &&
+                                Status != AgentStatus.Working &&
+                                !string.IsNullOrWhiteSpace(_queuedSilentEffortLevel) &&
+                                _process is { IsRunning: true })
+                            {
+                                var queuedEffort = _queuedSilentEffortLevel;
+                                _queuedSilentEffortLevel = null;
+                                _ = SendSilentEffortSafeAsync(queuedEffort);
+                            }
+
                             ApplyActiveQueuedEditIfValid(next);
                             _deferredAutoDequeue = false;
                             QueuedMessages.RemoveAt(0);
@@ -661,6 +693,19 @@ public sealed partial class AgentViewModel : ObservableObject
                                 _lastEnableChrome,
                                 _lastAutoRemoteControl,
                                 next.SlashDescription);
+                        }
+                    }
+                    else
+                    {
+                        _deferredAutoDequeue = false;
+                        if (!_isReplayingHostBuffer &&
+                            Status != AgentStatus.Working &&
+                            !string.IsNullOrWhiteSpace(_queuedSilentEffortLevel) &&
+                            _process is { IsRunning: true })
+                        {
+                            var queuedEffort = _queuedSilentEffortLevel;
+                            _queuedSilentEffortLevel = null;
+                            _ = SendSilentEffortSafeAsync(queuedEffort);
                         }
                     }
                 }
@@ -731,6 +776,11 @@ public sealed partial class AgentViewModel : ObservableObject
                     var targetSub = FindSubagent(toolEv.Entry.ParentToolUseId);
                     if (targetSub is not null)
                     {
+                        if (!_isReplayingHostBuffer && targetSub.Status == AgentStatus.Done)
+                        {
+                            targetSub.Status = AgentStatus.Working;
+                            NotifySubagentsSummaryChanged();
+                        }
                         targetSub.ApplyEvent(toolEv);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
@@ -790,7 +840,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 {
                     FindSubagent(toolResEv.ParentToolUseId)?.ApplyTodoEvent(toolResEv);
                 }
-                else if (_todoTracker.ApplyTaskCreateResult(toolResEv.ToolUseId, toolResEv.Preview))
+                else if (_todoTracker.ApplyTaskCreateResult(toolResEv.ToolUseId, toolResEv.FullText ?? toolResEv.Preview))
                 {
                     NotifyTodoStateChanged();
                 }
@@ -831,7 +881,7 @@ public sealed partial class AgentViewModel : ObservableObject
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
                 }
-                else
+                else if (finishedSub is null)
                 {
                     if (!string.IsNullOrWhiteSpace(toolResEv.BackgroundTaskId) ||
                         !string.IsNullOrWhiteSpace(toolResEv.BackgroundOutputFile))
@@ -895,6 +945,11 @@ public sealed partial class AgentViewModel : ObservableObject
                     var targetSub = FindSubagent(deltaEv.ParentToolUseId);
                     if (targetSub is not null)
                     {
+                        if (!_isReplayingHostBuffer && targetSub.Status == AgentStatus.Done)
+                        {
+                            targetSub.Status = AgentStatus.Working;
+                            NotifySubagentsSummaryChanged();
+                        }
                         targetSub.ApplyEvent(deltaEv, allowLiveReveal);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
@@ -930,6 +985,11 @@ public sealed partial class AgentViewModel : ObservableObject
                     var targetSub = FindSubagent(textEv.ParentToolUseId);
                     if (targetSub is not null)
                     {
+                        if (!_isReplayingHostBuffer && targetSub.Status == AgentStatus.Done)
+                        {
+                            targetSub.Status = AgentStatus.Working;
+                            NotifySubagentsSummaryChanged();
+                        }
                         targetSub.ApplyEvent(textEv, allowLiveReveal);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
@@ -952,6 +1012,11 @@ public sealed partial class AgentViewModel : ObservableObject
                     var targetSub = FindSubagent(attEv.ParentToolUseId);
                     if (targetSub is not null)
                     {
+                        if (!_isReplayingHostBuffer && targetSub.Status == AgentStatus.Done)
+                        {
+                            targetSub.Status = AgentStatus.Working;
+                            NotifySubagentsSummaryChanged();
+                        }
                         targetSub.ApplyEvent(attEv);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }

@@ -13,7 +13,20 @@ public sealed class ConversationBuilder
     private readonly List<string> _unmatchedStreamedTexts = [];
     private AssistantMessageItem? _streamingItem;
     private string _streamingBaseMarkdown = string.Empty;
-    private readonly List<(int BlockIndex, StringBuilder Buffer)> _streamingBlocks = [];
+    private sealed class StreamingBlock
+    {
+        public StreamingBlock(int blockIndex, StringBuilder buffer)
+        {
+            BlockIndex = blockIndex;
+            Buffer = buffer;
+        }
+
+        public int BlockIndex { get; }
+        public StringBuilder Buffer { get; }
+        public bool IsFinalized { get; set; }
+    }
+
+    private readonly List<StreamingBlock> _streamingBlocks = [];
     private ConversationItem? _activeTurnFirstItem;
     private bool _activeTurnHasResponse;
     private DateTimeOffset _activeTurnLastResponseTs;
@@ -47,9 +60,14 @@ public sealed class ConversationBuilder
     {
         if (recordUnmatched)
         {
-            foreach (var (_, blockBuffer) in _streamingBlocks)
+            foreach (var block in _streamingBlocks)
             {
-                var trimmed = blockBuffer.ToString().Trim();
+                if (block.IsFinalized)
+                {
+                    continue;
+                }
+
+                var trimmed = block.Buffer.ToString().Trim();
                 if (trimmed.Length > 0)
                 {
                     _unmatchedStreamedTexts.Add(trimmed);
@@ -181,14 +199,14 @@ public sealed class ConversationBuilder
             sb.Append(_streamingBaseMarkdown);
         }
 
-        foreach (var (_, blockBuffer) in _streamingBlocks)
+        foreach (var block in _streamingBlocks)
         {
-            if (blockBuffer.Length == 0)
+            if (block.Buffer.Length == 0)
             {
                 continue;
             }
 
-            var blockText = blockBuffer.ToString();
+            var blockText = block.Buffer.ToString();
             if (string.IsNullOrWhiteSpace(blockText))
             {
                 continue;
@@ -329,7 +347,7 @@ public sealed class ConversationBuilder
                 {
                     var buffer = new StringBuilder();
                     buffer.Append(deltaEv.DeltaText);
-                    _streamingBlocks.Add((deltaEv.ContentBlockIndex, buffer));
+                    _streamingBlocks.Add(new StreamingBlock(deltaEv.ContentBlockIndex, buffer));
                 }
                 else
                 {
@@ -360,25 +378,16 @@ public sealed class ConversationBuilder
                 if (_streamingItem is not null && items.Count > 0 && ReferenceEquals(items[^1], _streamingItem))
                 {
                     var matchPos = -1;
-                    for (var i = 0; i < _streamingBlocks.Count; i++)
-                    {
-                        if (_streamingBlocks[i].BlockIndex == textEv.ContentBlockIndex)
-                        {
-                            matchPos = i;
-                            break;
-                        }
-                    }
-
-                    if (matchPos < 0 && textEv.ContentBlockIndex < 0 && _streamingBlocks.Count > 0)
-                    {
-                        matchPos = 0;
-                    }
-
                     var trimmedIncoming = textEv.Text.Trim();
-                    if (matchPos < 0 && trimmedIncoming.Length > 0)
+                    if (trimmedIncoming.Length > 0)
                     {
                         for (var i = 0; i < _streamingBlocks.Count; i++)
                         {
+                            if (_streamingBlocks[i].IsFinalized)
+                            {
+                                continue;
+                            }
+
                             var blockTrimmed = _streamingBlocks[i].Buffer.ToString().Trim();
                             if (string.Equals(blockTrimmed, trimmedIncoming, StringComparison.Ordinal))
                             {
@@ -386,16 +395,50 @@ public sealed class ConversationBuilder
                                 break;
                             }
                         }
+
+                        if (matchPos < 0)
+                        {
+                            for (var i = 0; i < _streamingBlocks.Count; i++)
+                            {
+                                if (_streamingBlocks[i].IsFinalized)
+                                {
+                                    continue;
+                                }
+
+                                var blockTrimmed = _streamingBlocks[i].Buffer.ToString().Trim();
+                                if (blockTrimmed.Length > 0 &&
+                                    (trimmedIncoming.Contains(blockTrimmed, StringComparison.Ordinal) ||
+                                     blockTrimmed.Contains(trimmedIncoming, StringComparison.Ordinal)))
+                                {
+                                    matchPos = i;
+                                    break;
+                                }
+                            }
+                        }
                     }
 
-                    if (matchPos < 0 && _streamingBlocks.Count == 1 && trimmedIncoming.Length > 0)
+                    if (matchPos < 0 && textEv.ContentBlockIndex >= 0)
                     {
-                        var singleTrimmed = _streamingBlocks[0].Buffer.ToString().Trim();
-                        if (singleTrimmed.Length > 0 &&
-                            (trimmedIncoming.Contains(singleTrimmed, StringComparison.Ordinal) ||
-                             singleTrimmed.Contains(trimmedIncoming, StringComparison.Ordinal)))
+                        for (var i = 0; i < _streamingBlocks.Count; i++)
                         {
-                            matchPos = 0;
+                            if (!_streamingBlocks[i].IsFinalized &&
+                                _streamingBlocks[i].BlockIndex == textEv.ContentBlockIndex)
+                            {
+                                matchPos = i;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (matchPos < 0 && textEv.ContentBlockIndex < 0)
+                    {
+                        for (var i = 0; i < _streamingBlocks.Count; i++)
+                        {
+                            if (!_streamingBlocks[i].IsFinalized)
+                            {
+                                matchPos = i;
+                                break;
+                            }
                         }
                     }
 
@@ -404,10 +447,10 @@ public sealed class ConversationBuilder
                         _activeTurnFirstItem ??= _streamingItem;
                         _activeTurnHasResponse = true;
                         _activeTurnLastResponseTs = textEv.Timestamp;
-                        _streamingBlocks.RemoveAt(matchPos);
-                        _streamingBaseMarkdown = string.IsNullOrWhiteSpace(_streamingBaseMarkdown)
-                            ? textEv.Text
-                            : $"{_streamingBaseMarkdown}\n\n{textEv.Text}";
+                        var matched = _streamingBlocks[matchPos];
+                        matched.Buffer.Clear();
+                        matched.Buffer.Append(textEv.Text);
+                        matched.IsFinalized = true;
                         _streamingItem.LastUpdatedUtc = DateTimeOffset.UtcNow;
                         _streamingItem.Markdown = ComposeStreamingMarkdown();
                         if (!EnableLiveReveal)
@@ -415,7 +458,17 @@ public sealed class ConversationBuilder
                             _streamingItem.RevealedLength = _streamingItem.Markdown.Length;
                         }
 
-                        if (_streamingBlocks.Count == 0)
+                        var hasPendingBlock = false;
+                        for (var i = 0; i < _streamingBlocks.Count; i++)
+                        {
+                            if (!_streamingBlocks[i].IsFinalized)
+                            {
+                                hasPendingBlock = true;
+                                break;
+                            }
+                        }
+
+                        if (!hasPendingBlock)
                         {
                             FinalizeStreaming(recordUnmatched: false);
                         }
