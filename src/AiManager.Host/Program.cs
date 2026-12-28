@@ -1,6 +1,11 @@
 using System.Runtime.InteropServices;
 using AiManager.Host;
 
+if (ChatCommands.IsCommand(args.FirstOrDefault()))
+{
+    return await ChatCommands.RunAsync(args);
+}
+
 var socketPath = HostPaths.GetDefaultSocketPath();
 for (var i = 0; i < args.Length - 1; i++)
 {

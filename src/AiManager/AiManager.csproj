@@ -40,5 +40,8 @@
     <Compile Include="..\AiManager.Host\HostProtocol.cs" Link="Services\HostProtocol.cs" />
     <Compile Include="..\AiManager.Host\HostedClaudeSession.cs" Link="Services\HostedClaudeSession.cs" />
     <Compile Include="..\AiManager.Host\AgentHostServer.cs" Link="Services\AgentHostServer.cs" />
+    <Compile Include="..\AiManager.Host\ChatCommands.cs" Link="Services\ChatCommands.cs" />
+    <Compile Include="..\AiManager.Host\ChatStarter.cs" Link="Services\ChatStarter.cs" />
+    <Compile Include="..\AiManager.Host\SavedChats.cs" Link="Services\SavedChats.cs" />
   </ItemGroup>
 </Project>

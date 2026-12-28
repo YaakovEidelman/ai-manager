@@ -75,68 +75,9 @@ public sealed class HostedClaudeSession : IAsyncDisposable
         };
 
         var isCustomRawCommand = args.RawCommandArgs is { Count: > 0 };
-        if (isCustomRawCommand)
+        foreach (var arg in isCustomRawCommand ? args.RawCommandArgs! : BuildClaudeArguments(args))
         {
-            foreach (var arg in args.RawCommandArgs!)
-            {
-                psi.ArgumentList.Add(arg);
-            }
-        }
-        else
-        {
-            psi.ArgumentList.Add("-p");
-            psi.ArgumentList.Add("--input-format");
-            psi.ArgumentList.Add("stream-json");
-            psi.ArgumentList.Add("--output-format");
-            psi.ArgumentList.Add("stream-json");
-            psi.ArgumentList.Add("--verbose");
-            psi.ArgumentList.Add("--include-partial-messages");
-            psi.ArgumentList.Add("--permission-prompt-tool");
-            psi.ArgumentList.Add("stdio");
-            psi.ArgumentList.Add(args.EnableChrome ? "--chrome" : "--no-chrome");
-            if (!string.IsNullOrWhiteSpace(args.PermissionMode))
-            {
-                var normalizedMode = string.Equals(args.PermissionMode, "default", StringComparison.OrdinalIgnoreCase)
-                    ? "manual"
-                    : args.PermissionMode.Trim();
-                psi.ArgumentList.Add("--permission-mode");
-                psi.ArgumentList.Add(normalizedMode);
-            }
-
-            if (!string.IsNullOrWhiteSpace(args.Model) &&
-                !string.Equals(args.Model.Trim(), "default", StringComparison.OrdinalIgnoreCase))
-            {
-                psi.ArgumentList.Add("--model");
-                psi.ArgumentList.Add(args.Model.Trim());
-            }
-
-            if (!string.IsNullOrWhiteSpace(args.EffortLevel))
-            {
-                var normalizedEffort = args.EffortLevel.Trim().ToLowerInvariant();
-                if (normalizedEffort is not ("auto" or "default"))
-                {
-                    psi.ArgumentList.Add("--effort");
-                    psi.ArgumentList.Add(normalizedEffort);
-                }
-            }
-
-            psi.ArgumentList.Add("--forward-subagent-text");
-
-            if (args.DisableHooks)
-            {
-                psi.ArgumentList.Add("--settings");
-                psi.ArgumentList.Add("""{"disableAllHooks":true,"terminalProgressBarEnabled":false}""");
-            }
-
-            if (!string.IsNullOrWhiteSpace(args.ResumeSessionId))
-            {
-                psi.ArgumentList.Add("--resume");
-                psi.ArgumentList.Add(args.ResumeSessionId);
-                if (args.ForkSession)
-                {
-                    psi.ArgumentList.Add("--fork-session");
-                }
-            }
+            psi.ArgumentList.Add(arg);
         }
 
         SanitizeChildEnvironment(psi.Environment);
@@ -181,6 +122,66 @@ public sealed class HostedClaudeSession : IAsyncDisposable
             });
             await SendLineAsync(initPayload, null, null).ConfigureAwait(false);
         }
+    }
+
+    public static List<string> BuildClaudeArguments(HostStartSessionArgs args)
+    {
+        List<string> result = [];
+        result.Add("-p");
+        result.Add("--input-format");
+        result.Add("stream-json");
+        result.Add("--output-format");
+        result.Add("stream-json");
+        result.Add("--verbose");
+        result.Add("--include-partial-messages");
+        result.Add("--permission-prompt-tool");
+        result.Add("stdio");
+        result.Add(args.EnableChrome ? "--chrome" : "--no-chrome");
+        if (!string.IsNullOrWhiteSpace(args.PermissionMode))
+        {
+            var normalizedMode = string.Equals(args.PermissionMode, "default", StringComparison.OrdinalIgnoreCase)
+                ? "manual"
+                : args.PermissionMode.Trim();
+            result.Add("--permission-mode");
+            result.Add(normalizedMode);
+        }
+
+        if (!string.IsNullOrWhiteSpace(args.Model) &&
+            !string.Equals(args.Model.Trim(), "default", StringComparison.OrdinalIgnoreCase))
+        {
+            result.Add("--model");
+            result.Add(args.Model.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(args.EffortLevel))
+        {
+            var normalizedEffort = args.EffortLevel.Trim().ToLowerInvariant();
+            if (normalizedEffort is not ("auto" or "default"))
+            {
+                result.Add("--effort");
+                result.Add(normalizedEffort);
+            }
+        }
+
+        result.Add("--forward-subagent-text");
+
+        if (args.DisableHooks)
+        {
+            result.Add("--settings");
+            result.Add("""{"disableAllHooks":true,"terminalProgressBarEnabled":false}""");
+        }
+
+        if (!string.IsNullOrWhiteSpace(args.ResumeSessionId))
+        {
+            result.Add("--resume");
+            result.Add(args.ResumeSessionId);
+            if (args.ForkSession)
+            {
+                result.Add("--fork-session");
+            }
+        }
+
+        return result;
     }
 
     public async Task<HostBufferedStdinEvent?> SendLineAsync(

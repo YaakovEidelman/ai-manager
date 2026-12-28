@@ -1,0 +1,165 @@
+using System.Text.Json;
+using AiManager.Services;
+
+namespace AiManager.Host;
+
+public sealed record NewChat(string Name, string Folder, string Prompt)
+{
+    public string? Group { get; init; }
+    public bool Wait { get; init; }
+    public bool NoPrompts { get; init; }
+    public TimeSpan Timeout { get; init; } = TimeSpan.FromMinutes(30);
+    public IReadOnlyList<string> ClaudeArguments { get; init; } = [];
+}
+
+public sealed record ChatDefaults(
+    string ClaudePath,
+    string? PermissionMode = null,
+    bool EnableChrome = true,
+    bool DisableHooks = true,
+    Dictionary<string, string>? Environment = null);
+
+public sealed record StartedChat(string AgentId, string SessionId, bool? Answered = null, bool? IsError = null, string? Answer = null);
+
+public sealed class ChatStarter(SavedChats chats, AgentHostClient host, ChatDefaults defaults)
+{
+    public async Task<StartedChat> StartAsync(NewChat chat)
+    {
+        var agentId = Guid.NewGuid().ToString("N")[..12];
+        var sessionId = Guid.NewGuid().ToString();
+        var ended = new TaskCompletionSource<StartedChat>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void EndWithout(string reason) => ended.TrySetResult(new StartedChat(agentId, sessionId, Answered: false, IsError: true, reason));
+
+        host.RawLineReceived += (id, line) =>
+        {
+            if (id == agentId && ReadAnswer(line) is { } answer)
+            {
+                ended.TrySetResult(new StartedChat(agentId, sessionId, Answered: true, answer.IsError, answer.Text));
+            }
+        };
+        host.SessionExited += (id, _, stderr) =>
+        {
+            if (id == agentId)
+            {
+                EndWithout(string.IsNullOrWhiteSpace(stderr) ? "Claude closed before answering." : stderr.Trim());
+            }
+        };
+        host.Disconnected += () => EndWithout("The host closed.");
+
+        await SaveAsync(agentId, sessionId, chat);
+        try
+        {
+            await host.StartSessionAsync(new HostStartSessionArgs
+            {
+                AgentId = agentId,
+                ClaudePath = defaults.ClaudePath,
+                WorkingDirectory = chat.Folder,
+                ExtraEnvironment = defaults.Environment,
+                RawCommandArgs = BuildArguments(chat, sessionId)
+            });
+            await host.SendLineAsync(agentId, JsonSerializer.Serialize(new
+            {
+                type = "control_request",
+                request_id = $"init_{Guid.NewGuid():N}",
+                request = new { subtype = "initialize" }
+            }));
+            await host.SendLineAsync(
+                agentId,
+                JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content = chat.Prompt } }),
+                userMessageText: chat.Prompt);
+        }
+        catch
+        {
+            await CloseAsync(agentId);
+            throw;
+        }
+
+        if (!chat.Wait)
+        {
+            return new StartedChat(agentId, sessionId);
+        }
+
+        StartedChat result;
+        try
+        {
+            result = await ended.Task.WaitAsync(chat.Timeout);
+        }
+        catch (TimeoutException)
+        {
+            result = new StartedChat(agentId, sessionId, Answered: false, IsError: true, "Claude took too long.");
+        }
+
+        await CloseAsync(agentId);
+        return result;
+    }
+
+    public List<string> BuildArguments(NewChat chat, string sessionId)
+    {
+        var arguments = HostedClaudeSession.BuildClaudeArguments(new HostStartSessionArgs
+        {
+            DisableHooks = defaults.DisableHooks,
+            EnableChrome = defaults.EnableChrome,
+            PermissionMode = chat.ClaudeArguments.Contains("--permission-mode") ? null : defaults.PermissionMode
+        });
+        if (chat.ClaudeArguments.Contains("--chrome") || chat.ClaudeArguments.Contains("--no-chrome"))
+        {
+            arguments.RemoveAll(argument => argument is "--chrome" or "--no-chrome");
+        }
+
+        if (chat.NoPrompts)
+        {
+            arguments.RemoveRange(arguments.IndexOf("--permission-prompt-tool"), 2);
+        }
+
+        return [.. arguments, "--session-id", sessionId, .. chat.ClaudeArguments];
+    }
+
+    private async Task SaveAsync(string agentId, string sessionId, NewChat chat)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            chats.Add(agentId, chat.Name, chat.Group, chat.Folder, sessionId);
+            await host.NotifyAgentsChangedAsync();
+            await Task.Delay(500);
+            if (chats.Contains(agentId))
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException("The chat could not be added to the list.");
+    }
+
+    private async Task CloseAsync(string agentId)
+    {
+        try
+        {
+            await host.StopSessionAsync(agentId);
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException)
+        {
+        }
+
+        chats.MarkDone(agentId);
+        await host.NotifyAgentsChangedAsync();
+    }
+
+    private static (bool IsError, string Text)? ReadAnswer(string line)
+    {
+        if (!line.Contains("\"result\"", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.Parse(line);
+        var root = document.RootElement;
+        if (!root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "result")
+        {
+            return null;
+        }
+
+        var isError = root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True;
+        var text = root.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.String ? result.GetString()! : "";
+        return (isError, text);
+    }
+}

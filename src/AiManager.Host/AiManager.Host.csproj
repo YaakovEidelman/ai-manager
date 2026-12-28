@@ -14,4 +14,10 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\AiManager\Services\AgentHostClient.cs" Link="Shared\AgentHostClient.cs" />
+    <Compile Include="..\AiManager\Services\ClaudeLocator.cs" Link="Shared\ClaudeLocator.cs" />
+    <Compile Include="..\AiManager\Services\PlatformPaths.cs" Link="Shared\PlatformPaths.cs" />
+  </ItemGroup>
 </Project>
