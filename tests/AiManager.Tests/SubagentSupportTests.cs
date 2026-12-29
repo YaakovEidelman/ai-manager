@@ -76,7 +76,8 @@ public sealed class SubagentSupportTests
         Assert.Equal("Auth looks solid.", Assert.IsType<AssistantMessageItem>(sub.Items[2]).Markdown);
 
         Assert.Single(agent.Items);
-        Assert.IsType<ToolActivityGroupItem>(agent.Items[0]);
+        var parentToolGroup = Assert.IsType<ToolActivityGroupItem>(agent.Items[0]);
+        Assert.Single(parentToolGroup.Entries);
 
         agent.ApplyStreamEventForTesting(new SubagentUpdatedEvent("task_sub1", "toolu_sub1", "completed", "Done checking"));
         Assert.Equal(AgentStatus.Done, sub.Status);

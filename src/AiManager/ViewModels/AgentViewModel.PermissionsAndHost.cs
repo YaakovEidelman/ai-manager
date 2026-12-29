@@ -53,14 +53,15 @@ public sealed partial class AgentViewModel : ObservableObject
 
         var proc = _process;
         var hasRemainingPrompt = HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false };
-        Status = hasRemainingPrompt
-            ? AgentStatus.NeedsYou
-            : (proc is { IsRunning: false } ? AgentStatus.Done : AgentStatus.Working);
+        Status = GetStatusAfterPromptResolution();
         if (!hasRemainingPrompt && Status != AgentStatus.Working)
         {
             _parentWasWorkingBeforePrompt = false;
         }
-        IsViewed = false;
+        if (Status != AgentStatus.Done)
+        {
+            IsViewed = false;
+        }
         SyncRecord();
 
         if (proc is { IsRunning: true })
@@ -104,14 +105,15 @@ public sealed partial class AgentViewModel : ObservableObject
 
         var hasRemainingForSubmit = HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false };
         var aliveForSubmit = _process is { IsRunning: true };
-        Status = hasRemainingForSubmit
-            ? AgentStatus.NeedsYou
-            : (_process is { IsRunning: false } ? AgentStatus.Done : AgentStatus.Working);
+        Status = GetStatusAfterPromptResolution();
         if (!hasRemainingForSubmit && Status != AgentStatus.Working)
         {
             _parentWasWorkingBeforePrompt = false;
         }
-        IsViewed = false;
+        if (Status != AgentStatus.Done)
+        {
+            IsViewed = false;
+        }
         SyncRecord();
         ConversationUpdated?.Invoke();
 
@@ -149,14 +151,15 @@ public sealed partial class AgentViewModel : ObservableObject
 
         var hasRemainingForCancel = HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false };
         var aliveForCancel = _process is { IsRunning: true };
-        Status = hasRemainingForCancel
-            ? AgentStatus.NeedsYou
-            : (_process is { IsRunning: false } ? AgentStatus.Done : AgentStatus.Working);
+        Status = GetStatusAfterPromptResolution();
         if (!hasRemainingForCancel && Status != AgentStatus.Working)
         {
             _parentWasWorkingBeforePrompt = false;
         }
-        IsViewed = false;
+        if (Status != AgentStatus.Done)
+        {
+            IsViewed = false;
+        }
         SyncRecord();
         ConversationUpdated?.Invoke();
 
@@ -615,11 +618,14 @@ public sealed partial class AgentViewModel : ObservableObject
         }
 
         var terminalSubagentIds = new HashSet<string>(StringComparer.Ordinal);
+        var permissionLineIndices = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lineTimestamps = new DateTimeOffset?[payload.BufferedLines.Count];
         var lastTurnResultLineIndex = -1;
         var replayStartLineIndex = 0;
         for (var lineIdx = 0; lineIdx < payload.BufferedLines.Count; lineIdx++)
         {
             var rawLine = payload.BufferedLines[lineIdx];
+            lineTimestamps[lineIdx] = ClaudeProtocol.TryExtractLineTimestamp(rawLine);
             var parsedEvents = ClaudeProtocol.ParseStreamLine(rawLine);
             parsedLines.Add((rawLine, parsedEvents));
 
@@ -633,6 +639,9 @@ public sealed partial class AgentViewModel : ObservableObject
                         {
                             replayStartLineIndex = lineIdx;
                         }
+                        break;
+                    case PermissionControlRequestEvent permEv when !string.IsNullOrWhiteSpace(permEv.Prompt.RequestId):
+                        permissionLineIndices[permEv.Prompt.RequestId] = lineIdx;
                         break;
                     case ToolResultEvent trEv when !string.IsNullOrWhiteSpace(trEv.ToolUseId):
                         completedToolUseIds.Add(trEv.ToolUseId);
@@ -738,7 +747,16 @@ public sealed partial class AgentViewModel : ObservableObject
                 var clampedDelay = Math.Clamp(delaySeconds, 0, 60);
                 foreach (var pending in _permissions.Pending.Where(p => !p.IsResolved).ToList())
                 {
-                    StartAutoApprovePermission(pending, clampedDelay);
+                    if (ShouldAutoApproveReplayedPermission(
+                            pending,
+                            permissionLineIndices,
+                            lineTimestamps,
+                            lastTurnResultLineIndex,
+                            wasStatus,
+                            endedWithTurnResult))
+                    {
+                        StartAutoApprovePermission(pending, clampedDelay);
+                    }
                 }
             }
         }
@@ -950,9 +968,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (resolvedAny && !HasAnyUnresolvedPermission() && PendingQuestion is not { IsResolved: false } && Status == AgentStatus.NeedsYou)
         {
-            Status = _process is { IsRunning: false }
-                ? AgentStatus.Done
-                : AgentStatus.Working;
+            Status = GetStatusAfterPromptResolution();
             if (Status != AgentStatus.Working)
             {
                 _parentWasWorkingBeforePrompt = false;
@@ -963,6 +979,82 @@ public sealed partial class AgentViewModel : ObservableObject
                 SyncRecord();
             }
         }
+    }
+
+    private static readonly TimeSpan MaxReplayAutoApproveAge = TimeSpan.FromMinutes(2);
+
+    private AgentStatus GetStatusAfterPromptResolution()
+    {
+        if (HasAnyUnresolvedPermission() || PendingQuestion is { IsResolved: false })
+        {
+            return AgentStatus.NeedsYou;
+        }
+
+        if (_process is { IsRunning: false } || !_parentWasWorkingBeforePrompt)
+        {
+            return AgentStatus.Done;
+        }
+
+        return AgentStatus.Working;
+    }
+
+    private static DateTimeOffset? TryGetEffectiveBufferedLineTimestamp(DateTimeOffset?[] lineTimestamps, int lineIdx)
+    {
+        if (lineIdx >= 0 && lineIdx < lineTimestamps.Length && lineTimestamps[lineIdx] is { } exact)
+        {
+            return exact;
+        }
+
+        for (var i = Math.Min(lineIdx - 1, lineTimestamps.Length - 1); i >= 0; i--)
+        {
+            if (lineTimestamps[i] is { } prev)
+            {
+                return prev;
+            }
+        }
+
+        for (var i = Math.Max(lineIdx + 1, 0); i < lineTimestamps.Length; i++)
+        {
+            if (lineTimestamps[i] is { } next)
+            {
+                return next;
+            }
+        }
+
+        return null;
+    }
+
+    private bool ShouldAutoApproveReplayedPermission(
+        PermissionPromptItem pending,
+        Dictionary<string, int> permissionLineIndices,
+        DateTimeOffset?[] lineTimestamps,
+        int lastTurnResultLineIndex,
+        AgentStatus wasStatus,
+        bool endedWithTurnResult)
+    {
+        if (wasStatus == AgentStatus.Done && endedWithTurnResult)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(pending.RequestId) ||
+            !permissionLineIndices.TryGetValue(pending.RequestId, out var promptLineIdx))
+        {
+            return false;
+        }
+
+        if (promptLineIdx < lastTurnResultLineIndex)
+        {
+            return false;
+        }
+
+        if (TryGetEffectiveBufferedLineTimestamp(lineTimestamps, promptLineIdx) is { } ts &&
+            UtcNowProvider() - ts > MaxReplayAutoApproveAge)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private bool ResetResolvedPermissionSubagents(IReadOnlyList<PermissionPromptItem> resolvedPerms)
@@ -1089,9 +1181,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
         if (resolvedAny && !HasAnyUnresolvedPermission() && PendingQuestion is not { IsResolved: false } && Status == AgentStatus.NeedsYou)
         {
-            Status = _process is { IsRunning: false }
-                ? AgentStatus.Done
-                : AgentStatus.Working;
+            Status = GetStatusAfterPromptResolution();
             if (Status != AgentStatus.Working)
             {
                 _parentWasWorkingBeforePrompt = false;

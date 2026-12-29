@@ -572,7 +572,7 @@ public sealed class FullFeatureRobustnessTests
 
         agent.ApplyStreamEventForTesting(new ToolResultEvent("tu_bg_cmd", false, "done", "tu_sub"));
         Assert.Equal(AgentStatus.Working, sub.Status);
-        Assert.Equal(AgentStatus.Working, agent.Status);
+        Assert.Equal(AgentStatus.Done, agent.Status);
     }
 
     [Fact]

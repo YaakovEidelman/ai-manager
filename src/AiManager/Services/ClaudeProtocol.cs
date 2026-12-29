@@ -2521,9 +2521,35 @@ public static class ClaudeProtocol
         return clean[..(maxLen - 1)] + "…";
     }
 
+    public static DateTimeOffset? TryExtractLineTimestamp(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line) ||
+            (!line.Contains("\"timestamp\"", StringComparison.Ordinal) &&
+             !line.Contains("\"written_at\"", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var ts = GetString(doc.RootElement, "timestamp") ?? GetString(doc.RootElement, "written_at");
+            return DateTimeOffset.TryParse(ts, out var parsed) ? parsed : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static DateTimeOffset GetTimestamp(JsonElement root)
     {
-        var ts = GetString(root, "timestamp");
+        var ts = GetString(root, "timestamp") ?? GetString(root, "written_at");
         return DateTimeOffset.TryParse(ts, out var parsed) ? parsed : DateTimeOffset.UtcNow;
     }
 

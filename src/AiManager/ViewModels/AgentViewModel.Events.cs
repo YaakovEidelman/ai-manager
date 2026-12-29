@@ -253,7 +253,8 @@ public sealed partial class AgentViewModel : ObservableObject
 
             case RemoteControlCapabilitiesEvent capEv:
                 var shouldAutoEnable = _autoRemoteControlPreference ?? capEv.AutoEnable;
-                if (capEv.Available &&
+                if (!_isReplayingHostBuffer &&
+                    capEv.Available &&
                     shouldAutoEnable &&
                     !IsBedrock &&
                     !IsRemoteControlConnected &&
@@ -454,11 +455,11 @@ public sealed partial class AgentViewModel : ObservableObject
 
                 _permissions.TryAddPending(permEv.Prompt);
                 PendingPermission = permEv.Prompt;
-                if (Status == AgentStatus.Working)
+                if (string.IsNullOrWhiteSpace(permEv.Prompt.ParentToolUseId) || Status == AgentStatus.Working)
                 {
                     _parentWasWorkingBeforePrompt = true;
                 }
-                else if (Status == AgentStatus.Done && !string.IsNullOrWhiteSpace(permEv.Prompt.ParentToolUseId))
+                else if (Status == AgentStatus.Done)
                 {
                     _parentWasWorkingBeforePrompt = false;
                 }
@@ -508,11 +509,11 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 PendingQuestion = questionEv.Prompt;
-                if (Status == AgentStatus.Working)
+                if (string.IsNullOrWhiteSpace(questionEv.Prompt.ParentToolUseId) || Status == AgentStatus.Working)
                 {
                     _parentWasWorkingBeforePrompt = true;
                 }
-                else if (Status == AgentStatus.Done && !string.IsNullOrWhiteSpace(questionEv.Prompt.ParentToolUseId))
+                else if (Status == AgentStatus.Done)
                 {
                     _parentWasWorkingBeforePrompt = false;
                 }

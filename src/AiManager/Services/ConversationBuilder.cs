@@ -559,6 +559,11 @@ public sealed class ConversationBuilder
 
             case ToolUseEvent toolEv:
                 FinalizeStreaming();
+                if (!_acceptSubagentEvents && !string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
+                {
+                    return;
+                }
+
                 if (!_seenUuids.Add(toolEv.Uuid))
                 {
                     return;

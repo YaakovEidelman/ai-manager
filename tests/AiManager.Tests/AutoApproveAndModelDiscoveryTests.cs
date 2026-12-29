@@ -329,7 +329,8 @@ public sealed class AutoApproveAndModelDiscoveryTests
         await Task.Delay(120);
         Assert.True(bgPerm.Prompt.IsResolved);
         Assert.Equal("auto-allowed", bgPerm.Prompt.ResolutionText);
-        Assert.Equal(AgentStatus.Working, agent.Status);
+        Assert.Equal(AgentStatus.Done, agent.Status);
+        Assert.Equal(AgentStatus.Working, Assert.Single(agent.Subagents).Status);
     }
 
     [Fact]
@@ -363,7 +364,8 @@ public sealed class AutoApproveAndModelDiscoveryTests
         Assert.True(perm2.Prompt.IsResolved);
         Assert.Equal("auto-allowed", perm2.Prompt.ResolutionText);
         Assert.Null(agent.PendingPermission);
-        Assert.Equal(AgentStatus.Working, agent.Status);
+        Assert.Equal(AgentStatus.Done, agent.Status);
+        Assert.All(agent.Subagents, s => Assert.Equal(AgentStatus.Working, s.Status));
     }
 
     [Fact]
@@ -873,5 +875,201 @@ public sealed class AutoApproveAndModelDiscoveryTests
         Assert.Equal("thinking: low", agent.EffortLevelLabel);
 
         Assert.Contains("thinking: low", agent.ContextTooltip);
+    }
+
+    [Fact]
+    public async Task AttachToHostSession_DoesNotLeakSubagentToolsOrMarkFinishedChatUnread()
+    {
+        var changedCount = 0;
+        var agent = new AgentViewModel(
+            new AgentRecord
+            {
+                Id = "a-sub-leak",
+                Name = "finished",
+                SessionId = "sess-leak",
+                WorkingDirectory = Environment.CurrentDirectory,
+                Status = AgentStatus.Done,
+                IsViewed = true
+            },
+            _ => changedCount++,
+            _ => { },
+            a => a());
+
+        var existingUser = new UserMessageItem { Text = "Start", Timestamp = DateTimeOffset.UtcNow.AddMinutes(-5) };
+        var existingReply = new AssistantMessageItem { Markdown = "All done.", Timestamp = DateTimeOffset.UtcNow.AddMinutes(-4) };
+        agent.Items.Add(existingUser);
+        agent.Items.Add(existingReply);
+
+        var initLine = """{"type":"system","subtype":"init","session_id":"sess-leak"}""";
+        var subToolLine = """{"type":"assistant","uuid":"a_sub_tool","parent_tool_use_id":"toolu_sub_parent","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_sub_read","name":"Read","input":{"file_path":"secret.cs"}}]}}""";
+        var resultLine = """{"type":"result","subtype":"success","is_error":false,"session_id":"sess-leak","terminal_reason":"completed","result":"All done."}""";
+
+        await using var hostClient = new AgentHostClient();
+        agent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-sub-leak",
+            ClaudeSessionId = "sess-leak",
+            IsRunning = true,
+            BufferedLines = [initLine, subToolLine, resultLine],
+            BufferedStdinEvents = []
+        });
+
+        Assert.Equal(2, agent.Items.Count);
+        Assert.DoesNotContain(agent.Items, i => i is ToolActivityGroupItem);
+        Assert.Equal(AgentStatus.Done, agent.Status);
+        Assert.True(agent.IsViewed);
+        Assert.Equal(0, changedCount);
+    }
+
+    [Fact]
+    public async Task AttachToHostSession_DoesNotAutoApproveReplayedPromptBeforeLastTurnResult()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord
+            {
+                Id = "a-stale-turn",
+                Name = "migrations",
+                WorkingDirectory = Environment.CurrentDirectory,
+                Status = AgentStatus.Done,
+                IsViewed = true
+            },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 0));
+
+        var bgSubStartLine = """{"type":"system","subtype":"task_started","task_id":"sub_bg_1","tool_use_id":"sub_bg_1","description":"bg worker","subagent_type":"general-purpose","is_backgrounded":true,"spawn_depth":1}""";
+        var subPermLine = """{"type":"control_request","request_id":"req_sub_before_result","request":{"subtype":"can_use_tool","tool_name":"Bash","parent_tool_use_id":"sub_bg_1","tool_use_id":"toolu_sub_bg_1","input":{"command":"git status"}}}""";
+        var resultLine = """{"type":"result","subtype":"success","is_error":false,"session_id":"sess-stale-turn","terminal_reason":"completed","result":"finished main turn"}""";
+
+        await using var hostClient = new AgentHostClient();
+        agent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-stale-turn",
+            ClaudeSessionId = "sess-stale-turn",
+            IsRunning = true,
+            BufferedLines = [bgSubStartLine, subPermLine, resultLine],
+            BufferedStdinEvents = []
+        });
+
+        await Task.Delay(50);
+        var prompt = Assert.Single(agent.Items.OfType<PermissionPromptItem>());
+        Assert.Equal("req_sub_before_result", prompt.RequestId);
+        Assert.False(prompt.IsResolved);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+    }
+
+    [Fact]
+    public async Task AttachToHostSession_DoesNotAutoApproveStalePermissionByWrittenAtTimestamp()
+    {
+        var now = new DateTimeOffset(2026, 12, 29, 14, 41, 30, TimeSpan.Zero);
+        var agent = new AgentViewModel(
+            new AgentRecord
+            {
+                Id = "a-stale-ts",
+                Name = "old-prompt",
+                WorkingDirectory = Environment.CurrentDirectory,
+                Status = AgentStatus.Working
+            },
+            _ => { },
+            _ => { },
+            a => a(),
+            getAutoApproveSettings: () => (true, 0))
+        {
+            UtcNowProvider = () => now
+        };
+
+        var oldNeighborLine = """{"type":"system","subtype":"status","status":"requesting","written_at":"2026-12-28T22:07:00Z"}""";
+        var stalePermLine = """{"type":"control_request","request_id":"req_stale_ts","request":{"subtype":"can_use_tool","tool_name":"Bash","parent_tool_use_id":"sub_bg_old","tool_use_id":"toolu_stale_ts","input":{"command":"git push"}}}""";
+
+        await using var hostClient = new AgentHostClient();
+        agent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-stale-ts",
+            IsRunning = true,
+            BufferedLines = [oldNeighborLine, stalePermLine],
+            BufferedStdinEvents = []
+        });
+
+        await Task.Delay(50);
+        var prompt = Assert.Single(agent.Items.OfType<PermissionPromptItem>());
+        Assert.Equal("req_stale_ts", prompt.RequestId);
+        Assert.False(prompt.IsResolved);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+    }
+
+    [Fact]
+    public async Task ResolvingBackgroundSubagentPromptOnDoneParent_KeepsParentDoneAndViewed()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord
+            {
+                Id = "a-bg-done",
+                Name = "bg-parent",
+                WorkingDirectory = Environment.CurrentDirectory,
+                Status = AgentStatus.Done,
+                IsViewed = true
+            },
+            _ => { },
+            _ => { },
+            a => a());
+
+        agent.ApplyStreamEventForTesting(new ToolUseEvent("tu_sub", new ToolCallEntry
+        {
+            ToolUseId = "sub_bg_perm",
+            ToolName = "Agent",
+            Category = ToolCategory.Subagent,
+            Target = "background worker",
+            SubagentType = "Explore",
+            SubagentRunInBackground = true
+        }, DateTimeOffset.UtcNow));
+        agent.ApplyStreamEventForTesting(new TurnResultEvent("sess-bg", false, "success", "end_turn", "done"));
+        agent.IsViewed = true;
+        Assert.Equal(AgentStatus.Done, agent.Status);
+
+        var subEv = CreatePermissionEvent("req_bg_sub", "sub_bg_perm");
+        agent.ApplyStreamEventForTesting(subEv);
+        Assert.Equal(AgentStatus.NeedsYou, agent.Status);
+        var sub = Assert.Single(agent.Subagents);
+        Assert.Equal(AgentStatus.NeedsYou, sub.Status);
+
+        await agent.RespondPermissionCoreAsync(subEv.Prompt, allow: true, always: false, isAutoApproved: false);
+        Assert.True(subEv.Prompt.IsResolved);
+        Assert.Equal(AgentStatus.Working, sub.Status);
+        Assert.Equal(AgentStatus.Done, agent.Status);
+        Assert.True(agent.IsViewed);
+    }
+
+    [Fact]
+    public async Task AttachToHostSession_DoesNotEnableRemoteControlDuringReplay()
+    {
+        var agent = new AgentViewModel(
+            new AgentRecord
+            {
+                Id = "a-rc-replay",
+                Name = "rc-replay",
+                WorkingDirectory = Environment.CurrentDirectory,
+                Status = AgentStatus.Done,
+                IsViewed = true
+            },
+            _ => { },
+            _ => { },
+            a => a());
+
+        var rcCapLine = """{"type":"control_response","response":{"subtype":"success","request_id":"init_rc","response":{"remote_control_available":true,"remote_control_auto_enable":true}}}""";
+        var resultLine = """{"type":"result","subtype":"success","is_error":false,"session_id":"sess-rc","terminal_reason":"completed","result":"ok"}""";
+
+        await using var hostClient = new AgentHostClient();
+        agent.AttachToHostSession(hostClient, new HostAttachPayload
+        {
+            AgentId = "a-rc-replay",
+            ClaudeSessionId = "sess-rc",
+            IsRunning = true,
+            BufferedLines = [rcCapLine, resultLine],
+            BufferedStdinEvents = []
+        });
+
+        Assert.False(agent.IsRemoteControlConnecting);
+        Assert.False(agent.IsRemoteControlConnected);
     }
 }
