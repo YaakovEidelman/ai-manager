@@ -61,7 +61,8 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         bool noSessionPersistence = false,
         string? appendSystemPrompt = null,
         string? tools = null,
-        string? allowedTools = null)
+        string? allowedTools = null,
+        IReadOnlyList<string>? additionalDirectories = null)
     {
         if (IsRunning)
         {
@@ -86,7 +87,10 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
                     : null,
                 EnableChrome = enableChrome,
                 Model = model,
-                EffortLevel = effortLevel
+                EffortLevel = effortLevel,
+                AdditionalDirectories = additionalDirectories is { Count: > 0 }
+                    ? additionalDirectories.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d.Trim()).ToList()
+                    : null
             };
             try
             {
@@ -159,6 +163,18 @@ public sealed class ClaudeAgentProcess : IAsyncDisposable
         {
             psi.ArgumentList.Add("--settings");
             psi.ArgumentList.Add("""{"disableAllHooks":true,"terminalProgressBarEnabled":false}""");
+        }
+
+        if (additionalDirectories is { Count: > 0 })
+        {
+            foreach (var dir in additionalDirectories)
+            {
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    psi.ArgumentList.Add("--add-dir");
+                    psi.ArgumentList.Add(dir.Trim());
+                }
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(resumeSessionId))

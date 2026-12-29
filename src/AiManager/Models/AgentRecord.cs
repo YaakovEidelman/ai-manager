@@ -24,6 +24,7 @@ public sealed class AgentRecord
     public bool ShowCompletedSubagents { get; set; }
     public List<string>? ExpandedSubagentIds { get; set; }
     public List<string>? DismissedSubagentIds { get; set; }
+    public List<string>? AdditionalDirectories { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastViewedAtUtc { get; set; }

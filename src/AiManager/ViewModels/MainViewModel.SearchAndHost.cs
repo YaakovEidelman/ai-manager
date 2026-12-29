@@ -1386,6 +1386,11 @@ public sealed partial class MainViewModel : ObservableObject
                     existing.Record.LastViewedAtUtc = diskViewedUtc;
                 }
 
+                if (record.AdditionalDirectories is { Count: > 0 })
+                {
+                    existing.Record.AdditionalDirectories = new List<string>(record.AdditionalDirectories);
+                }
+
                 existing.MergeDismissedSubagentIds(record.DismissedSubagentIds);
                 if (!string.IsNullOrWhiteSpace(record.SessionId) && string.IsNullOrWhiteSpace(existing.SessionId))
                 {
@@ -1590,6 +1595,9 @@ public sealed partial class MainViewModel : ObservableObject
                     : null,
                 DismissedSubagentIds = a.Record.DismissedSubagentIds is { Count: > 0 }
                     ? new List<string>(a.Record.DismissedSubagentIds)
+                    : null,
+                AdditionalDirectories = a.Record.AdditionalDirectories is { Count: > 0 }
+                    ? new List<string>(a.Record.AdditionalDirectories)
                     : null,
                 CreatedAtUtc = a.Record.CreatedAtUtc,
                 UpdatedAtUtc = a.Record.UpdatedAtUtc,

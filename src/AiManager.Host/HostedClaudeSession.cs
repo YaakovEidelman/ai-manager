@@ -179,6 +179,18 @@ public sealed class HostedClaudeSession : IAsyncDisposable
             result.Add("""{"disableAllHooks":true,"terminalProgressBarEnabled":false}""");
         }
 
+        if (args.AdditionalDirectories is { Count: > 0 })
+        {
+            foreach (var dir in args.AdditionalDirectories)
+            {
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    result.Add("--add-dir");
+                    result.Add(dir.Trim());
+                }
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(args.ResumeSessionId))
         {
             result.Add("--resume");

@@ -1227,6 +1227,50 @@ public static class ClaudeProtocol
             }
         }
 
+        if (root.TryGetProperty("local_command_outcome", out var outcomeEl) &&
+            outcomeEl.ValueKind == JsonValueKind.Object &&
+            string.Equals(GetString(outcomeEl, "kind"), "unavailable_headless", StringComparison.Ordinal))
+        {
+            var unavailableParts = new List<string>();
+            foreach (var block in content.EnumerateArray())
+            {
+                if (block.ValueKind == JsonValueKind.Object &&
+                    string.Equals(GetString(block, "type"), "text", StringComparison.Ordinal))
+                {
+                    var text = GetString(block, "text");
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        unavailableParts.Add(text.Trim());
+                    }
+                }
+            }
+
+            if (unavailableParts.Count == 0)
+            {
+                var sourceXml = GetString(root, "local_command_source");
+                if (!string.IsNullOrWhiteSpace(sourceXml))
+                {
+                    var stripped = ExtractXmlTagValue(sourceXml, "local-command-stdout")
+                        ?? ExtractXmlTagValue(sourceXml, "local-command-stderr");
+                    if (!string.IsNullOrWhiteSpace(stripped))
+                    {
+                        unavailableParts.Add(stripped.Trim());
+                    }
+                }
+            }
+
+            var message = unavailableParts.Count > 0
+                ? string.Join(Environment.NewLine, unavailableParts)
+                : "This command isn't available in headless mode.";
+            events.Add(new SlashCommandOutputEvent(
+                $"{uuid}:unavailable",
+                $"{message}{Environment.NewLine}Use Ctrl+T (Open in Terminal) to run interactive CLI commands in Claude Code.",
+                true,
+                parentToolUseId,
+                timestamp));
+            return;
+        }
+
         var index = 0;
 
         foreach (var block in content.EnumerateArray())

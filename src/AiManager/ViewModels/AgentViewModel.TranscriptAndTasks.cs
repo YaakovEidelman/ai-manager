@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using AiManager.Host;
 using AiManager.Models;
@@ -471,7 +473,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 : defaultPermissionMode;
             var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-            await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv, enableChrome, Record.Model, Record.EffortLevel);
+            await proc.StartAsync(claudePath, WorkingDirectory, SessionId, disableHooks, false, effectiveMode, mergedEnv, enableChrome, Record.Model, Record.EffortLevel, additionalDirectories: Record.AdditionalDirectories);
             OnPropertyChanged(nameof(IsProcessRunning));
         }
         finally
@@ -521,7 +523,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 : defaultPermissionMode;
             var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
 
-            await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv, enableChrome, Record.Model, Record.EffortLevel);
+            await proc.StartAsync(claudePath, WorkingDirectory, sourceSessionId, disableHooks, true, effectiveMode, mergedEnv, enableChrome, Record.Model, Record.EffortLevel, additionalDirectories: Record.AdditionalDirectories);
             OnPropertyChanged(nameof(IsProcessRunning));
         }
         finally
@@ -1272,6 +1274,261 @@ public sealed partial class AgentViewModel : ObservableObject
         {
             handle.Stop();
         }
+    }
+
+    public SlashCommandItem AddLocalSlashCommandResult(
+        string commandName,
+        string arguments,
+        string description,
+        string output,
+        bool isError = false,
+        string? statusLabel = null)
+    {
+        var item = new SlashCommandItem
+        {
+            CommandName = commandName.StartsWith('/') ? commandName : $"/{commandName}",
+            Arguments = arguments,
+            Description = description,
+            Output = output,
+            IsRunning = false,
+            IsError = isError,
+            StatusLabel = statusLabel ?? (isError ? "failed" : "done"),
+            IsExpanded = true,
+            Timestamp = DateTimeOffset.UtcNow
+        };
+        Items.Add(item);
+        ConversationUpdated?.Invoke();
+        return item;
+    }
+
+    public async Task<SlashCommandItem> RunLocalClaudeCliAsync(
+        string commandName,
+        string arguments,
+        string description,
+        IReadOnlyList<string> cliArgs,
+        string claudePath,
+        IReadOnlyDictionary<string, string>? globalEnvironment,
+        Func<string, int, string>? formatFinalOutput = null)
+    {
+        var item = new SlashCommandItem
+        {
+            CommandName = commandName.StartsWith('/') ? commandName : $"/{commandName}",
+            Arguments = arguments,
+            Description = description,
+            Output = string.Empty,
+            IsRunning = true,
+            StatusLabel = "running...",
+            IsExpanded = true,
+            Timestamp = DateTimeOffset.UtcNow
+        };
+        Items.Add(item);
+        ConversationUpdated?.Invoke();
+
+        var effectiveWorkDir = !string.IsNullOrWhiteSpace(WorkingDirectory) && Directory.Exists(WorkingDirectory)
+            ? WorkingDirectory
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var psi = new ProcessStartInfo
+        {
+            FileName = claudePath,
+            WorkingDirectory = effectiveWorkDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        foreach (var arg in cliArgs)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        HostedClaudeSession.SanitizeChildEnvironment(psi.Environment);
+        var mergedEnv = EnvVarParser.Merge(globalEnvironment, Record.Environment);
+        if (mergedEnv is not null)
+        {
+            foreach (var (key, value) in mergedEnv)
+            {
+                if (!string.IsNullOrWhiteSpace(key) &&
+                    !string.Equals(key, "ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
+                {
+                    psi.Environment[key] = value;
+                }
+            }
+        }
+
+        psi.Environment.Remove("ANTHROPIC_API_KEY");
+        psi.Environment["NO_COLOR"] = "1";
+        psi.Environment["TERM"] = "dumb";
+
+        var combinedBuilder = new StringBuilder();
+        var exitCode = -1;
+        try
+        {
+            using var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start claude CLI.");
+            try
+            {
+                process.StandardInput.Close();
+            }
+            catch
+            {
+            }
+
+            void AppendLine(string raw)
+            {
+                var clean = LocalShellRunner.StripAnsi(raw);
+                lock (combinedBuilder)
+                {
+                    if (combinedBuilder.Length > 0)
+                    {
+                        combinedBuilder.AppendLine();
+                    }
+
+                    combinedBuilder.Append(clean);
+                    if (combinedBuilder.Length > MaxLocalShellOutputChars)
+                    {
+                        combinedBuilder.Remove(0, combinedBuilder.Length - MaxLocalShellOutputChars);
+                    }
+                }
+
+                _dispatch(() =>
+                {
+                    var next = string.IsNullOrEmpty(item.Output)
+                        ? clean
+                        : string.Concat(item.Output, Environment.NewLine, clean);
+                    if (next.Length > MaxLocalShellOutputChars)
+                    {
+                        var sliceStart = next.Length - MaxLocalShellOutputChars;
+                        var nl = next.IndexOf('\n', sliceStart);
+                        next = nl >= 0 && nl + 1 < next.Length ? next[(nl + 1)..] : next[sliceStart..];
+                    }
+
+                    item.Output = next;
+                    ConversationUpdated?.Invoke();
+                });
+            }
+
+            var stdoutTask = Task.Run(async () =>
+            {
+                while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                {
+                    AppendLine(line);
+                }
+            });
+            var stderrTask = Task.Run(async () =>
+            {
+                while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+                {
+                    AppendLine(line);
+                }
+            });
+
+            await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync()).ConfigureAwait(false);
+            exitCode = process.ExitCode;
+        }
+        catch (Exception ex)
+        {
+            var errText = ex.Message;
+            _dispatch(() =>
+            {
+                item.Output = string.IsNullOrWhiteSpace(item.Output)
+                    ? errText
+                    : $"{item.Output}{Environment.NewLine}{errText}";
+                item.IsRunning = false;
+                item.IsError = true;
+                item.StatusLabel = "failed";
+                ConversationUpdated?.Invoke();
+            });
+            return item;
+        }
+
+        string rawFinal;
+        lock (combinedBuilder)
+        {
+            rawFinal = combinedBuilder.ToString().Trim();
+        }
+
+        var finalOutput = formatFinalOutput is not null ? formatFinalOutput(rawFinal, exitCode) : rawFinal;
+        _dispatch(() =>
+        {
+            item.Output = finalOutput;
+            item.IsRunning = false;
+            item.IsError = exitCode != 0;
+            item.StatusLabel = exitCode == 0 ? "done" : $"exit {exitCode}";
+            ConversationUpdated?.Invoke();
+        });
+        return item;
+    }
+
+    public string BuildConversationMarkdownExport()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"# {Name}");
+        sb.AppendLine();
+        sb.AppendLine($"- Directory: `{WorkingDirectory}`");
+        if (!string.IsNullOrWhiteSpace(SessionId))
+        {
+            sb.AppendLine($"- Session: `{SessionId}`");
+        }
+
+        if (!string.IsNullOrWhiteSpace(ModelName))
+        {
+            sb.AppendLine($"- Model: `{ModelName}`");
+        }
+
+        sb.AppendLine($"- Exported: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+        sb.AppendLine();
+
+        foreach (var item in Items)
+        {
+            switch (item)
+            {
+                case UserMessageItem userMsg:
+                    sb.AppendLine(userMsg.IsSystemNotice ? "### Notice" : "### User");
+                    sb.AppendLine();
+                    sb.AppendLine(userMsg.Text);
+                    sb.AppendLine();
+                    break;
+                case AssistantMessageItem assistantMsg:
+                    sb.AppendLine("### Assistant");
+                    sb.AppendLine();
+                    sb.AppendLine(assistantMsg.Markdown);
+                    sb.AppendLine();
+                    break;
+                case ToolActivityGroupItem toolGroup:
+                    sb.AppendLine($"_{toolGroup.SummaryLine.TrimStart('\u25b8', '\u25be', ' ')}_");
+                    sb.AppendLine();
+                    break;
+                case SlashCommandItem slashItem:
+                    sb.AppendLine($"### `{slashItem.CommandLine}`");
+                    sb.AppendLine();
+                    if (!string.IsNullOrWhiteSpace(slashItem.Output))
+                    {
+                        sb.AppendLine("```");
+                        sb.AppendLine(slashItem.Output.TrimEnd());
+                        sb.AppendLine("```");
+                        sb.AppendLine();
+                    }
+                    break;
+                case LocalShellCommandItem shellItem:
+                    sb.AppendLine($"### `! {shellItem.Command}`");
+                    sb.AppendLine();
+                    if (!string.IsNullOrWhiteSpace(shellItem.Output))
+                    {
+                        sb.AppendLine("```");
+                        sb.AppendLine(shellItem.Output.TrimEnd());
+                        sb.AppendLine("```");
+                        sb.AppendLine();
+                    }
+                    break;
+            }
+        }
+
+        return sb.ToString();
     }
 
     public static bool TryParseSlashCommand(string text, out string commandName, out string arguments)

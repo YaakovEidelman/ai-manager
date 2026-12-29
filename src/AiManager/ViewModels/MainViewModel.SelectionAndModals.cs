@@ -1011,6 +1011,19 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (SelectedSubagent is null && await TryHandleLocalSlashCommandAsync(targetAgent, text))
+        {
+            InputText = string.Empty;
+            IsSlashPopupOpen = false;
+            IsMentionPopupOpen = false;
+            targetAgent.ScrollState.PinToBottom();
+            if (ReferenceEquals(SelectedAgent, targetAgent) && SelectedSubagent is null)
+            {
+                ScrollToBottomRequested?.Invoke(true);
+            }
+            return;
+        }
+
         var outgoing = SelectedSubagent is not null
             ? $"[Regarding subagent \"{SelectedSubagent.Name}\" ({SelectedSubagent.SubagentType})]: {text}"
             : text;

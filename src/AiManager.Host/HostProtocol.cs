@@ -34,6 +34,7 @@ public sealed class HostStartSessionArgs
     public bool EnableChrome { get; set; } = true;
     public string? Model { get; set; }
     public string? EffortLevel { get; set; }
+    public List<string>? AdditionalDirectories { get; set; }
     public List<string>? RawCommandArgs { get; set; }
 }
 
