@@ -42,6 +42,8 @@ public sealed partial class AgentViewModel : ObservableObject
     private bool _sendNextQueuedOnTurnEnd;
     private bool _deferredAutoDequeue;
     private bool _isReplayingHostBuffer;
+    private bool _suppressHistoricalParentItems;
+    private HashSet<string>? _replayTerminalSubagentIds;
     private string? _lastClaudePath;
     private bool _lastDisableHooks = true;
     private string? _lastDefaultPermissionMode;

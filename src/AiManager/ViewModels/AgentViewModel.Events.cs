@@ -57,6 +57,16 @@ public sealed partial class AgentViewModel : ObservableObject
         };
     }
 
+    private bool ShouldSkipTerminalSubagentReplay(SubagentViewModel sub)
+    {
+        return _isReplayingHostBuffer &&
+            _replayTerminalSubagentIds is not null &&
+            !string.IsNullOrWhiteSpace(sub.TranscriptFilePath) &&
+            File.Exists(sub.TranscriptFilePath) &&
+            ((!string.IsNullOrWhiteSpace(sub.TaskId) && _replayTerminalSubagentIds.Contains(sub.TaskId)) ||
+             (!string.IsNullOrWhiteSpace(sub.ToolUseId) && _replayTerminalSubagentIds.Contains(sub.ToolUseId)));
+    }
+
     private void ProcessClaudeEvent(ClaudeEvent ev)
     {
         var allowLiveReveal = !_isLoadingTranscript && !_isReplayingHostBuffer;
@@ -125,7 +135,10 @@ public sealed partial class AgentViewModel : ObservableObject
                     }
                 }
 
-                _builder.Apply(Items, compactEv);
+                if (!(_suppressHistoricalParentItems && string.IsNullOrWhiteSpace(compactEv.ParentToolUseId)))
+                {
+                    _builder.Apply(Items, compactEv);
+                }
                 ConversationUpdated?.Invoke();
                 break;
 
@@ -133,14 +146,17 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(summaryEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(summaryEv.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         targetSub.ApplyEvent(summaryEv);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
                 }
 
-                _builder.Apply(Items, summaryEv);
+                if (!(_suppressHistoricalParentItems && string.IsNullOrWhiteSpace(summaryEv.ParentToolUseId)))
+                {
+                    _builder.Apply(Items, summaryEv);
+                }
                 ConversationUpdated?.Invoke();
                 break;
 
@@ -148,11 +164,15 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(slashOutEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(slashOutEv.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         targetSub.ApplyEvent(slashOutEv);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
+                }
+                else if (_suppressHistoricalParentItems)
+                {
+                    break;
                 }
                 else if (_activeSlashCommandItem is not null)
                 {
@@ -327,7 +347,10 @@ public sealed partial class AgentViewModel : ObservableObject
                     startedSub.IsBackground = true;
                 }
                 startedSub.Status = AgentStatus.Working;
-                startedSub.SetInitialPrompt(startedEv.Prompt, startedEv.Timestamp);
+                if (!ShouldSkipTerminalSubagentReplay(startedSub))
+                {
+                    startedSub.SetInitialPrompt(startedEv.Prompt, startedEv.Timestamp);
+                }
                 NotifySubagentsSummaryChanged();
                 break;
 
@@ -399,6 +422,12 @@ public sealed partial class AgentViewModel : ObservableObject
                 var activeIds = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var snap in changedEv.Tasks)
                 {
+                    if (string.Equals(snap.TaskType, "local_agent", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(snap.TaskType, "remote_agent", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
                     activeIds.Add(snap.TaskId);
                     var existingTask = GetOrCreateBackgroundTask(
                         snap.TaskId,
@@ -535,7 +564,10 @@ public sealed partial class AgentViewModel : ObservableObject
                 }
 
                 CancelInterruptAckGrace();
-                _builder.Apply(Items, resEv);
+                if (!_suppressHistoricalParentItems)
+                {
+                    _builder.Apply(Items, resEv);
+                }
                 foreach (var liveSub in Subagents)
                 {
                     if (!liveSub.IsBackground && liveSub.Status != AgentStatus.Done)
@@ -765,7 +797,10 @@ public sealed partial class AgentViewModel : ObservableObject
                         depth,
                         isLive: true,
                         parentSubagentId: toolEv.Entry.ParentToolUseId);
-                    toolSub.SetInitialPrompt(toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+                    if (!ShouldSkipTerminalSubagentReplay(toolSub))
+                    {
+                        toolSub.SetInitialPrompt(toolEv.Entry.SubagentPrompt, toolEv.Timestamp);
+                    }
                     if (toolEv.Entry.SubagentRunInBackground)
                     {
                         toolSub.IsBackground = true;
@@ -775,7 +810,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(toolEv.Entry.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         if (!_isReplayingHostBuffer && targetSub.Status == AgentStatus.Done)
                         {
@@ -787,7 +822,10 @@ public sealed partial class AgentViewModel : ObservableObject
                     }
                 }
 
-                _builder.Apply(Items, toolEv);
+                if (!(_suppressHistoricalParentItems && string.IsNullOrWhiteSpace(toolEv.Entry.ParentToolUseId)))
+                {
+                    _builder.Apply(Items, toolEv);
+                }
                 ConversationUpdated?.Invoke();
                 break;
 
@@ -876,7 +914,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(toolResEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(toolResEv.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         targetSub.ApplyEvent(toolResEv);
                         SubagentConversationUpdated?.Invoke(targetSub);
@@ -887,7 +925,8 @@ public sealed partial class AgentViewModel : ObservableObject
                     if (!string.IsNullOrWhiteSpace(toolResEv.BackgroundTaskId) ||
                         !string.IsNullOrWhiteSpace(toolResEv.BackgroundOutputFile))
                     {
-                        GetOrCreateBackgroundTask(
+                        var existed = FindBackgroundTask(toolResEv.BackgroundTaskId ?? toolResEv.ToolUseId) is not null;
+                        var createdTask = GetOrCreateBackgroundTask(
                             toolResEv.BackgroundTaskId ?? toolResEv.ToolUseId,
                             toolResEv.ToolUseId,
                             "local_bash",
@@ -895,6 +934,10 @@ public sealed partial class AgentViewModel : ObservableObject
                             null,
                             toolResEv.BackgroundOutputFile,
                             DateTimeOffset.UtcNow);
+                        if (!existed && _isReplayingHostBuffer && _suppressHistoricalParentItems)
+                        {
+                            createdTask.Status = "completed";
+                        }
                         NotifyTasksChanged();
                     }
                 }
@@ -907,14 +950,17 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(userEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(userEv.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         targetSub.ApplyEvent(userEv);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
                 }
 
-                _builder.Apply(Items, userEv);
+                if (!(_suppressHistoricalParentItems && string.IsNullOrWhiteSpace(userEv.ParentToolUseId)))
+                {
+                    _builder.Apply(Items, userEv);
+                }
                 ConversationUpdated?.Invoke();
                 break;
 
@@ -922,14 +968,17 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(skillEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(skillEv.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         targetSub.ApplyEvent(skillEv);
                         SubagentConversationUpdated?.Invoke(targetSub);
                     }
                 }
 
-                _builder.Apply(Items, skillEv);
+                if (!(_suppressHistoricalParentItems && string.IsNullOrWhiteSpace(skillEv.ParentToolUseId)))
+                {
+                    _builder.Apply(Items, skillEv);
+                }
                 ConversationUpdated?.Invoke();
                 break;
 
@@ -984,7 +1033,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(textEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(textEv.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         if (!_isReplayingHostBuffer && targetSub.Status == AgentStatus.Done)
                         {
@@ -996,7 +1045,10 @@ public sealed partial class AgentViewModel : ObservableObject
                     }
                 }
 
-                _builder.Apply(Items, textEv);
+                if (!(_suppressHistoricalParentItems && string.IsNullOrWhiteSpace(textEv.ParentToolUseId)))
+                {
+                    _builder.Apply(Items, textEv);
+                }
                 ConversationUpdated?.Invoke();
                 break;
 
@@ -1011,7 +1063,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(attEv.ParentToolUseId))
                 {
                     var targetSub = FindSubagent(attEv.ParentToolUseId);
-                    if (targetSub is not null)
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
                     {
                         if (!_isReplayingHostBuffer && targetSub.Status == AgentStatus.Done)
                         {
@@ -1023,12 +1075,18 @@ public sealed partial class AgentViewModel : ObservableObject
                     }
                 }
 
-                _builder.Apply(Items, attEv);
+                if (!(_suppressHistoricalParentItems && string.IsNullOrWhiteSpace(attEv.ParentToolUseId)))
+                {
+                    _builder.Apply(Items, attEv);
+                }
                 ConversationUpdated?.Invoke();
                 break;
 
             default:
-                _builder.Apply(Items, ev);
+                if (!(_suppressHistoricalParentItems && IsParentLevelEvent(ev)))
+                {
+                    _builder.Apply(Items, ev);
+                }
                 ConversationUpdated?.Invoke();
                 break;
         }

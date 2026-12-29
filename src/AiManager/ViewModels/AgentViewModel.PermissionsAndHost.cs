@@ -512,6 +512,17 @@ public sealed partial class AgentViewModel : ObservableObject
             _process.Detach();
         }
 
+        if (!string.IsNullOrWhiteSpace(payload.ClaudeSessionId) &&
+            !string.Equals(SessionId, payload.ClaudeSessionId, StringComparison.Ordinal))
+        {
+            SessionId = payload.ClaudeSessionId;
+            if (Items.Count == 0)
+            {
+                LoadTranscriptFromDisk(_deferredProjectsDirOverride);
+            }
+        }
+
+        var hadLoadedTranscriptItems = Items.Count > 0;
         var wasViewed = IsViewed;
         var wasStatus = Status;
         var recordUpdatedAtUtc = Record.UpdatedAtUtc;
@@ -561,14 +572,14 @@ public sealed partial class AgentViewModel : ObservableObject
                 continue;
             }
 
-            var key = stdinEv.UserMessageText.Trim();
+            var key = stdinEv.UserMessageText.Replace("\r\n", "\n").Trim();
             bufferedUserCounts[key] = bufferedUserCounts.GetValueOrDefault(key) + 1;
         }
 
         var existingUserCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var existingUser in Items.OfType<UserMessageItem>().Where(u => !u.IsSystemNotice))
         {
-            var key = existingUser.Text.Trim();
+            var key = existingUser.Text.Replace("\r\n", "\n").Trim();
             existingUserCounts[key] = existingUserCounts.GetValueOrDefault(key) + 1;
         }
 
@@ -583,7 +594,7 @@ public sealed partial class AgentViewModel : ObservableObject
                 continue;
             }
 
-            var key = stdinEv.UserMessageText.Trim();
+            var key = stdinEv.UserMessageText.Replace("\r\n", "\n").Trim();
             var needed = bufferedUserCounts.GetValueOrDefault(key);
             var have = existingUserCounts.GetValueOrDefault(key);
             if (have < needed && (lastLoadedTimestamp is null || stdinEv.TimestampUtc >= lastLoadedTimestamp.Value.AddSeconds(-2)))
@@ -622,6 +633,7 @@ public sealed partial class AgentViewModel : ObservableObject
         var lineTimestamps = new DateTimeOffset?[payload.BufferedLines.Count];
         var lastTurnResultLineIndex = -1;
         var replayStartLineIndex = 0;
+        var lastDiskMatchedLineIndex = -1;
         for (var lineIdx = 0; lineIdx < payload.BufferedLines.Count; lineIdx++)
         {
             var rawLine = payload.BufferedLines[lineIdx];
@@ -631,6 +643,11 @@ public sealed partial class AgentViewModel : ObservableObject
 
             foreach (var parsedEv in parsedEvents)
             {
+                if (hadLoadedTranscriptItems && IsParentLevelEvent(parsedEv) && _builder.HasSeenEvent(parsedEv))
+                {
+                    lastDiskMatchedLineIndex = lineIdx;
+                }
+
                 switch (parsedEv)
                 {
                     case SessionInitEvent initEv when !string.IsNullOrWhiteSpace(payload.ClaudeSessionId) &&
@@ -664,16 +681,23 @@ public sealed partial class AgentViewModel : ObservableObject
             }
         }
 
+        if (lastDiskMatchedLineIndex < replayStartLineIndex)
+        {
+            lastDiskMatchedLineIndex = -1;
+        }
+
         _pendingSilentEffortTurns = 0;
         _queuedSilentEffortLevel = null;
         var lastActivityAfterTurnResult = false;
         var endedWithTurnResult = false;
         _isReplayingHostBuffer = true;
         _suppressItemsChanged = true;
+        _replayTerminalSubagentIds = terminalSubagentIds;
         try
         {
             for (var lineIdx = replayStartLineIndex; lineIdx < parsedLines.Count; lineIdx++)
             {
+                _suppressHistoricalParentItems = lastDiskMatchedLineIndex >= 0 && lineIdx <= lastDiskMatchedLineIndex;
                 var (line, events) = parsedLines[lineIdx];
                 RecordRawJsonLine(line);
                 foreach (var ev in events)
@@ -727,6 +751,8 @@ public sealed partial class AgentViewModel : ObservableObject
         }
         finally
         {
+            _suppressHistoricalParentItems = false;
+            _replayTerminalSubagentIds = null;
             _suppressItemsChanged = false;
             _isReplayingHostBuffer = false;
             RebuildUserMessageDots();
@@ -1253,6 +1279,24 @@ public sealed partial class AgentViewModel : ObservableObject
         IsCompacting = isCompact;
         Status = AgentStatus.Working;
         return item;
+    }
+
+    private static bool IsParentLevelEvent(ClaudeEvent ev)
+    {
+        return ev switch
+        {
+            UserTextEvent u => string.IsNullOrWhiteSpace(u.ParentToolUseId),
+            AssistantTextEvent a => string.IsNullOrWhiteSpace(a.ParentToolUseId),
+            AssistantAttachmentEvent att => string.IsNullOrWhiteSpace(att.ParentToolUseId),
+            ToolUseEvent t => string.IsNullOrWhiteSpace(t.Entry.ParentToolUseId),
+            SkillPromptEvent s => string.IsNullOrWhiteSpace(s.ParentToolUseId),
+            LocalShellCommandEvent cmd => string.IsNullOrWhiteSpace(cmd.ParentToolUseId),
+            LocalShellOutputEvent o => string.IsNullOrWhiteSpace(o.ParentToolUseId),
+            CompactBoundaryEvent cb => string.IsNullOrWhiteSpace(cb.ParentToolUseId),
+            CompactSummaryEvent cs => string.IsNullOrWhiteSpace(cs.ParentToolUseId),
+            SlashCommandOutputEvent so => string.IsNullOrWhiteSpace(so.ParentToolUseId),
+            _ => false
+        };
     }
 
     private void HandleClaudeEvent(ClaudeEvent ev)

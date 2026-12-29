@@ -726,6 +726,14 @@ public static class ClaudeProtocol
             }
             else
             {
+                var isExplicitlyForeground = root.TryGetProperty("is_backgrounded", out var bgProp) &&
+                    bgProp.ValueKind == JsonValueKind.False;
+                var isOwnedBySubagent = GetBool(root, "owned_by_subagent");
+                if (isExplicitlyForeground || isOwnedBySubagent)
+                {
+                    return;
+                }
+
                 var command = GetString(root, "command");
                 var outputFile = GetString(root, "output_file");
                 var effectiveType = string.IsNullOrWhiteSpace(taskType) ? "local_bash" : taskType;

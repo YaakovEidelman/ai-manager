@@ -41,6 +41,25 @@ public sealed class ConversationBuilder
 
     public bool EnableLiveReveal { get; set; }
 
+    public bool HasSeenEvent(ClaudeEvent ev)
+    {
+        return ev switch
+        {
+            UserTextEvent u => _seenUuids.Contains(u.Uuid),
+            AssistantTextEvent a => _seenUuids.Contains(a.Uuid),
+            AssistantAttachmentEvent att => _seenUuids.Contains(att.Uuid),
+            SkillPromptEvent s => _seenUuids.Contains(s.Uuid),
+            LocalShellCommandEvent cmd => _seenUuids.Contains(cmd.Uuid),
+            LocalShellOutputEvent o => _seenUuids.Contains(o.Uuid),
+            CompactBoundaryEvent cb => _seenUuids.Contains(cb.Uuid),
+            CompactSummaryEvent cs => _seenUuids.Contains(cs.Uuid),
+            SlashCommandOutputEvent so => _seenUuids.Contains(so.Uuid),
+            ToolUseEvent t => _seenUuids.Contains(t.Uuid) ||
+                (!string.IsNullOrWhiteSpace(t.Entry.ToolUseId) && _toolEntriesById.ContainsKey(t.Entry.ToolUseId)),
+            _ => false
+        };
+    }
+
     public void Reset()
     {
         _seenUuids.Clear();
@@ -97,7 +116,7 @@ public sealed class ConversationBuilder
             var existingIdx = items.IndexOf(_trailingTranscriptTimestamp);
             if (existingIdx >= 0)
             {
-                if (overrideTimestamp is { } ts)
+                if (overrideTimestamp is { } ts && ts >= _trailingTranscriptTimestamp.CompletedAt)
                 {
                     _trailingTranscriptTimestamp.CompletedAt = ts;
                 }
@@ -716,6 +735,14 @@ public sealed class ConversationBuilder
                 }
 
                 if (!_acceptSubagentEvents && summaryEv.ParentToolUseId is not null)
+                {
+                    return;
+                }
+
+                var trimmedSummary = summaryEv.SummaryContent.Trim();
+                if (items.OfType<CompactSummaryItem>().Any(c =>
+                        c.HasSummaryContent &&
+                        string.Equals(c.SummaryContent!.Trim(), trimmedSummary, StringComparison.Ordinal)))
                 {
                     return;
                 }

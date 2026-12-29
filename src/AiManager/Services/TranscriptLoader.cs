@@ -28,9 +28,10 @@ public static class TranscriptLoader
     public static ParsedTranscriptSnapshot ParseFileOffThread(
         string transcriptPath,
         int maxRawJsonLines = RawJsonBuffer.MaxEntries,
-        string? sessionId = null)
+        string? sessionId = null,
+        bool acceptSubagentEvents = false)
     {
-        var builder = new ConversationBuilder { EnableLiveReveal = false };
+        var builder = new ConversationBuilder(acceptSubagentEvents) { EnableLiveReveal = false };
         var tempItems = new ObservableCollection<ConversationItem>();
         var metadataEvents = new List<ClaudeEvent>();
         var pendingLines = new Queue<string>(maxRawJsonLines + 1);

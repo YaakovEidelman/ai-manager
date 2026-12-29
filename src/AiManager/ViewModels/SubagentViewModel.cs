@@ -407,14 +407,21 @@ public sealed partial class SubagentViewModel : ObservableObject
         }
 
         var trimmed = prompt.Trim();
+        if (Items.OfType<UserMessageItem>().Any())
+        {
+            if (string.IsNullOrWhiteSpace(InitialPrompt))
+            {
+                InitialPrompt = trimmed;
+                _initialPromptTimestamp = timestamp;
+                OnPropertyChanged(nameof(CardPreviewText));
+            }
+
+            return;
+        }
+
         InitialPrompt = trimmed;
         _initialPromptTimestamp = timestamp;
         OnPropertyChanged(nameof(CardPreviewText));
-
-        if (Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), trimmed, StringComparison.Ordinal)))
-        {
-            return;
-        }
 
         Items.Insert(0, new UserMessageItem
         {
@@ -427,6 +434,11 @@ public sealed partial class SubagentViewModel : ObservableObject
 
     public void ApplyEvent(ClaudeEvent ev, bool enableLiveReveal = false)
     {
+        if (!_transcriptLoaded && !string.IsNullOrWhiteSpace(TranscriptFilePath) && File.Exists(TranscriptFilePath))
+        {
+            EnsureTranscriptLoaded();
+        }
+
         _transcriptLoaded = true;
         if (ev is UserTextEvent userEv &&
             Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), userEv.Text.Trim(), StringComparison.Ordinal)))
@@ -530,7 +542,7 @@ public sealed partial class SubagentViewModel : ObservableObject
         _todoTracker.Clear();
         IsTodoPanelDismissed = false;
         NotifyTodoStateChanged();
-        var snapshot = TranscriptLoader.ParseFileOffThread(TranscriptFilePath, RawJsonBuffer.MaxEntries);
+        var snapshot = TranscriptLoader.ParseFileOffThread(TranscriptFilePath, RawJsonBuffer.MaxEntries, acceptSubagentEvents: true);
         _builder = snapshot.Builder;
         if (!string.IsNullOrWhiteSpace(InitialPrompt) &&
             !snapshot.Items.OfType<UserMessageItem>().Any(u => string.Equals(u.Text.Trim(), InitialPrompt, StringComparison.Ordinal)))
