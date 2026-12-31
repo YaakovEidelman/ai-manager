@@ -51,7 +51,8 @@ public sealed class ConversationScrollState
         double extentDeltaY,
         double offsetY,
         double maxScrollY,
-        double bottomSpacerHeight)
+        double bottomSpacerHeight,
+        double viewportDeltaY = 0)
     {
         var clampedOffset = Math.Max(0, offsetY);
         var clampedMax = Math.Max(0, maxScrollY);
@@ -59,7 +60,8 @@ public sealed class ConversationScrollState
 
         if (offsetDeltaY < -0.5)
         {
-            var clampedByShrink = extentDeltaY < -0.5 &&
+            var maxScrollShrank = extentDeltaY < -0.5 || viewportDeltaY > 0.5;
+            var clampedByShrink = maxScrollShrank &&
                                  clampedSpacer <= 0.5 &&
                                  clampedOffset >= clampedMax - BottomSnapTolerance;
             if (clampedByShrink && IsPinnedToBottom)

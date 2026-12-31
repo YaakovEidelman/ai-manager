@@ -46,6 +46,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private const int SmoothScrollIdleGraceFrames = 8;
+
     private void StartSmoothScrollToBottom(ConversationViewSlot slot)
     {
         if (_isSwitchingSlot || _isJumpingToDot || !slot.Scroll.IsVisible)
@@ -66,6 +68,7 @@ public sealed partial class MainWindow : Window
 
         _smoothScrollTargetSlot = slot;
         _smoothScrollActive = true;
+        _smoothScrollIdleFrames = 0;
         if (!_smoothScrollFramePending)
         {
             _smoothScrollFramePending = true;
@@ -79,6 +82,7 @@ public sealed partial class MainWindow : Window
         _smoothScrollTargetSlot = null;
         _lastSmoothScrollFrame = null;
         _pendingSmoothScrollOffsetY = null;
+        _smoothScrollIdleFrames = 0;
     }
 
     private void StopKeyboardScroll()
@@ -247,11 +251,25 @@ public sealed partial class MainWindow : Window
         var targetY = slot.Scroll.ScrollBarMaximum.Y;
         if (targetY <= currentY + 0.5)
         {
-            StopSmoothScroll();
+            _smoothScrollIdleFrames++;
+            if (_smoothScrollIdleFrames >= SmoothScrollIdleGraceFrames)
+            {
+                StopSmoothScroll();
+                return;
+            }
+
+            _smoothScrollFramePending = true;
+            RequestAnimationFrame(OnSmoothScrollFrame);
             return;
         }
 
+        _smoothScrollIdleFrames = 0;
         var nextY = ConversationScrollState.ComputeNextSmoothScrollY(currentY, targetY, dt);
+        if (targetY - nextY <= 0.5)
+        {
+            nextY = targetY;
+        }
+
         _pendingSmoothScrollOffsetY = nextY;
         _programmaticScrollDepth++;
         try
@@ -261,12 +279,6 @@ public sealed partial class MainWindow : Window
         finally
         {
             _programmaticScrollDepth--;
-        }
-
-        if (targetY - nextY <= 0.5)
-        {
-            StopSmoothScroll();
-            return;
         }
 
         _smoothScrollFramePending = true;

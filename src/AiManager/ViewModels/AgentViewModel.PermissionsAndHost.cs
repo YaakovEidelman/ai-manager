@@ -1295,6 +1295,7 @@ public sealed partial class AgentViewModel : ObservableObject
             CompactBoundaryEvent cb => string.IsNullOrWhiteSpace(cb.ParentToolUseId),
             CompactSummaryEvent cs => string.IsNullOrWhiteSpace(cs.ParentToolUseId),
             SlashCommandOutputEvent so => string.IsNullOrWhiteSpace(so.ParentToolUseId),
+            SystemNoticeEvent sn => string.IsNullOrWhiteSpace(sn.ParentToolUseId),
             _ => false
         };
     }

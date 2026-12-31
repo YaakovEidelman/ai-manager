@@ -663,6 +663,68 @@ public sealed partial class MainWindow : Window
         ViewModel?.OpenChangedFilesModal();
     }
 
+    private const string CopyIconPathData = "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z";
+    private const string CopiedCheckPathData = "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
+
+    private async void CopySessionId_Click(object? sender, RoutedEventArgs e)
+    {
+        var sessionId = ViewModel?.SelectedAgent?.SessionId;
+        if (string.IsNullOrWhiteSpace(sessionId) || Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        try
+        {
+            await clipboard.SetTextAsync(sessionId);
+        }
+        catch
+        {
+            return;
+        }
+
+        _copySessionIdCts?.Cancel();
+        _copySessionIdCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _copySessionIdCts = cts;
+
+        if (CopySessionIdLabel is not null)
+        {
+            CopySessionIdLabel.Text = "Copied";
+        }
+
+        if (CopySessionIdIcon is not null)
+        {
+            CopySessionIdIcon.Data = StreamGeometry.Parse(CopiedCheckPathData);
+        }
+
+        try
+        {
+            await Task.Delay(1300, cts.Token);
+            ResetCopySessionIdFeedback();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void ResetCopySessionIdFeedback()
+    {
+        _copySessionIdCts?.Cancel();
+        _copySessionIdCts?.Dispose();
+        _copySessionIdCts = null;
+
+        if (CopySessionIdLabel is not null)
+        {
+            CopySessionIdLabel.Text = "Copy ID";
+        }
+
+        if (CopySessionIdIcon is not null)
+        {
+            CopySessionIdIcon.Data = StreamGeometry.Parse(CopyIconPathData);
+        }
+    }
+
     private void OnCopyToClipboardRequested(string text)
     {
         if (Clipboard is { } clipboard && !string.IsNullOrEmpty(text))

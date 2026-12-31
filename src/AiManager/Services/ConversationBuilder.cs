@@ -54,6 +54,7 @@ public sealed class ConversationBuilder
             CompactBoundaryEvent cb => _seenUuids.Contains(cb.Uuid),
             CompactSummaryEvent cs => _seenUuids.Contains(cs.Uuid),
             SlashCommandOutputEvent so => _seenUuids.Contains(so.Uuid),
+            SystemNoticeEvent sn => _seenUuids.Contains(sn.Uuid),
             ToolUseEvent t => _seenUuids.Contains(t.Uuid) ||
                 (!string.IsNullOrWhiteSpace(t.Entry.ToolUseId) && _toolEntriesById.ContainsKey(t.Entry.ToolUseId)),
             _ => false
@@ -271,6 +272,55 @@ public sealed class ConversationBuilder
                     IsSystemNotice = isNotice,
                     ParentToolUseId = userEv.ParentToolUseId,
                     Timestamp = userEv.Timestamp
+                });
+                break;
+
+            case SystemNoticeEvent noticeEv:
+                FinalizeStreaming();
+                if (!_seenUuids.Add(noticeEv.Uuid))
+                {
+                    return;
+                }
+
+                if (!_acceptSubagentEvents && !string.IsNullOrWhiteSpace(noticeEv.ParentToolUseId))
+                {
+                    return;
+                }
+
+                var trimmedNotice = noticeEv.Text.Trim();
+                if (string.IsNullOrEmpty(trimmedNotice))
+                {
+                    return;
+                }
+
+                if (items.Count > 0 && items[^1] is UserMessageItem { IsSystemNotice: true } prevNotice)
+                {
+                    var prevTrimmed = prevNotice.Text.Trim();
+                    if (string.Equals(prevTrimmed, trimmedNotice, StringComparison.Ordinal) ||
+                        prevTrimmed.Contains(trimmedNotice, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    if (trimmedNotice.Contains(prevTrimmed, StringComparison.Ordinal))
+                    {
+                        items[^1] = new UserMessageItem
+                        {
+                            Text = trimmedNotice,
+                            IsSystemNotice = true,
+                            ParentToolUseId = noticeEv.ParentToolUseId ?? prevNotice.ParentToolUseId,
+                            Timestamp = prevNotice.Timestamp
+                        };
+                        return;
+                    }
+                }
+
+                items.Add(new UserMessageItem
+                {
+                    Text = trimmedNotice,
+                    IsSystemNotice = true,
+                    ParentToolUseId = noticeEv.ParentToolUseId,
+                    Timestamp = noticeEv.Timestamp
                 });
                 break;
 

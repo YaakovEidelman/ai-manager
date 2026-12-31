@@ -594,7 +594,7 @@ public sealed partial class MainWindow : Window
     private void OnSlotPointerWheelChanged(ConversationViewSlot slot, PointerWheelEventArgs e)
     {
         StopKeyboardScroll();
-        if (_isSwitchingSlot || !slot.Scroll.IsVisible || !slot.HasCompletedInitialLayout)
+        if (_isSwitchingSlot || !slot.Scroll.IsVisible)
         {
             return;
         }
@@ -660,35 +660,55 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var isOwnSmoothStep = _pendingSmoothScrollOffsetY is double expectedY &&
-                              e.OffsetDelta.Y >= -0.5 &&
-                              Math.Abs(slot.Scroll.Offset.Y - expectedY) <= 2.0;
+        var isLayoutShrinkClamp = e.OffsetDelta.Y < -0.5 &&
+            (e.ExtentDelta.Y < -0.5 || e.ViewportDelta.Y > 0.5) &&
+            slot.BottomSpacer.Height <= 0.5 &&
+            slot.Scroll.Offset.Y >= slot.Scroll.ScrollBarMaximum.Y - ConversationScrollState.BottomSnapTolerance &&
+            GetOwnerScrollState(slot.Owner) is { IsPinnedToBottom: true };
+
+        var isOwnSmoothStep = (_smoothScrollActive && ReferenceEquals(_smoothScrollTargetSlot, slot) && e.OffsetDelta.Y >= -0.5) ||
+            (_pendingSmoothScrollOffsetY is double expectedY &&
+             e.OffsetDelta.Y >= -0.5 &&
+             (Math.Abs(slot.Scroll.Offset.Y - expectedY) <= 4.0 ||
+              slot.Scroll.Offset.Y >= slot.Scroll.ScrollBarMaximum.Y - 4.0));
         if (isOwnSmoothStep)
         {
             _pendingSmoothScrollOffsetY = null;
         }
-        else if (Math.Abs(e.OffsetDelta.Y) > 0.5)
+        else if (Math.Abs(e.OffsetDelta.Y) > 0.5 && !isLayoutShrinkClamp)
         {
             slot.PendingProgrammaticScrollToEnd = false;
             slot.PendingProgrammaticOffsetY = null;
             slot.UserScrolledManually = true;
         }
 
-        if (slot.HasCompletedInitialLayout && GetOwnerScrollState(slot.Owner) is { } state)
+        if (GetOwnerScrollState(slot.Owner) is { } state)
         {
-            var shouldFollowBottom = state.ApplyScrollDelta(
-                e.OffsetDelta.Y,
-                e.ExtentDelta.Y,
-                slot.Scroll.Offset.Y,
-                slot.Scroll.ScrollBarMaximum.Y,
-                slot.BottomSpacer.Height);
-            if (!state.IsPinnedToBottom)
+            if (slot.HasCompletedInitialLayout)
             {
-                StopSmoothScroll();
+                var shouldFollowBottom = state.ApplyScrollDelta(
+                    e.OffsetDelta.Y,
+                    e.ExtentDelta.Y,
+                    slot.Scroll.Offset.Y,
+                    slot.Scroll.ScrollBarMaximum.Y,
+                    slot.BottomSpacer.Height,
+                    e.ViewportDelta.Y);
+                if (!state.IsPinnedToBottom)
+                {
+                    StopSmoothScroll();
+                }
+                else if (shouldFollowBottom)
+                {
+                    StartSmoothScrollToBottom(slot);
+                }
             }
-            else if (shouldFollowBottom)
+            else if (!slot.UserScrolledManually &&
+                     state.IsPinnedToBottom &&
+                     slot.BottomSpacer.Height <= 0.5 &&
+                     e.ExtentDelta.Y > 0.5 &&
+                     slot.Scroll.ScrollBarMaximum.Y > slot.Scroll.Offset.Y + 0.5)
             {
-                StartSmoothScrollToBottom(slot);
+                ScrollSlotToBottomProgrammatically(slot, forceLayout: false);
             }
         }
 

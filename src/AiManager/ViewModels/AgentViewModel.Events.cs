@@ -1082,6 +1082,34 @@ public sealed partial class AgentViewModel : ObservableObject
                 ConversationUpdated?.Invoke();
                 break;
 
+            case SystemNoticeEvent noticeEv:
+                if (!string.IsNullOrWhiteSpace(noticeEv.ParentToolUseId))
+                {
+                    var targetSub = FindSubagent(noticeEv.ParentToolUseId);
+                    if (targetSub is not null && !ShouldSkipTerminalSubagentReplay(targetSub))
+                    {
+                        targetSub.ApplyEvent(noticeEv);
+                        SubagentConversationUpdated?.Invoke(targetSub);
+                    }
+                }
+                else
+                {
+                    if (!_suppressHistoricalParentItems)
+                    {
+                        _builder.Apply(Items, noticeEv);
+                    }
+
+                    if (!_isReplayingHostBuffer && !_isLoadingTranscript && noticeEv.StopsTurn && Status == AgentStatus.Working)
+                    {
+                        Status = AgentStatus.Done;
+                        IsViewed = IsSelected;
+                        SyncRecord();
+                    }
+                }
+
+                ConversationUpdated?.Invoke();
+                break;
+
             default:
                 if (!(_suppressHistoricalParentItems && IsParentLevelEvent(ev)))
                 {

@@ -1082,6 +1082,22 @@
                            MaxWidth="300"
                            MaxLines="1"
                            TextTrimming="CharacterEllipsis" />
+                <Button x:Name="CopySessionIdButton"
+                        Classes="header-tools-btn"
+                        IsVisible="{Binding HasSessionId}"
+                        Click="CopySessionId_Click"
+                        ToolTip.Tip="{Binding CopySessionIdTooltip}">
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <PathIcon x:Name="CopySessionIdIcon"
+                              Width="12.5"
+                              Height="12.5"
+                              Data="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
+                              VerticalAlignment="Center" />
+                    <TextBlock x:Name="CopySessionIdLabel"
+                               Text="Copy ID"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
                 <Button Classes="header-tools-btn"
                         Classes.open="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsRightSidebarShowingSideChat, FallbackValue=False}"
                         Click="ToggleSideChat_Click"

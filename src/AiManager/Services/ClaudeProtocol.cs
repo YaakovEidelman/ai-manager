@@ -66,6 +66,7 @@ public sealed record CompactBoundaryEvent(string Uuid, string Trigger, int? PreT
 public sealed record CompactSummaryEvent(string Uuid, string SummaryContent, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
 public sealed record CompactingStatusEvent(bool IsCompacting) : ClaudeEvent;
 public sealed record SlashCommandOutputEvent(string Uuid, string Output, bool IsError, string? ParentToolUseId, DateTimeOffset Timestamp) : ClaudeEvent;
+public sealed record SystemNoticeEvent(string Uuid, string Text, string? ParentToolUseId, DateTimeOffset Timestamp, bool StopsTurn = false) : ClaudeEvent;
 
 public static class ClaudeProtocol
 {
@@ -955,6 +956,144 @@ public static class ClaudeProtocol
                 events.Add(new InitControlResponseEvent("system_init", list));
             }
         }
+        else if (subtype == "informational")
+        {
+            var content = GetString(root, "content")?.Trim();
+            var level = GetString(root, "level");
+            if (!string.IsNullOrWhiteSpace(content) && IsHookBlockedInformationalMessage(content, level))
+            {
+                var uuid = GetString(root, "uuid") ?? $"hook-info:{content.GetHashCode(StringComparison.Ordinal)}";
+                var parentToolUseId = GetString(root, "parent_tool_use_id");
+                var timestamp = GetTimestamp(root);
+                var stopsTurn = content.Contains("UserPromptSubmit", StringComparison.OrdinalIgnoreCase) ||
+                    content.Contains("Stop operation blocked", StringComparison.OrdinalIgnoreCase);
+                events.Add(new SystemNoticeEvent(uuid, content, parentToolUseId, timestamp, stopsTurn));
+            }
+        }
+        else if (subtype == "hook_response")
+        {
+            var outcome = GetString(root, "outcome");
+            var exitCode = GetInt(root, "exit_code", 0);
+            if (exitCode == 0)
+            {
+                exitCode = GetInt(root, "exitCode", 0);
+            }
+
+            var prevented = GetBool(root, "prevented_continuation") || GetBool(root, "preventedContinuation");
+            var hookEvent = GetString(root, "hook_event") ?? GetString(root, "hookEvent");
+            var hookName = GetString(root, "hook_name") ?? GetString(root, "hookName");
+            var isBlocking = exitCode == 2 ||
+                prevented ||
+                string.Equals(outcome, "error", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(outcome, "blocked", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(outcome, "failed", StringComparison.OrdinalIgnoreCase);
+            if (isBlocking)
+            {
+                var body = FirstNonWhitespace(
+                    GetString(root, "stderr"),
+                    GetString(root, "stop_reason"),
+                    GetString(root, "stopReason"),
+                    GetString(root, "reason"),
+                    GetString(root, "output"),
+                    GetString(root, "stdout"),
+                    GetString(root, "message"));
+                if (!string.IsNullOrWhiteSpace(body))
+                {
+                    var trimmedBody = body.Trim();
+                    var label = !string.IsNullOrWhiteSpace(hookEvent)
+                        ? hookEvent
+                        : !string.IsNullOrWhiteSpace(hookName)
+                            ? hookName
+                            : "Operation";
+                    var text = trimmedBody.Contains("hook", StringComparison.OrdinalIgnoreCase)
+                        ? trimmedBody
+                        : $"{label} blocked by hook:\n{trimmedBody}";
+                    var uuid = GetString(root, "uuid") ?? $"hook-resp:{hookEvent}:{hookName}:{trimmedBody.GetHashCode(StringComparison.Ordinal)}";
+                    var stopsTurn = prevented ||
+                        string.Equals(hookEvent, "UserPromptSubmit", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(hookEvent, "Stop", StringComparison.OrdinalIgnoreCase);
+                    events.Add(new SystemNoticeEvent(uuid, text, GetString(root, "parent_tool_use_id"), GetTimestamp(root), stopsTurn));
+                }
+            }
+        }
+        else if (subtype == "stop_hook_summary")
+        {
+            var prevented = GetBool(root, "preventedContinuation") || GetBool(root, "prevented_continuation");
+            var stopReason = GetString(root, "stopReason") ?? GetString(root, "stop_reason");
+            var errors = new List<string>();
+            if ((root.TryGetProperty("hookErrors", out var errArr) ||
+                 root.TryGetProperty("hook_errors", out errArr)) &&
+                errArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in errArr.EnumerateArray())
+                {
+                    var errText = item.ValueKind == JsonValueKind.String
+                        ? item.GetString()
+                        : item.ValueKind == JsonValueKind.Object
+                            ? FirstNonWhitespace(GetString(item, "message"), GetString(item, "error"), GetString(item, "stderr"))
+                            : null;
+                    if (!string.IsNullOrWhiteSpace(errText))
+                    {
+                        errors.Add(errText.Trim());
+                    }
+                }
+            }
+
+            if (prevented || !string.IsNullOrWhiteSpace(stopReason) || errors.Count > 0)
+            {
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(stopReason))
+                {
+                    parts.Add(stopReason.Trim());
+                }
+
+                if (errors.Count > 0)
+                {
+                    parts.Add(string.Join("\n", errors));
+                }
+
+                var rawText = parts.Count > 0 ? string.Join("\n", parts) : "Response blocked by stop hook.";
+                var text = rawText.Contains("hook", StringComparison.OrdinalIgnoreCase)
+                    ? rawText
+                    : $"Stop hook blocked response:\n{rawText}";
+                var uuid = GetString(root, "uuid") ?? $"stop-hook:{text.GetHashCode(StringComparison.Ordinal)}";
+                events.Add(new SystemNoticeEvent(uuid, text, GetString(root, "parent_tool_use_id"), GetTimestamp(root), StopsTurn: prevented));
+            }
+        }
+    }
+
+    private static bool IsHookBlockedInformationalMessage(string content, string? level)
+    {
+        if (content.Contains("blocked by hook", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("hook blocked", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var isWarnOrError = string.Equals(level, "warning", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(level, "error", StringComparison.OrdinalIgnoreCase);
+        if (!isWarnOrError || !content.Contains("hook", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return content.Contains("blocked", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("denied", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("prevented", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("rejected", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? FirstNonWhitespace(params string?[] candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     private static void ParseResultUsage(JsonElement root, List<ClaudeEvent> events)

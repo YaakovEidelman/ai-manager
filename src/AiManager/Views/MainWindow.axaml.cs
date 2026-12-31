@@ -29,6 +29,8 @@ public sealed partial class MainWindow : Window
     private bool _smoothScrollFramePending;
     private TimeSpan? _lastSmoothScrollFrame;
     private double? _pendingSmoothScrollOffsetY;
+    private int _smoothScrollIdleFrames;
+    private CancellationTokenSource? _copySessionIdCts;
     private ConversationViewSlot? _keyboardScrollTargetSlot;
     private bool _keyboardScrollActive;
     private bool _keyboardScrollFramePending;
@@ -543,6 +545,7 @@ public sealed partial class MainWindow : Window
         HookSelectedAgentTerminal(null);
         StopShellsTimer();
         StopCacheClockTimer();
+        ResetCopySessionIdFeedback();
         _mainVoiceHoldKeyDown = false;
         _voiceHoldSideChat = null;
         var vm = _subscribedViewModel;
@@ -563,6 +566,7 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(MainViewModel.SelectedAgent))
         {
+            ResetCopySessionIdFeedback();
             StopSmoothScroll();
             StopKeyboardScroll();
             CaptureSlotScrollState(_activeAgentSlot);

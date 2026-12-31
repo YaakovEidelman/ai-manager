@@ -514,6 +514,7 @@ public sealed partial class AgentViewModel : ObservableObject
                     ? "connecting remote control..."
                     : "turn on Claude Remote Control";
     public bool HasSessionId => !string.IsNullOrWhiteSpace(SessionId);
+    public string CopySessionIdTooltip => HasSessionId ? $"copy session id ({SessionId})" : string.Empty;
     public const int HeaderNameMaxLength = 32;
 
     public string HeaderName => FormatHeaderName(Name);
@@ -978,6 +979,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSessionId))]
+    [NotifyPropertyChangedFor(nameof(CopySessionIdTooltip))]
     private string? _sessionId;
 
     [ObservableProperty]
