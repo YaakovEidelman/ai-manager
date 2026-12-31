@@ -14,6 +14,7 @@ internal static class Program
         if (OperatingSystem.IsWindows())
         {
             FreeConsole();
+            AiManager.Services.WindowsNotificationRegistrar.SetProcessAppUserModelId();
         }
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);

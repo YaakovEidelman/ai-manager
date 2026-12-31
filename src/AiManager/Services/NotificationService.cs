@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Text;
 
 namespace AiManager.Services;
 
@@ -34,6 +35,7 @@ public interface INotificationService
 public sealed class DesktopNotificationService : INotificationService
 {
     private static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(2);
+    private static int _windowsRegistrationChecked;
     private readonly Func<IntPtr>? _getWindowHandle;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly object _cooldownLock = new();
@@ -237,18 +239,33 @@ public sealed class DesktopNotificationService : INotificationService
         }
     }
 
-    private static void ShowWindowsToast(string title, string body)
+    public static string BuildWindowsToastPowerShellScript(
+        string title,
+        string body,
+        string appUserModelId = WindowsNotificationRegistrar.AppUserModelId)
     {
-        var xmlTitle = SecurityElement.Escape(title) ?? string.Empty;
-        var xmlBody = SecurityElement.Escape(body) ?? string.Empty;
-        var script =
+        var xmlTitle = (SecurityElement.Escape(title) ?? string.Empty).Replace("'", "''");
+        var xmlBody = (SecurityElement.Escape(body) ?? string.Empty).Replace("'", "''");
+        var safeAppId = appUserModelId.Replace("'", "''");
+        return
             "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; " +
             "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; " +
-            $"$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; " +
-            $"$xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{xmlTitle.Replace("'", "''")}</text><text>{xmlBody.Replace("'", "''")}</text></binding></visual></toast>'); " +
+            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; " +
+            $"$xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{xmlTitle}</text><text>{xmlBody}</text></binding></visual></toast>'); " +
             "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); " +
-            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('ai-manager').Show($toast)";
-        RunHiddenProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script]);
+            $"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{safeAppId}').Show($toast)";
+    }
+
+    private static void ShowWindowsToast(string title, string body)
+    {
+        if (Interlocked.Exchange(ref _windowsRegistrationChecked, 1) == 0)
+        {
+            WindowsNotificationRegistrar.EnsureRegistered();
+        }
+
+        var script = BuildWindowsToastPowerShellScript(title, body);
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        RunHiddenProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded]);
     }
 
     private static string EscapeAppleScript(string text) =>
@@ -274,7 +291,7 @@ public sealed class DesktopNotificationService : INotificationService
             return;
         }
 
-        if (!process.WaitForExit(4000))
+        if (!process.WaitForExit(10000))
         {
             try
             {

@@ -39,6 +39,11 @@ public sealed class App : Application
             }
             Dispatcher.UIThread.Post(() =>
             {
+                if (OperatingSystem.IsWindows())
+                {
+                    _ = Task.Run(() => AiManager.Services.WindowsNotificationRegistrar.EnsureRegistered());
+                }
+
                 _ = _mainViewModel.InitializeBackgroundStartupAsync();
                 _ = _mainViewModel.InitializeHostAsync();
                 _ = _mainViewModel.RefreshAvailableModelsAsync();
