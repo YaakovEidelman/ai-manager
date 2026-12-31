@@ -37,12 +37,14 @@ public sealed class NotificationServiceTests
     {
         var defaults = new NotificationPreferences();
         Assert.False(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Done, true, true, defaults));
-        Assert.True(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Done, true, false, defaults));
+        Assert.False(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Done, true, false, defaults));
+        Assert.False(DesktopNotificationService.ShouldNotify(AgentNotificationKind.NeedsYou, true, false, defaults));
         Assert.True(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Done, false, true, defaults));
         Assert.True(DesktopNotificationService.ShouldNotify(AgentNotificationKind.NeedsYou, false, false, defaults));
 
         var alwaysNotify = new NotificationPreferences(NotifyOnlyWhenUnfocused: false);
         Assert.True(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Done, true, true, alwaysNotify));
+        Assert.True(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Done, true, false, alwaysNotify));
 
         var noDone = new NotificationPreferences(NotifyOnAgentDone: false);
         Assert.False(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Done, false, false, noDone));
@@ -51,6 +53,27 @@ public sealed class NotificationServiceTests
         var noNeedsYou = new NotificationPreferences(NotifyOnAgentNeedsYou: false);
         Assert.False(DesktopNotificationService.ShouldNotify(AgentNotificationKind.NeedsYou, false, false, noNeedsYou));
         Assert.False(DesktopNotificationService.ShouldNotify(AgentNotificationKind.Error, false, false, noNeedsYou));
+    }
+
+    [Fact]
+    public void NotifyAgent_SuppressesWhenLiveForegroundCheckIsTrueEvenIfCachedFlagIsFalse()
+    {
+        var dispatches = 0;
+        var foreground = true;
+        var service = new DesktopNotificationService(
+            isAppForeground: () => foreground,
+            dispatchOverride: (_, _, _, _, _) => dispatches++);
+
+        var defaults = new NotificationPreferences();
+        service.NotifyAgent("a1", "Worker", AgentNotificationKind.Done, "ready", isWindowActive: false, isSelectedAgent: true, defaults);
+        Assert.Equal(0, dispatches);
+
+        service.NotifyAgent("a2", "Other", AgentNotificationKind.NeedsYou, "approval", isWindowActive: false, isSelectedAgent: false, defaults);
+        Assert.Equal(0, dispatches);
+
+        foreground = false;
+        service.NotifyAgent("a1", "Worker", AgentNotificationKind.Done, "ready", isWindowActive: false, isSelectedAgent: true, defaults);
+        Assert.Equal(1, dispatches);
     }
 
     [Fact]

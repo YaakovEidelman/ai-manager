@@ -59,6 +59,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IVoiceTranscriptionService _voiceTranscriber;
     private readonly INotificationService _notificationService;
     private Func<IntPtr>? _windowHandleProvider;
+    private Func<bool>? _isWindowActiveProvider;
     private readonly Dictionary<string, SideChatViewModel> _sideChatsByAgentId = new(StringComparer.Ordinal);
     private string? _detectedClaudeVoiceMode;
 
@@ -1005,6 +1006,11 @@ public sealed partial class MainViewModel : ObservableObject
         _windowHandleProvider = provider;
     }
 
+    public void SetWindowActiveProvider(Func<bool>? provider)
+    {
+        _isWindowActiveProvider = provider;
+    }
+
     private void RegisterAgent(AgentViewModel agent)
     {
         agent.NotificationRequested += OnAgentNotificationRequested;
@@ -1019,12 +1025,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OnAgentNotificationRequested(AgentViewModel agent, AgentNotificationKind kind, string? detail)
     {
+        var isWindowActive = _isWindowActiveProvider?.Invoke() ?? IsWindowActive;
         _notificationService.NotifyAgent(
             agent.Id,
             agent.Name,
             kind,
             detail,
-            IsWindowActive,
+            isWindowActive,
             ReferenceEquals(SelectedAgent, agent),
             CurrentNotificationPreferences);
     }

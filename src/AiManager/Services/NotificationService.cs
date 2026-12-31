@@ -38,15 +38,21 @@ public sealed class DesktopNotificationService : INotificationService
     private static int _windowsRegistrationChecked;
     private readonly Func<IntPtr>? _getWindowHandle;
     private readonly Func<DateTimeOffset> _utcNow;
+    private readonly Func<bool> _isAppForeground;
+    private readonly Action<string, string, AgentNotificationKind, bool, bool>? _dispatchOverride;
     private readonly object _cooldownLock = new();
     private readonly Dictionary<(string AgentId, AgentNotificationKind Kind), DateTimeOffset> _lastSent = [];
 
     public DesktopNotificationService(
         Func<IntPtr>? getWindowHandle = null,
-        Func<DateTimeOffset>? utcNow = null)
+        Func<DateTimeOffset>? utcNow = null,
+        Func<bool>? isAppForeground = null,
+        Action<string, string, AgentNotificationKind, bool, bool>? dispatchOverride = null)
     {
         _getWindowHandle = getWindowHandle;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _isAppForeground = isAppForeground ?? IsCurrentProcessForegroundOnWindows;
+        _dispatchOverride = dispatchOverride;
     }
 
     public static bool ShouldNotify(
@@ -65,7 +71,7 @@ public sealed class DesktopNotificationService : INotificationService
             return false;
         }
 
-        if (prefs.NotifyOnlyWhenUnfocused && isWindowActive && isSelectedAgent)
+        if (prefs.NotifyOnlyWhenUnfocused && isWindowActive)
         {
             return false;
         }
@@ -112,7 +118,8 @@ public sealed class DesktopNotificationService : INotificationService
         bool isSelectedAgent,
         NotificationPreferences prefs)
     {
-        if (!ShouldNotify(kind, isWindowActive, isSelectedAgent, prefs))
+        var effectiveWindowActive = isWindowActive || _isAppForeground();
+        if (!ShouldNotify(kind, effectiveWindowActive, isSelectedAgent, prefs))
         {
             return;
         }
@@ -123,7 +130,13 @@ public sealed class DesktopNotificationService : INotificationService
         }
 
         var (title, body) = BuildMessage(agentName, kind, detail);
-        DispatchNative(title, body, kind, prefs.NotifySoundEnabled, flashTaskbar: !isWindowActive);
+        if (_dispatchOverride is not null)
+        {
+            _dispatchOverride(title, body, kind, prefs.NotifySoundEnabled, !effectiveWindowActive);
+            return;
+        }
+
+        DispatchNative(title, body, kind, prefs.NotifySoundEnabled, flashTaskbar: !effectiveWindowActive);
     }
 
     public void SendTestNotification(NotificationPreferences prefs)
@@ -302,6 +315,36 @@ public sealed class DesktopNotificationService : INotificationService
             }
         }
     }
+
+    private static bool IsCurrentProcessForegroundOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            var hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            GetWindowThreadProcessId(hwnd, out var pid);
+            return pid == (uint)Environment.ProcessId;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll")]
     private static extern bool MessageBeep(uint uType);

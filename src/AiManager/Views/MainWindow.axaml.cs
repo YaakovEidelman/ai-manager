@@ -331,6 +331,7 @@ public sealed partial class MainWindow : Window
         _subscribedViewModel.InsertVoiceTranscriptRequested -= OnInsertVoiceTranscriptRequested;
         _subscribedViewModel.CopyToClipboardRequested -= OnCopyToClipboardRequested;
         _subscribedViewModel.GitDiff.PropertyChanged -= OnGitDiffPropertyChanged;
+        _subscribedViewModel.SetWindowActiveProvider(null);
         _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         HookActiveSideChat(null);
         _subscribedViewModel = null;
@@ -355,7 +356,11 @@ public sealed partial class MainWindow : Window
 
         _subscribedViewModel = ViewModel;
         _subscribedViewModel.SetWindowHandleProvider(() => TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
-        _subscribedViewModel.IsWindowActive = IsActive;
+        _subscribedViewModel.SetWindowActiveProvider(() => IsActive);
+        if (IsLoaded)
+        {
+            _subscribedViewModel.IsWindowActive = IsActive;
+        }
         _subscribedViewModel.FocusPermissionRequested += OnFocusPermissionRequested;
         _subscribedViewModel.FocusInputRequested += OnFocusInputRequested;
         _subscribedViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
@@ -389,6 +394,11 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowOpened(object? sender, EventArgs e)
     {
+        if (ViewModel is not null)
+        {
+            ViewModel.IsWindowActive = IsActive;
+        }
+
         SyncSidebarInstant(ViewModel?.IsSidebarOpen ?? true);
         SyncRightPanelInstant(ViewModel?.IsRightSidebarVisible ?? false);
         ApplyUiScale();
